@@ -334,6 +334,136 @@ def test_receipt_is_sent_again_after_the_window():
     ]
 
 
+def test_receipt_window_slides_while_the_operator_keeps_writing():
+    """A continuing conversation must keep the suppression alive past one period."""
+    sender = RecordingSender()
+    now = [1000.0]
+    reporter = ProgressReporter(
+        sender, RecordingLog(), receipt_window_s=300.0, clock=lambda: now[0]
+    )
+
+    async def scenario():
+        reporter.start()
+        reporter.notify("user-a", format_stage("received"))
+        # Each further message arrives before a full window has elapsed, so the
+        # window restarts and the receipt stays suppressed for the whole run.
+        for _ in range(10):
+            await asyncio.sleep(0.05)
+            now[0] += 200.0
+            reporter.notify("user-a", format_stage("received"))
+        await asyncio.sleep(0.2)
+        await reporter.stop()
+
+    asyncio.run(scenario())
+
+    # Total elapsed time is 2000s, far beyond the 300s window, yet only the
+    # first receipt was sent because every occurrence pushed the window ahead.
+    assert sender.sent == [("user-a", format_stage("received"))]
+
+
+def test_receipt_returns_after_one_quiet_period():
+    """After the conversation goes quiet for one whole window, the receipt returns."""
+    sender = RecordingSender()
+    now = [1000.0]
+    reporter = ProgressReporter(
+        sender, RecordingLog(), receipt_window_s=300.0, clock=lambda: now[0]
+    )
+
+    async def scenario():
+        reporter.start()
+        reporter.notify("user-a", format_stage("received"))
+        await asyncio.sleep(0.1)
+        now[0] += 250.0
+        reporter.notify("user-a", format_stage("received"))
+        await asyncio.sleep(0.1)
+        # Quiet for the whole window counted from the suppressed occurrence.
+        now[0] += 300.0
+        reporter.notify("user-a", format_stage("received"))
+        await asyncio.sleep(0.2)
+        await reporter.stop()
+
+    asyncio.run(scenario())
+
+    assert sender.sent == [
+        ("user-a", format_stage("received")),
+        ("user-a", format_stage("received")),
+    ]
+
+
+def test_receipt_is_sent_at_the_exact_boundary():
+    """A receipt arriving exactly one window later is sent, not suppressed."""
+    sender = RecordingSender()
+    now = [1000.0]
+    reporter = ProgressReporter(
+        sender, RecordingLog(), receipt_window_s=300.0, clock=lambda: now[0]
+    )
+
+    async def scenario():
+        reporter.start()
+        reporter.notify("user-a", format_stage("received"))
+        await asyncio.sleep(0.1)
+        now[0] += 300.0
+        reporter.notify("user-a", format_stage("received"))
+        await asyncio.sleep(0.2)
+        await reporter.stop()
+
+    asyncio.run(scenario())
+
+    assert sender.sent == [
+        ("user-a", format_stage("received")),
+        ("user-a", format_stage("received")),
+    ]
+
+
+def test_receipt_is_suppressed_just_inside_the_boundary():
+    """A receipt one tick inside the window is still suppressed."""
+    sender = RecordingSender()
+    now = [1000.0]
+    reporter = ProgressReporter(
+        sender, RecordingLog(), receipt_window_s=300.0, clock=lambda: now[0]
+    )
+
+    async def scenario():
+        reporter.start()
+        reporter.notify("user-a", format_stage("received"))
+        now[0] += 299.9
+        reporter.notify("user-a", format_stage("received"))
+        await asyncio.sleep(0.2)
+        await reporter.stop()
+
+    asyncio.run(scenario())
+
+    assert sender.sent == [("user-a", format_stage("received"))]
+
+
+def test_delivered_receipt_slides_independently_of_received():
+    """Each receipt has its own sliding window, so one never resets the other."""
+    sender = RecordingSender()
+    now = [1000.0]
+    reporter = ProgressReporter(
+        sender, RecordingLog(), receipt_window_s=300.0, clock=lambda: now[0]
+    )
+
+    async def scenario():
+        reporter.start()
+        reporter.notify("user-a", format_stage("received"))
+        reporter.notify("user-a", format_stage("delivered"))
+        now[0] += 200.0
+        reporter.notify("user-a", format_stage("received"))
+        reporter.notify("user-a", format_stage("delivered"))
+        now[0] += 200.0
+        reporter.notify("user-a", format_stage("delivered"))
+        await asyncio.sleep(0.2)
+        await reporter.stop()
+
+    asyncio.run(scenario())
+
+    assert sender.sent == [
+        ("user-a", format_stage("received")),
+        ("user-a", format_stage("delivered")),
+    ]
+
+
 def test_other_status_lines_are_never_throttled():
     """Only the two receipts are throttled; every other line keeps its meaning."""
     sender = RecordingSender()
