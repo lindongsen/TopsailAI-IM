@@ -562,24 +562,34 @@ from WeChat and the messages the bridge sent to it, in one list ordered by
 arrival and each labelled with its direction, so a reply the agent sends to the
 external WeChat user appears on the page too. The page also lets the operator
 type one message; that message enters the listener's own inbound intake and is
-mirrored to the configured WeChat conversation. There is no login and no user
-identity: the single recipient is the configured operator, resolved from the
-first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS`, so an empty allowlist leaves no
-recipient and the channel refuses to send.
+mirrored to the configured WeChat conversation. The page renders Markdown in the
+message content it shows, through a parser that builds DOM nodes and never
+writes markup, so a message body stays text. It also sends an image, video or
+file: the uploaded bytes are written into the channel's upload directory and the
+bridge's `send_media` action delivers them, so the bridge keeps owning the
+path, kind and size policy. The uploaded file lives only for its send and is
+deleted once the bridge answers, so the directory cannot grow without limit.
+There is no login and no user identity: the single recipient is the configured
+operator, resolved from the first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS`, so
+an empty allowlist leaves no recipient and the channel refuses to send.
 
 Access control is structural rather than a login: the server binds loopback by
 default, refuses a request whose Host header is not an allowed host name,
-requires a JSON content type and a custom request header on the send endpoint so
-a cross-origin page cannot drive it, and bounds the request body. The outbound
-half is read through the same `recent` action with its opt-in
+requires a JSON content type and a custom request header on the send endpoint and
+an octet-stream content type plus the same custom header on the upload endpoint,
+so a cross-origin page cannot drive either, and bounds the request body. The
+outbound half is read through the same `recent` action with its opt-in
 `include_outbound` parameter, and an outbound message is recorded only after the
 send to WeChat succeeded, so a refused or failed send never appears on the page.
 
 The channel adds no bridge action and reuses the existing `recent`, `status`,
-`send` and `inject_inbound` actions. Its settings are
+`send`, `inject_inbound` and `send_media` actions. Its settings are
 `TOPSAILAI_WEIXIN_WEB_HOST`, `TOPSAILAI_WEIXIN_WEB_PORT`,
-`TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES` and `TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS`,
-read from `config/weixin-web.env`; see `docs/Environment_Variables.md`.
+`TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES`, `TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS`
+and `TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR`, read from `config/weixin-web.env`; see
+`docs/Environment_Variables.md`. The upload directory must sit inside one of the
+listener's approved outbound-media roots (`TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS`),
+or the bridge refuses the send.
 
 The listen address and the port are both configuration, never a constant in the
 unit: edit `TOPSAILAI_WEIXIN_WEB_HOST` or `TOPSAILAI_WEIXIN_WEB_PORT` in
@@ -619,6 +629,7 @@ getupdates cursor. The listener also holds an instance lock at
 | `HOME`, `PATH`, the dbus guard | edit `deploy/topsailai-weixin.service`, then re-run `sudo ./scripts/install-service.sh` |
 | the web listen address or port | edit `TOPSAILAI_WEIXIN_WEB_HOST` or `TOPSAILAI_WEIXIN_WEB_PORT` in `/opt/topsailai-weixin-web/config/weixin-web.env`, then `sudo systemctl restart topsailai-weixin-web` |
 | the web allowed host names | edit `TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS` in the same file, then restart the web unit |
+| the web upload directory | edit `TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR` in the same file, then restart the web unit; it must stay inside an approved outbound-media root |
 
 The file is sourced at process start, so nothing takes effect until the service
 restarts. The gateway `weixin.env` is seeded from `config/weixin.env` only when

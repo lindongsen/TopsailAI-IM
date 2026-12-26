@@ -61,7 +61,7 @@ variables. It has no user identity and no login; the single recipient it may
 address is the configured operator, resolved from the first entry of
 `TOPSAILAI_WEIXIN_ALLOWED_USERS`, so no separate recipient key exists.
 
-The four web keys live in `config/weixin-web.env`, which belongs to the
+The five web keys live in `config/weixin-web.env`, which belongs to the
 `topsailai-weixin-web` package and is declared in its `conffiles`. The unit
 sources the gateway `weixin.env` first and that file second, so a value set in
 the gateway file wins over the default here.
@@ -72,6 +72,7 @@ the gateway file wins over the default here.
 | `TOPSAILAI_WEIXIN_WEB_PORT` | int | `8787` | TCP port the web channel listens on; an invalid value falls back to the default |
 | `TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES` | int | `50` | How many recent messages the page asks the bridge for, both directions included; clamped to the bridge's own limit of 50 |
 | `TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS` | csv | `localhost,127.0.0.1,::1` | Host names the channel answers to; a request with any other Host header is refused, so a foreign page cannot reach the loopback port through DNS rebinding. An empty value falls back to the loopback names rather than disabling the check |
+| `TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR` | path | `<TOPSAILAI_WEIXIN_MEDIA_DIR or <state>/media>/web-uploads` | Directory an uploaded file is written to before the bridge sends it. It must sit inside one of the listener's approved outbound-media roots (`TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS`), or the bridge refuses the send; an empty value derives the default above rather than disabling uploads |
 
 The bridge socket and timeout follow the listener's own settings:
 `TOPSAILAI_WEIXIN_BRIDGE_SOCKET` and `TOPSAILAI_WEIXIN_TIMEOUT_MS`.

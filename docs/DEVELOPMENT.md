@@ -224,12 +224,18 @@ client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of th
 socket call and its failure wording. It never owns the bot token, never polls
 WeChat, and never reads the listener's state files.
 
-It adds no bridge action: it uses the existing `recent`, `status`, `send` and
-`inject_inbound` actions, because the dispatch table is pinned by the skill
-document guard and the skill belongs to another ledger. The page mirrors both
-directions, so it reads `recent` with the opt-in `include_outbound` parameter:
-the bridge then merges the messages it received from WeChat with the ones it
-sent to it, in arrival order, each labelled with its direction. The outbound
+It adds no bridge action: it uses the existing `recent`, `status`, `send`,
+`inject_inbound` and `send_media` actions, because the dispatch table is pinned
+by the skill document guard and the skill belongs to another ledger. The page
+posts an uploaded image, video or file to `POST /api/media` as an octet-stream
+body; the channel writes it into its upload directory and asks the bridge's
+`send_media` action to deliver it, then deletes the file whether the send
+succeeded or failed. The page renders Markdown in the message content it shows
+through a parser that builds DOM nodes with `textContent` and never writes
+markup. The page mirrors both directions, so it reads `recent` with the opt-in
+`include_outbound` parameter: the bridge then merges the messages it received
+from WeChat with the ones it sent to it, in arrival order, each labelled with
+its direction. The outbound
 records live in a second bounded buffer on `ListenerState`, written by the
 listener's `_send_text` and `_send_media` only after the adapter accepted the
 message, so a refused or failed send never appears on the page; the default
