@@ -227,6 +227,11 @@ class FakeIlink:
         self.media_payloads = {}
         self.media_statuses = {}
         self.send_error = None
+        # Outbound media: the upload-url request bodies and the ciphertext each
+        # CDN upload carried, so a scenario can prove the bytes that left the
+        # bridge are the encrypted upload rather than the plaintext file.
+        self.upload_url_requests = []
+        self.uploads = []
 
     async def get_updates(self, request: web.Request) -> web.Response:
         """Return every queued message once, then an empty batch."""
@@ -264,6 +269,20 @@ class FakeIlink:
         payload = self.media_payloads.get(reference, self.media_payload)
         status = self.media_statuses.get(reference, self.media_status)
         return web.Response(body=payload, status=status)
+
+    async def get_upload_url(self, request: web.Request) -> web.Response:
+        """Answer one outbound media upload-url request with a local URL."""
+        body = await request.json()
+        self.upload_url_requests.append(body)
+        port = request.url.port
+        return web.json_response(
+            {"ret": 0, "upload_full_url": f"http://127.0.0.1:{port}/cdn-upload"}
+        )
+
+    async def cdn_upload(self, request: web.Request) -> web.Response:
+        """Record one encrypted upload and return its CDN reference."""
+        self.uploads.append(await request.read())
+        return web.Response(headers={"x-encrypted-param": "bdd-outbound-ref"})
 
 
 class FakeAgent:
@@ -485,6 +504,10 @@ class Harness:
             allowed_users=tuple(allowed),
             base_url=base_url,
             media_dir=str(self.tmp / "media"),
+            # The listener's default outbound-media root is `<state>/media`, so
+            # the harness names it explicitly: a scenario that sends a file from
+            # the web page needs an approved root the upload directory sits in.
+            outbound_media_dirs=(str(self.tmp / "media"),),
             media_max_age_s=media_max_age_s,
             media_max_bytes=media_max_bytes,
             video_max_bytes=video_max_bytes,
@@ -519,6 +542,8 @@ class Harness:
         app.router.add_post("/ilink/bot/getconfig", self.fake.get_config)
         app.router.add_post("/ilink/bot/sendtyping", self.fake.send_typing)
         app.router.add_get("/download", self.fake.download)
+        app.router.add_post("/ilink/bot/getuploadurl", self.fake.get_upload_url)
+        app.router.add_post("/cdn-upload", self.fake.cdn_upload)
         return app
 
     def _write_credentials(self, base_url: str) -> None:

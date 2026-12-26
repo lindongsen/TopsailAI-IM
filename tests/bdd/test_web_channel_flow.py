@@ -19,6 +19,7 @@ import asyncio
 import json
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -26,7 +27,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 import web_config
 import web_server
-from harness import HUMAN, text_message
+from harness import HUMAN, PNG_BYTES, text_message
 
 scenarios("web_channel.feature")
 
@@ -54,6 +55,9 @@ class WebChannel:
             bridge_timeout_s=5.0,
             operator_user=operator,
             allowed_hosts=web_config.DEFAULT_ALLOWED_HOSTS,
+            # Inside the harness's approved outbound-media root, so a file the
+            # page uploads is a path the bridge will accept.
+            upload_dir=str(harness.tmp / "media" / "web-uploads"),
         )
         self.server = web_server.build_server(self.config)
         self.port = self.server.server_address[1]
@@ -112,6 +116,29 @@ class WebChannel:
         request = urllib.request.Request(self.url(path), data=body, method="POST")
         for name, value in SEND_HEADERS.items():
             request.add_header(name, value)
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, response.read().decode("utf-8")
+        except urllib.error.HTTPError as error:
+            return error.code, error.read().decode("utf-8")
+
+    def post_media(self, name: str, body: bytes):
+        """Perform one upload request with the upload headers.
+
+        Args:
+            name (str): The uploaded file name.
+            body (bytes): The file bytes.
+
+        Returns:
+            tuple: The status code and the decoded body.
+        """
+        request = urllib.request.Request(
+            self.url("/api/media?name=" + urllib.parse.quote(name)),
+            data=body,
+            method="POST",
+        )
+        request.add_header("Content-Type", "application/octet-stream")
+        request.add_header("X-Requested-With", "topsailai-weixin-web")
         try:
             with urllib.request.urlopen(request, timeout=5) as response:
                 return response.status, response.read().decode("utf-8")
@@ -319,3 +346,65 @@ def operator_sent(harness):
         lambda: harness.agent.delivered, "the agent to receive the message"
     )
     harness.agent.delivered.clear()
+
+
+@when(parsers.parse('the operator uploads the image "{name}" on the page'))
+def operator_uploads_image(harness, context, name):
+    """Upload one image through the page's media endpoint.
+
+    Args:
+        harness (Harness): The running listener harness.
+        context (dict): The per-scenario scratch dictionary.
+        name (str): The uploaded file name.
+    """
+    channel = _channel(harness, context)
+    status, body = _request(
+        harness, lambda: channel.post_media(name, PNG_BYTES)
+    )
+    context["media_status"] = status
+    context["media_body"] = json.loads(body)
+
+
+@then("the image is sent to the operator")
+def image_sent_to_operator(harness, context):
+    """Assert the bridge uploaded the image and sent it to the operator.
+
+    The bytes that reached the CDN must be the encrypted upload, so the
+    scenario proves the bridge carried the file rather than only accepting the
+    request.
+
+    Args:
+        harness (Harness): The running listener harness.
+        context (dict): The per-scenario scratch dictionary.
+    """
+    assert context["media_status"] == 200, context["media_body"]
+    assert context["media_body"].get("kind") == "image"
+    harness.wait_until(
+        lambda: harness.fake.uploads, "the bridge to upload the image"
+    )
+    upload = harness.fake.upload_url_requests[0]
+    assert upload["media_type"] == 1
+    assert upload["rawsize"] == len(PNG_BYTES)
+    assert upload["to_user_id"] == HUMAN
+    # The CDN received the encrypted upload, not the plaintext file.
+    assert harness.fake.uploads[0] != PNG_BYTES
+    bodies = harness.fake.delivered
+    assert bodies, "the image was not sent"
+    item = (bodies[-1].get("msg") or {}).get("item_list")[0]
+    assert item["type"] == 2
+    assert item["image_item"]["media"]["encrypt_query_param"] == "bdd-outbound-ref"
+
+
+@then("the uploaded file is deleted from the upload directory")
+def upload_deleted(harness, context):
+    """Assert the stored upload was removed once the bridge answered.
+
+    Args:
+        harness (Harness): The running listener harness.
+        context (dict): The per-scenario scratch dictionary.
+    """
+    uploads = harness.tmp / "media" / "web-uploads"
+    harness.wait_until(
+        lambda: not list(uploads.iterdir()) if uploads.exists() else True,
+        "the upload directory to be empty",
+    )

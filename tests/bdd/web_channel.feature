@@ -32,3 +32,11 @@ Feature: Local web channel
     When the operator types "hello from the web" on the page
     Then the web channel refuses the send
     And the agent receives nothing
+
+  Scenario: A screenshot uploaded on the page is sent to the operator
+    Given the bridge is running with an allowlist of the operator
+    And the operator has just sent a message
+    And the web channel is running against the bridge socket
+    When the operator uploads the image "shot.png" on the page
+    Then the image is sent to the operator
+    And the uploaded file is deleted from the upload directory

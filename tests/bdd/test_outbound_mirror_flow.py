@@ -42,6 +42,7 @@ class MirrorChannel:
             bridge_timeout_s=5.0,
             operator_user=HUMAN,
             allowed_hosts=web_config.DEFAULT_ALLOWED_HOSTS,
+            upload_dir=str(harness.tmp / "media" / "web-uploads"),
         )
         self.server = web_server.build_server(self.config)
         self.port = self.server.server_address[1]

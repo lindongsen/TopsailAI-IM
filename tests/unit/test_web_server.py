@@ -145,6 +145,7 @@ def _config(tmp_path, **overrides):
         bridge_timeout_s=2.0,
         operator_user="operator@im.wechat",
         allowed_hosts=("localhost", "127.0.0.1", "::1"),
+        upload_dir=str(tmp_path / "uploads"),
     )
     values.update(overrides)
     return web_config.WebConfig(**values)
@@ -496,6 +497,8 @@ def test_config_defaults_are_loopback(monkeypatch):
         "TOPSAILAI_WEIXIN_WEB_PORT",
         "TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES",
         "TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS",
+        "TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR",
+        "TOPSAILAI_WEIXIN_MEDIA_DIR",
         "TOPSAILAI_WEIXIN_STATE_DIR",
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET",
     ):
@@ -509,6 +512,24 @@ def test_config_defaults_are_loopback(monkeypatch):
     assert resolved.max_messages == web_config.DEFAULT_MAX_MESSAGES
     assert resolved.operator_user == "user-a"
     assert resolved.allowed_hosts == web_config.DEFAULT_ALLOWED_HOSTS
+    assert resolved.upload_dir.endswith(os.path.join("media", "web-uploads"))
+
+
+def test_config_upload_dir_follows_the_media_dir(monkeypatch, tmp_path):
+    """An operator who moved the media root moves the upload directory with it."""
+    monkeypatch.delenv("TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR", raising=False)
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_MEDIA_DIR", str(tmp_path / "media"))
+
+    resolved = web_config.load_config()
+
+    assert resolved.upload_dir == str(tmp_path / "media" / "web-uploads")
+
+
+def test_config_upload_dir_explicit_value_wins(monkeypatch, tmp_path):
+    """An explicit upload directory is used as given."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR", str(tmp_path / "up"))
+
+    assert web_config.load_config().upload_dir == str(tmp_path / "up")
 
 
 def test_config_clamps_the_message_bound(monkeypatch):
@@ -527,3 +548,159 @@ def test_config_falls_back_on_invalid_values(monkeypatch):
 
     assert resolved.port == web_config.DEFAULT_PORT
     assert resolved.bridge_timeout_s == pytest.approx(15.0)
+
+
+MEDIA_HEADERS = {
+    "Content-Type": "application/octet-stream",
+    "X-Requested-With": "topsailai-weixin-web",
+}
+
+
+def test_upload_sends_the_file_through_the_bridge(channel):
+    """An uploaded image must reach WeChat through the bridge's send_media."""
+    status, body = channel.post(
+        "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+    )
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload == {"ok": True, "sent": True, "kind": "image"}
+    requests = channel.bridge.bridge.requests
+    assert [request["action"] for request in requests] == ["send_media"]
+    sent = requests[0]
+    assert sent["to"] == "operator@im.wechat"
+    assert sent["kind"] == "image"
+    assert sent["fallback_as_file"] is True
+    assert sent["media_path"].endswith("shot.png")
+    assert not os.path.exists(sent["media_path"]), "the upload must be deleted"
+
+
+def test_upload_of_an_unknown_suffix_is_sent_as_a_file(channel):
+    """An unusual suffix must not be refused; the bridge accepts any file."""
+    status, body = channel.post(
+        "/api/media?name=report.pdf", b"pdf-bytes", MEDIA_HEADERS
+    )
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["kind"] == "file"
+    assert channel.bridge.bridge.requests[0]["kind"] == "file"
+
+
+def test_a_bridge_refusal_is_reported_and_the_upload_is_deleted(channel):
+    """A refused send must not leave the file behind."""
+    channel.bridge.bridge.reply_for(
+        "send_media", {"ok": False, "error": "media path is outside the approved directories"}
+    )
+
+    status, body = channel.post(
+        "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+    )
+
+    payload = json.loads(body)
+    assert status == 400
+    assert payload["ok"] is False
+    assert "approved directories" in payload["error"]
+    sent = channel.bridge.bridge.requests[0]
+    assert not os.path.exists(sent["media_path"])
+
+
+def test_upload_requires_the_octet_stream_content_type(channel):
+    """A form post cannot reach the upload endpoint."""
+    status, body = channel.post(
+        "/api/media?name=shot.png",
+        b"png-bytes",
+        {"Content-Type": "multipart/form-data", "X-Requested-With": "topsailai-weixin-web"},
+    )
+
+    assert status == 415
+    assert channel.bridge.bridge.requests == []
+
+
+def test_upload_requires_the_custom_header(channel):
+    """A cross-origin page cannot set the custom header without a preflight."""
+    status, body = channel.post(
+        "/api/media?name=shot.png",
+        b"png-bytes",
+        {"Content-Type": "application/octet-stream"},
+    )
+
+    assert status == 403
+    assert channel.bridge.bridge.requests == []
+
+
+def test_upload_without_an_operator_is_refused_and_writes_nothing(tmp_path):
+    """An empty allowlist leaves no recipient, so nothing is stored."""
+    channel = Channel(tmp_path, operator_user="")
+    try:
+        status, body = channel.post(
+            "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+        )
+        uploads = tmp_path / "uploads"
+        stored = list(uploads.iterdir()) if uploads.exists() else []
+    finally:
+        channel.close()
+
+    payload = json.loads(body)
+    assert status == 400
+    assert payload["ok"] is False
+    assert "operator" in payload["error"]
+    assert channel.bridge.bridge.requests == []
+    assert stored == []
+
+
+def test_upload_without_a_directory_is_refused(tmp_path):
+    """An unconfigured upload directory must refuse instead of guessing one."""
+    channel = Channel(tmp_path, upload_dir="")
+    try:
+        status, body = channel.post(
+            "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+        )
+    finally:
+        channel.close()
+
+    payload = json.loads(body)
+    assert status == 400
+    assert payload["ok"] is False
+    assert "upload directory" in payload["error"]
+    assert channel.bridge.bridge.requests == []
+
+
+def test_upload_refuses_an_empty_body(channel):
+    """An empty upload must not reach the bridge."""
+    status, body = channel.post("/api/media?name=shot.png", b"", MEDIA_HEADERS)
+
+    assert status == 400
+    assert json.loads(body)["ok"] is False
+    assert channel.bridge.bridge.requests == []
+
+
+def test_upload_refuses_a_body_above_the_cap(channel, monkeypatch):
+    """One request must not be able to exhaust memory or disk."""
+    monkeypatch.setattr(web_server, "MAX_UPLOAD_BYTES", 8)
+
+    status, body = channel.post(
+        "/api/media?name=shot.png", b"x" * 9, MEDIA_HEADERS
+    )
+
+    assert status == 413
+    assert channel.bridge.bridge.requests == []
+
+
+def test_media_refusal_uses_the_kind_cap(tmp_path):
+    """Video has its own larger cap, so a 30 MiB clip is accepted and a 30 MiB image is not."""
+    config = _config(tmp_path)
+    channel = web_server.WebChannel(config)
+
+    assert channel.media_refusal("clip.mp4", 30 * 1024 * 1024) == ""
+    assert "cap" in channel.media_refusal("shot.png", 30 * 1024 * 1024)
+
+
+def test_page_carries_the_file_row_and_no_inner_html(channel):
+    """The page must offer an upload row and must never write markup."""
+    status, body = channel.get("/")
+
+    assert status == 200
+    assert 'id="media-form"' in body
+    assert 'type="file"' in body
+    assert "innerHTML" not in body

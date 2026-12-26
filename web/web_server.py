@@ -9,8 +9,10 @@ through the existing `recent` action, asking for both directions so the page
 mirrors what WeChat shows: the messages received from WeChat and the ones the
 bridge sent to it. It sends a message by feeding it through the listener's own
 inbound intake (`inject_inbound`) and mirroring it to the configured WeChat
-conversation (`send`). It never owns the bot token, never polls WeChat, and
-never reads the listener's state files.
+conversation (`send`). It sends an uploaded image, video, or file by writing the
+bytes into its own upload directory and asking the bridge's `send_media` action
+to deliver them, so the bridge keeps owning the media transaction. It never owns
+the bot token, never polls WeChat, and never reads the listener's state files.
 
 There is no user identity: no login, no account, no user id in the page or in
 its API. The single recipient is the configured operator, resolved by the
@@ -25,9 +27,11 @@ Access control is structural rather than a login:
 - a request whose Host header is not an allowed host name is refused, because a
   page on another origin could otherwise reach the loopback port through DNS
   rebinding and read the conversation;
-- the send endpoint requires a JSON content type and a custom request header,
-  neither of which a cross-origin page can set without a preflight the server
-  never answers, so a foreign page cannot drive it;
+- the send and upload endpoints require a custom request header, which a
+  cross-origin page cannot set without a preflight the server never answers, so
+  a foreign page cannot drive them;
+- the send endpoint requires a JSON content type, and the upload endpoint
+  requires `application/octet-stream`, so a form post cannot reach either;
 - the request body is bounded, so one request cannot exhaust memory.
 '''
 
@@ -37,10 +41,12 @@ import json
 import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import web_bridge  # noqa: E402  (path is prepared above)
+import web_media  # noqa: E402  (path is prepared above)
 from web_config import WebConfig, load_config  # noqa: E402
 from web_page import render_page  # noqa: E402
 
@@ -48,8 +54,15 @@ from web_page import render_page  # noqa: E402
 # a JSON envelope adds a little on top. The cap keeps one request from
 # exhausting memory.
 MAX_BODY_BYTES = 64 * 1024
-# The header a same-origin page sets on send. A cross-origin page cannot set a
-# custom header without a preflight, and this server answers no preflight.
+# An upload is bounded by the bridge's own largest cap, so a body the bridge
+# would refuse is never written to disk in the first place.
+MAX_UPLOAD_BYTES = web_media.MAX_VIDEO_BYTES
+# The content type the upload endpoint accepts. A form post cannot set it, so a
+# cross-origin form cannot reach the endpoint.
+UPLOAD_CONTENT_TYPE = "application/octet-stream"
+# The header a same-origin page sets on send and upload. A cross-origin page
+# cannot set a custom header without a preflight, and this server answers no
+# preflight.
 SEND_HEADER = "X-Requested-With"
 SEND_HEADER_VALUE = "topsailai-weixin-web"
 # The fields the page is allowed to see. `user_id` is deliberately absent: the
@@ -74,13 +87,15 @@ def _visible(message):
 class WebChannel:
     """The bridge-facing half of the channel, kept free of HTTP details."""
 
-    def __init__(self, config: WebConfig) -> None:
-        """Store the resolved configuration.
+    def __init__(self, config: WebConfig, log_sink=None) -> None:
+        """Store the resolved configuration and the upload store.
 
         Args:
             config (WebConfig): Resolved web channel configuration.
+            log_sink: Optional sink exposing `write(text)`.
         """
         self._config = config
+        self._uploads = web_media.UploadStore(config.upload_dir, log=log_sink)
 
     def messages(self):
         """Read the newest messages in both directions and the login state.
@@ -154,6 +169,77 @@ class WebChannel:
                 "mirror_error": mirrored.get("error") or "the bridge refused the send",
             }
         return {"ok": True, "mirrored": True}
+
+    def media_refusal(self, name, length):
+        """Report why an upload cannot be accepted, before any byte is written.
+
+        The checks run before the body is stored, so a refused upload never
+        touches the disk. The bridge stays the authority on the path, the kind
+        and the size; this only refuses what the bridge would refuse anyway, so
+        the operator gets a usable message instead of a written file.
+
+        Args:
+            name (str): The uploaded file name.
+            length (int): The declared body length in bytes.
+
+        Returns:
+            str: The refusal reason, or an empty string when the upload may be
+                stored.
+        """
+        if not self._config.operator_user:
+            return (
+                "no operator is configured; set the first entry of "
+                "TOPSAILAI_WEIXIN_ALLOWED_USERS so the channel has a recipient"
+            )
+        if not self._config.upload_dir:
+            return "no upload directory is configured"
+        if length <= 0:
+            return "upload body is empty"
+        kind = web_media.kind_for(name)
+        cap = web_media.max_bytes_for(kind)
+        if length > cap:
+            return f"{kind} upload exceeds the {cap} byte cap"
+        return ""
+
+    def send_media(self, name, stream, length):
+        """Store one upload and ask the bridge to send it to WeChat.
+
+        The file lives only for this send: it is deleted once the bridge
+        answers, whether the send succeeded or failed, so the upload directory
+        cannot grow with every screenshot. Media goes to WeChat only and is not
+        injected into the agent's intake, because the operator asked to send it
+        to the conversation, not to start an agent turn.
+
+        Args:
+            name (str): The uploaded file name.
+            stream: Object exposing `read(size)`.
+            length (int): The declared body length in bytes.
+
+        Returns:
+            dict: `ok`, `sent`, `kind`, and `error` when the send failed.
+        """
+        refusal = self.media_refusal(name, length)
+        if refusal:
+            return {"ok": False, "error": refusal}
+        kind = web_media.kind_for(name)
+        try:
+            path = self._uploads.save(name, stream, length)
+        except (OSError, ValueError) as error:
+            return {"ok": False, "error": f"upload could not be stored: {error}"}
+        try:
+            reply = web_bridge.send_media(
+                self._config, self._config.operator_user, path, kind
+            )
+        except web_bridge.BridgeError as error:
+            return {"ok": False, "error": str(error)}
+        finally:
+            self._uploads.remove(path)
+        if not reply.get("ok"):
+            return {
+                "ok": False,
+                "error": reply.get("error") or "the bridge refused the media send",
+            }
+        return {"ok": True, "sent": True, "kind": kind}
 
 
 class WebHandler(BaseHTTPRequestHandler):
@@ -237,16 +323,22 @@ class WebHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"ok": False, "error": "not found"})
 
-    def do_POST(self):  # noqa: N802 (stdlib naming)
-        """Accept one message to send."""
-        if not self._host_allowed():
-            self._send_json(403, {"ok": False, "error": "host not allowed"})
-            return
-        path = self.path.split("?", 1)[0]
-        if path != "/api/send":
-            self._send_json(404, {"ok": False, "error": "not found"})
-            return
+    def _read_length(self):
+        """Read the declared body length, or report why it is unusable.
 
+        Returns:
+            tuple: The length and None, or None and the refusal reply.
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return None, {"ok": False, "error": "invalid Content-Length"}
+        if length <= 0:
+            return None, {"ok": False, "error": "request body is empty"}
+        return length, None
+
+    def _post_send(self):
+        """Accept one text message to send."""
         content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0]
         if content_type.strip().lower() != "application/json":
             self._send_json(
@@ -260,14 +352,13 @@ class WebHandler(BaseHTTPRequestHandler):
             )
             return
 
-        try:
-            length = int(self.headers.get("Content-Length") or "0")
-        except ValueError:
-            self._send_json(400, {"ok": False, "error": "invalid Content-Length"})
+        length, refusal = self._read_length()
+        if refusal is not None:
+            self._send_json(400, refusal)
             return
-        if length <= 0 or length > MAX_BODY_BYTES:
+        if length > MAX_BODY_BYTES:
             self._send_json(
-                413, {"ok": False, "error": "request body is empty or too large"}
+                413, {"ok": False, "error": "request body is too large"}
             )
             return
 
@@ -284,6 +375,67 @@ class WebHandler(BaseHTTPRequestHandler):
         result = self.channel.send(request.get("text"))
         self._send_json(200 if result.get("ok") else 400, result)
 
+    def _post_media(self, query):
+        """Accept one uploaded file and send it to WeChat.
+
+        The body is the file itself, streamed to disk in bounded chunks rather
+        than buffered whole in memory, so a large video cannot exhaust the
+        process. The name travels in the query string because the body is the
+        bytes; it is reduced to one safe path component before use.
+        """
+        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0]
+        if content_type.strip().lower() != UPLOAD_CONTENT_TYPE:
+            self._send_json(
+                415,
+                {
+                    "ok": False,
+                    "error": f"Content-Type must be {UPLOAD_CONTENT_TYPE}",
+                },
+            )
+            return
+        if (self.headers.get(SEND_HEADER) or "").strip() != SEND_HEADER_VALUE:
+            self._send_json(
+                403,
+                {"ok": False, "error": f"missing {SEND_HEADER} header"},
+            )
+            return
+
+        length, refusal = self._read_length()
+        if refusal is not None:
+            self._send_json(400, refusal)
+            return
+        if length > MAX_UPLOAD_BYTES:
+            self._send_json(
+                413, {"ok": False, "error": "upload is too large"}
+            )
+            return
+
+        name = (parse_qs(query).get("name") or [""])[0]
+        refusal = self.channel.media_refusal(name, length)
+        if refusal:
+            # The body is deliberately not read: a refused upload must not be
+            # written anywhere, and the connection closes with the reply.
+            self.close_connection = True
+            self._send_json(400, {"ok": False, "error": refusal})
+            return
+
+        result = self.channel.send_media(name, self.rfile, length)
+        self._send_json(200 if result.get("ok") else 400, result)
+
+    def do_POST(self):  # noqa: N802 (stdlib naming)
+        """Accept one message to send, or one uploaded file."""
+        if not self._host_allowed():
+            self._send_json(403, {"ok": False, "error": "host not allowed"})
+            return
+        parts = urlsplit(self.path)
+        if parts.path == "/api/send":
+            self._post_send()
+            return
+        if parts.path == "/api/media":
+            self._post_media(parts.query)
+            return
+        self._send_json(404, {"ok": False, "error": "not found"})
+
 
 def build_server(config: WebConfig, log_sink=None) -> ThreadingHTTPServer:
     """Build the HTTP server for one channel run.
@@ -295,7 +447,7 @@ def build_server(config: WebConfig, log_sink=None) -> ThreadingHTTPServer:
     Returns:
         ThreadingHTTPServer: The bound server, ready to serve.
     """
-    channel = WebChannel(config)
+    channel = WebChannel(config, log_sink=log_sink)
 
     class BoundHandler(WebHandler):
         """The handler bound to this channel's configuration."""

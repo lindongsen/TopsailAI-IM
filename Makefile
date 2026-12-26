@@ -110,6 +110,7 @@ PAYLOAD_TOOLS := \
 PAYLOAD_WEB := \
 	web/web_config.py \
 	web/web_bridge.py \
+	web/web_media.py \
 	web/web_page.py \
 	web/web_server.py
 

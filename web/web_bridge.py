@@ -10,10 +10,9 @@ speaks the same JSON-line protocol as every other client, and it reuses
 `plugin_weixin/weixin_bridge.py` for the socket call and the failure wording, so
 there is exactly one implementation of that logic in the project.
 
-Only four existing actions are used: `recent`, `status`, `send` and
-`inject_inbound`. No action is added for this channel, because the dispatch
-table is pinned by the skill document guard and the skill belongs to another
-ledger.
+Five existing actions are used: `recent`, `status`, `send`, `inject_inbound` and
+`send_media`. No action is added for this channel, because the dispatch table is
+pinned by the skill document guard and the skill belongs to another ledger.
 '''
 
 from __future__ import annotations
@@ -174,3 +173,36 @@ def send(config, user_id, text):
         BridgeError: When the bridge is unreachable.
     """
     return _call(config, {"action": "send", "to": user_id, "text": text})
+
+
+def send_media(config, user_id, media_path, kind, fallback_as_file=True):
+    """Send one local media file to the configured WeChat conversation.
+
+    The bridge owns the whole media transaction: it validates the path against
+    its approved outbound-media directories, checks the kind and the size cap,
+    encrypts the bytes and uploads them to the WeChat CDN. The channel only
+    names an absolute path, so binary data never travels through the socket.
+
+    Args:
+        config (web_config.WebConfig): Resolved web channel configuration.
+        user_id (str): The WeChat user id to address.
+        media_path (str): Absolute path of the file to send.
+        kind (str): One of image, video, voice, or file.
+        fallback_as_file (bool): Enable the bridge's default file fallback.
+
+    Returns:
+        dict: The bridge reply.
+
+    Raises:
+        BridgeError: When the bridge is unreachable.
+    """
+    return _call(
+        config,
+        {
+            "action": "send_media",
+            "to": user_id,
+            "media_path": media_path,
+            "kind": kind,
+            "fallback_as_file": bool(fallback_as_file),
+        },
+    )

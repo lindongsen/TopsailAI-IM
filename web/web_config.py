@@ -45,6 +45,10 @@ class WebConfig:
     bridge_timeout_s: float
     operator_user: str
     allowed_hosts: tuple[str, ...]
+    # Where an uploaded file is written before the bridge sends it. It must sit
+    # inside one of the listener's approved outbound-media roots, or the bridge
+    # refuses the send. Empty disables uploads instead of guessing a directory.
+    upload_dir: str = ""
 
 
 def _read_port(name: str, default: int) -> int:
@@ -148,6 +152,33 @@ def _read_operator_user() -> str:
     return ""
 
 
+def _read_upload_dir(state_dir: str) -> str:
+    """Read the directory an uploaded file is written to before it is sent.
+
+    The bridge accepts a media source only inside one of its approved
+    outbound-media roots, and the listener's default roots are the agent
+    workspace and `<state>/media`. The default here therefore sits inside
+    `<state>/media`, and it follows `TOPSAILAI_WEIXIN_MEDIA_DIR` when the
+    operator moved that directory. An explicit value wins, because an operator
+    who moved the approved roots must be able to move the upload directory with
+    them.
+
+    Args:
+        state_dir (str): The resolved listener state directory.
+
+    Returns:
+        str: The absolute upload directory.
+    """
+    explicit = (os.environ.get("TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR") or "").strip()
+    if explicit:
+        return os.path.abspath(os.path.expanduser(explicit))
+    media_dir = (os.environ.get("TOPSAILAI_WEIXIN_MEDIA_DIR") or "").strip()
+    base = os.path.abspath(os.path.expanduser(media_dir)) if media_dir else os.path.join(
+        state_dir, "media"
+    )
+    return os.path.join(base, "web-uploads")
+
+
 def load_config() -> WebConfig:
     """Build the web channel configuration from the environment.
 
@@ -175,4 +206,5 @@ def load_config() -> WebConfig:
         ),
         operator_user=_read_operator_user(),
         allowed_hosts=_read_allowed_hosts(),
+        upload_dir=_read_upload_dir(state_dir),
     )

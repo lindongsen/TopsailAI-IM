@@ -233,7 +233,7 @@ def test_web_modules_import_under_python_38():
         "import sys; "
         "sys.path.insert(0, sys.argv[1]); "
         "sys.path.insert(0, sys.argv[2]); "
-        "import web_config, web_bridge, web_page, web_server; "
+        "import web_config, web_bridge, web_media, web_page, web_server; "
         "print(sys.version.split()[0])"
     )
     result = subprocess.run(
@@ -314,6 +314,11 @@ def test_web_env_template_declares_the_channel_keys_with_code_defaults():
     for name, default in expected.items():
         line = f'{name}="${{{name}:-{default}}}"'
         assert line in template, f"missing declaration: {line}"
+
+    # The upload directory has no constant default: the code derives it from the
+    # listener's media directory, so the template declares it empty.
+    upload = "TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR"
+    assert f'{upload}="${{{upload}:-}}"' in template, "missing upload dir declaration"
 
 
 def test_listener_env_no_longer_declares_the_web_keys():
@@ -448,6 +453,7 @@ def test_makefile_web_payload_carries_the_channel_and_its_bridge_client():
     for path in (
         "web/web_config.py",
         "web/web_bridge.py",
+        "web/web_media.py",
         "web/web_page.py",
         "web/web_server.py",
     ):
