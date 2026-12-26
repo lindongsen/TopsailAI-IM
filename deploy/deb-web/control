@@ -5,7 +5,7 @@ Maintainer: DawsonLin <lin_dongsen@126.com>
 Package: topsailai-weixin-web
 Version: __VERSION__
 Architecture: __ARCH__
-Depends: topsailai-weixin, python3 (>= 3.11), systemd, bash
+Depends: topsailai-weixin, python3, systemd, bash
 Description: Local web channel for the TopsailAI WeChat bridge
  Serves a local page that mirrors the WeChat conversation and lets the
  operator type one message. It is a client of the bridge socket, not a second

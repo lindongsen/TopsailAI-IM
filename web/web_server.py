@@ -31,6 +31,8 @@ Access control is structural rather than a login:
 - the request body is bounded, so one request cannot exhaust memory.
 '''
 
+from __future__ import annotations
+
 import json
 import os
 import sys

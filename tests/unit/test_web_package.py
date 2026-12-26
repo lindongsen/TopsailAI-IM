@@ -173,6 +173,86 @@ def test_package_control_declares_the_listener_dependency():
     assert "__INSTALL_DIR__" in control
 
 
+def test_package_control_does_not_pin_a_python_version():
+    """The channel is stdlib-only, so any system python3 must satisfy it.
+
+    A version pin makes the package uninstallable on a host whose `python3`
+    package is older, which is exactly what happened on Ubuntu 20.04 focal
+    (python3 3.8.2). The unit runs `/usr/bin/python3`, so the pin and the unit
+    disagreed with each other.
+    """
+    control = _read(CONTROL_PATH)
+
+    depends = next(
+        line for line in control.splitlines() if line.startswith("Depends:")
+    )
+    assert "python3" in depends
+    assert "python3 (" not in depends, f"python3 must carry no version pin: {depends}"
+
+
+def _python38() -> str:
+    """Return a Python 3.8 interpreter path, or "" when none is available.
+
+    The web channel must import on the oldest interpreter a supported host can
+    offer, so the test looks for a real 3.8 rather than asserting the source
+    text. `uv python find` is tried second because a developer machine may keep
+    the interpreter in uv's store instead of on PATH.
+
+    Returns:
+        str: Absolute path of a 3.8 interpreter, or "" when none exists.
+    """
+    found = shutil.which("python3.8")
+    if found:
+        return found
+    uv = shutil.which("uv")
+    if uv is None:
+        return ""
+    result = subprocess.run(
+        [uv, "python", "find", "3.8"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    path = result.stdout.strip()
+    return path if result.returncode == 0 and os.path.exists(path) else ""
+
+
+def test_web_modules_import_under_python_38():
+    """Every shipped channel module must import on Python 3.8.
+
+    The package declares no python3 version pin, so a focal host runs the
+    channel on 3.8. An annotation such as `tuple[str, ...]` or `X | None` is
+    evaluated at import there unless the module postpones it, and the failure
+    appears only after the package is installed.
+    """
+    interpreter = _python38()
+    if not interpreter:
+        pytest.skip("no Python 3.8 interpreter is available")
+
+    script = (
+        "import sys; "
+        "sys.path.insert(0, sys.argv[1]); "
+        "sys.path.insert(0, sys.argv[2]); "
+        "import web_config, web_bridge, web_page, web_server; "
+        "print(sys.version.split()[0])"
+    )
+    result = subprocess.run(
+        [
+            interpreter,
+            "-S",
+            "-c",
+            script,
+            os.path.join(PROJECT_DIR, "web"),
+            os.path.join(PROJECT_DIR, "plugin_weixin"),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().startswith("3.8"), result.stdout
+
+
 def test_package_conffiles_declares_the_web_template():
     """The operator's web settings must survive an upgrade."""
     conffiles = _read(CONFFILES_PATH)

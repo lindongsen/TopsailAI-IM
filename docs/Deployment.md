@@ -126,6 +126,12 @@ stdlib-only Python, so it needs no virtualenv and no network at service start.
 It runs as the listener unit's `User=` when that unit is installed, because the
 bridge socket is mode `0600` and owned by the listener's account.
 
+Because the unit uses the system interpreter, the package declares `python3`
+with no version constraint and the channel modules postpone annotation
+evaluation (`from __future__ import annotations`). A host whose `python3` is
+older than 3.11 — Ubuntu 20.04 focal ships 3.8 — therefore installs and runs the
+channel; the listener still needs 3.11 or newer, because `uv` provides it.
+
 `config/weixin-web.env` is declared in `conffiles`, so an operator edit survives
 an upgrade. The unit sources the gateway `weixin.env` first and
 `config/weixin-web.env` second, so a value set in the gateway file wins over the

@@ -16,6 +16,8 @@ An empty allowlist leaves no operator, and the channel then refuses to send
 instead of guessing a recipient.
 '''
 
+from __future__ import annotations
+
 import os
 from dataclasses import dataclass
 

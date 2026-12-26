@@ -16,6 +16,8 @@ table is pinned by the skill document guard and the skill belongs to another
 ledger.
 '''
 
+from __future__ import annotations
+
 import os
 import sys
 

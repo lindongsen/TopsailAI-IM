@@ -19,6 +19,8 @@ inject markup into the page. There is no Markdown renderer, which is a stated
 non-goal of this project.
 '''
 
+from __future__ import annotations
+
 PAGE_TITLE = "TopsailAI Weixin"
 
 PAGE_HTML = """<!DOCTYPE html>
