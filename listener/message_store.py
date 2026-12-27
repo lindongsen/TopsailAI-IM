@@ -1,0 +1,283 @@
+'''
+Author: DawsonLin
+Email: lin_dongsen@126.com
+Created: 2026-12-27
+Purpose: Persist im_bridge messages through an ORM, with a configurable retention.
+
+The bus records every message it carries so an operator can answer two questions
+after the fact: where did this message come from, and where did it go. The record
+therefore stores `source` (the endpoint that produced it), `destination` (the
+endpoint it was addressed to), `direction` and `delivery` (the outcome of the
+delivery) beside the message body.
+
+The store is an ORM model, not raw SQL, so the same code runs on SQLite and on
+PostgreSQL: the URL is configuration and the schema uses only portable column
+types. No dialect-specific type, function or upsert appears here.
+
+Retention is bounded. Messages accumulate forever otherwise, so rows older than
+the configured window are deleted on write and at startup. A non-positive window
+falls back to the default, because a zero would either delete everything or grow
+without bound depending on how it was read.
+
+Every failure here is non-fatal. The store is an observation of the bus, never a
+delivery guarantee, so a database that cannot be reached must not fail a poll or
+block a message: the failure is logged and the caller continues.
+'''
+
+import os
+import time
+
+from sqlalchemy import BigInteger, Integer, String, Text, create_engine, delete, func, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
+from im_bridge import (
+    DELIVERY_SENT,
+    DESTINATION_AGENT,
+    DIRECTION_IN,
+    BridgeMessage,
+)
+
+# A year of history is enough to answer "where did this come from" for any
+# conversation still worth reading, and small enough that the table stays cheap.
+DEFAULT_RETENTION_DAYS = 365
+
+# The default store is a SQLite file beside the other listener state, so a fresh
+# install needs no database server. An operator who runs PostgreSQL sets the URL.
+DEFAULT_STORE_FILENAME = "messages.db"
+
+MS_PER_DAY = 24 * 60 * 60 * 1000
+
+
+class Base(DeclarativeBase):
+    """Declarative base of the message store."""
+
+
+class BridgeMessageRow(Base):
+    """One persisted bridge message.
+
+    The columns make provenance and destination unambiguous: `source` names the
+    endpoint that produced the message, `destination` the endpoint it was
+    addressed to, and `delivery` the outcome of the delivery.
+    """
+
+    __tablename__ = "bridge_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    destination: Mapped[str] = mapped_column(
+        String(64), nullable=False, default=DESTINATION_AGENT
+    )
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, default="text")
+    timestamp_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    direction: Mapped[str] = mapped_column(String(8), nullable=False, default=DIRECTION_IN)
+    delivery: Mapped[str] = mapped_column(String(16), nullable=False, default=DELIVERY_SENT)
+    created_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+
+
+def default_store_url(state_dir: str) -> str:
+    """Return the default SQLite URL for a state directory.
+
+    Args:
+        state_dir (str): The listener state directory.
+
+    Returns:
+        str: A SQLAlchemy URL pointing at the message database in that directory.
+    """
+    path = os.path.join(state_dir, DEFAULT_STORE_FILENAME)
+    return f"sqlite:///{path}"
+
+
+def normalize_retention_days(value) -> int:
+    """Return a usable retention window in days.
+
+    A non-positive or unreadable value falls back to the default, because a zero
+    would either delete every row or grow without bound depending on how it was
+    read, and neither is a retention policy.
+
+    Args:
+        value: The candidate retention, in days.
+
+    Returns:
+        int: A positive number of days.
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return DEFAULT_RETENTION_DAYS
+    return value
+
+
+class MessageStore:
+    """ORM-backed record of the messages the bus carried."""
+
+    def __init__(
+        self,
+        url: str,
+        log=None,
+        retention_days: int = DEFAULT_RETENTION_DAYS,
+        now_ms=None,
+    ) -> None:
+        """Open the store and make sure its schema exists.
+
+        Args:
+            url (str): SQLAlchemy URL of the database.
+            log: Callable sink receiving one diagnostic line, or None.
+            retention_days (int): Days a message is kept before it is pruned.
+            now_ms: Callable returning the current time in milliseconds, or None.
+        """
+        self._url = url
+        self._log = log or (lambda message: None)
+        self._retention_days = normalize_retention_days(retention_days)
+        self._now_ms = now_ms or (lambda: int(time.time() * 1000))
+        self._engine = None
+        self._session_factory = None
+        self._open()
+
+    def _open(self) -> None:
+        """Create the engine, the schema and the session factory.
+
+        A store that cannot be opened is reported and left unusable: the bus
+        keeps carrying messages, and the failure is visible in the log.
+        """
+        try:
+            self._prepare_sqlite_directory()
+            connect_args = {}
+            if self._url.startswith("sqlite"):
+                # The bridge server and the poll loop may touch the store from
+                # different threads, so the SQLite connection must allow it.
+                connect_args["check_same_thread"] = False
+            self._engine = create_engine(self._url, connect_args=connect_args)
+            Base.metadata.create_all(self._engine)
+            self._session_factory = sessionmaker(bind=self._engine, expire_on_commit=False)
+        except Exception as error:
+            self._engine = None
+            self._session_factory = None
+            self._log(f"message store unavailable: {type(error).__name__}: {error}")
+
+    def _prepare_sqlite_directory(self) -> None:
+        """Create the parent directory of a SQLite file URL.
+
+        SQLite creates the file but not the directory, so a fresh state
+        directory would otherwise fail on the first write.
+        """
+        if not self._url.startswith("sqlite:///"):
+            return
+        path = self._url[len("sqlite:///"):]
+        if not path or path == ":memory:":
+            return
+        directory = os.path.dirname(os.path.abspath(path))
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+
+    @property
+    def available(self) -> bool:
+        """Return whether the store opened successfully.
+
+        Returns:
+            bool: True when the engine and schema are usable.
+        """
+        return self._session_factory is not None
+
+    def record(self, message: BridgeMessage, now_ms: int | None = None) -> bool:
+        """Persist one message and prune rows outside the retention window.
+
+        Args:
+            message (BridgeMessage): The message to persist.
+            now_ms (int | None): The current time in milliseconds, or None.
+
+        Returns:
+            bool: True when the row was written.
+        """
+        if self._session_factory is None:
+            return False
+        moment = self._now_ms() if now_ms is None else now_ms
+        try:
+            with self._session_factory() as session:
+                session.add(
+                    BridgeMessageRow(
+                        source=message.source,
+                        destination=message.destination,
+                        user_id=message.user_id,
+                        text=message.text,
+                        kind=message.kind,
+                        timestamp_ms=message.timestamp_ms,
+                        direction=message.direction,
+                        delivery=message.delivery,
+                        created_at_ms=moment,
+                    )
+                )
+                session.commit()
+        except Exception as error:
+            self._log(f"message store write failed: {type(error).__name__}: {error}")
+            return False
+        self.prune(now_ms=moment)
+        return True
+
+    def prune(self, now_ms: int | None = None) -> int:
+        """Delete rows older than the retention window.
+
+        Args:
+            now_ms (int | None): The current time in milliseconds, or None.
+
+        Returns:
+            int: The number of rows deleted.
+        """
+        if self._session_factory is None:
+            return 0
+        moment = self._now_ms() if now_ms is None else now_ms
+        cutoff = moment - self._retention_days * MS_PER_DAY
+        try:
+            with self._session_factory() as session:
+                result = session.execute(
+                    delete(BridgeMessageRow).where(BridgeMessageRow.created_at_ms < cutoff)
+                )
+                session.commit()
+                return int(result.rowcount or 0)
+        except Exception as error:
+            self._log(f"message store prune failed: {type(error).__name__}: {error}")
+            return 0
+
+    def count(self) -> int:
+        """Return the number of stored messages.
+
+        Returns:
+            int: The row count, or 0 when the store is unavailable.
+        """
+        if self._session_factory is None:
+            return 0
+        try:
+            with self._session_factory() as session:
+                return int(session.execute(select(func.count()).select_from(BridgeMessageRow)).scalar_one())
+        except Exception as error:
+            self._log(f"message store count failed: {type(error).__name__}: {error}")
+            return 0
+
+    def recent(self, limit: int = 50) -> list[BridgeMessageRow]:
+        """Return the newest stored messages, newest first.
+
+        Args:
+            limit (int): Maximum number of rows to return.
+
+        Returns:
+            list[BridgeMessageRow]: The newest rows, or an empty list.
+        """
+        if self._session_factory is None:
+            return []
+        try:
+            with self._session_factory() as session:
+                statement = (
+                    select(BridgeMessageRow)
+                    .order_by(BridgeMessageRow.id.desc())
+                    .limit(limit)
+                )
+                return list(session.execute(statement).scalars())
+        except Exception as error:
+            self._log(f"message store read failed: {type(error).__name__}: {error}")
+            return []
+
+    def close(self) -> None:
+        """Dispose the engine, releasing its connections."""
+        if self._engine is not None:
+            self._engine.dispose()
+        self._engine = None
+        self._session_factory = None

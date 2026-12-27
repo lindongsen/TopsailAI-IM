@@ -1,0 +1,257 @@
+'''
+Author: DawsonLin
+Email: lin_dongsen@126.com
+Created: 2026-12-27
+Purpose: The im_bridge message bus: source vocabulary, endpoint registry, routing.
+
+The architecture is `endpoints <-> IM_BRIDGE`. `im_bridge` is the core: it
+coordinates messages, owns where a message came from and where it goes, and
+persists the record. An endpoint is a logical concept, not a transport: it is a
+message source and a message receiver at once, and each endpoint owns its own
+send and receive mechanism, so one endpoint can be maintained without touching
+another. Endpoints never talk to each other directly: every message between two
+endpoints, and every message between an endpoint and the agent, passes through
+the bridge.
+
+An endpoint is any party that can send or receive a message: an external user's
+WeChat, the local im_web page, a scheduled task, a script-triggered hook, or the
+agent's own hook. The agent is itself an endpoint.
+
+Adding an endpoint type is registering one endpoint, not editing this module.
+The core owns the source vocabulary, the endpoint registry, the routing decision,
+the persistence and the delivery call; an endpoint owns its own transport and its
+own translation. That is the whole point of the refactor.
+
+Delivery channels are independent. A failure on one endpoint never suppresses
+another, so a message that cannot reach WeChat still reaches im_web while im_web
+is connected. `dispatch` therefore attempts every resolved endpoint and reports
+the outcome per endpoint instead of stopping at the first failure.
+'''
+
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+# The closed source vocabulary. A message names the endpoint that produced it,
+# and a value outside this set is refused rather than stored, because an
+# unattributed message cannot be routed or diagnosed.
+SOURCE_USER_WECHAT = "user_wechat"
+SOURCE_IM_WEB = "im_web"
+SOURCE_SCHEDULER = "scheduler"
+SOURCE_HOOK = "hook"
+SOURCE_AGENT = "agent"
+SOURCES = frozenset(
+    {
+        SOURCE_USER_WECHAT,
+        SOURCE_IM_WEB,
+        SOURCE_SCHEDULER,
+        SOURCE_HOOK,
+        SOURCE_AGENT,
+    }
+)
+
+# The destination that means "the agent". A message that names no destination
+# goes here, which keeps every existing caller working unchanged.
+DESTINATION_AGENT = "agent"
+# The delivery outcome recorded for one message. `pending` is the state of a
+# message that is persisted before its delivery is attempted, so a delivery that
+# never completes is still attributable.
+DELIVERY_PENDING = "pending"
+DELIVERY_SENT = "sent"
+DELIVERY_FAILED = "failed"
+
+# Direction labels, matching the in-memory recent-message buffers.
+DIRECTION_IN = "in"
+DIRECTION_OUT = "out"
+
+
+def normalize_source(value: Any, default: str = SOURCE_HOOK) -> str:
+    """Return a usable source identifier.
+
+    A caller that names no source is attributed to the endpoint that delivered
+    the message, never left unattributed. A value outside the vocabulary is
+    refused rather than silently replaced, because a wrong source is worse than
+    a missing one.
+
+    Args:
+        value: The candidate source, as received from a caller.
+        default (str): The source used when the caller named none.
+
+    Returns:
+        str: A source identifier from `SOURCES`.
+
+    Raises:
+        ValueError: When the value is present but outside the vocabulary.
+    """
+    if value is None:
+        return default
+    if not isinstance(value, str):
+        raise ValueError(f"source must be a string, got {type(value).__name__}")
+    candidate = value.strip()
+    if not candidate:
+        return default
+    if candidate not in SOURCES:
+        known = ", ".join(sorted(SOURCES))
+        raise ValueError(f"unknown source {candidate!r}; expected one of: {known}")
+    return candidate
+
+
+@dataclass
+class BridgeMessage:
+    """One message carried by the bus.
+
+    The record makes provenance and destination unambiguous: `source` names the
+    endpoint that produced the message, `destination` names the endpoint the
+    message is addressed to, and `delivery` names the outcome of the delivery.
+    """
+
+    source: str
+    text: str
+    user_id: str = ""
+    kind: str = "text"
+    timestamp_ms: int = 0
+    destination: str = DESTINATION_AGENT
+    direction: str = DIRECTION_IN
+    delivery: str = DELIVERY_SENT
+
+
+class Endpoint(Protocol):
+    """One party the bus can deliver to.
+
+    An endpoint owns its own transport and its own translation between its wire
+    format and a bridge message. The bus only calls `deliver`.
+    """
+
+    name: str
+
+    async def deliver(self, message: BridgeMessage) -> None:
+        """Deliver one message to this endpoint.
+
+        Args:
+            message (BridgeMessage): The message to deliver.
+
+        Raises:
+            Exception: When the delivery failed, so the bus can report it.
+        """
+
+
+@dataclass
+class DispatchResult:
+    """The per-endpoint outcome of one dispatch.
+
+    A failure on one endpoint never suppresses another, so the result names both
+    the endpoints that received the message and the ones that failed.
+    """
+
+    delivered: tuple[str, ...] = ()
+    failed: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def ok(self) -> bool:
+        """Return whether every resolved endpoint received the message.
+
+        Returns:
+            bool: True when nothing failed.
+        """
+        return not self.failed
+
+
+class UnknownDestination(Exception):
+    """Raised when a message names a destination that is not registered."""
+
+
+class ImBridge:
+    """The message bus: an endpoint registry plus the routing decision."""
+
+    def __init__(self, log=None) -> None:
+        """Create an empty bus.
+
+        Args:
+            log: Callable sink receiving one diagnostic line, or None.
+        """
+        self._endpoints: dict[str, Endpoint] = {}
+        self._log = log or (lambda message: None)
+
+    def register(self, endpoint: Endpoint) -> None:
+        """Register one endpoint under its own name.
+
+        Registering is the only step a new endpoint type needs: the routing code
+        is not edited, which is what makes the bus extensible.
+
+        Args:
+            endpoint (Endpoint): The endpoint to register.
+
+        Raises:
+            ValueError: When the endpoint has no usable name.
+        """
+        name = getattr(endpoint, "name", "")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("an endpoint must have a non-empty name")
+        self._endpoints[name.strip()] = endpoint
+
+    def names(self) -> tuple[str, ...]:
+        """Return the registered endpoint names, sorted.
+
+        Returns:
+            tuple[str, ...]: The registered names.
+        """
+        return tuple(sorted(self._endpoints))
+
+    def resolve(self, destination: str) -> list[Endpoint]:
+        """Resolve a destination to the endpoints that own it.
+
+        A destination may name one endpoint or several, separated by commas. A
+        destination that is not registered is refused, because a message
+        delivered to a guessed destination is worse than a refused one.
+
+        Args:
+            destination (str): The destination named by the message.
+
+        Returns:
+            list[Endpoint]: The endpoints to deliver to, in the named order.
+
+        Raises:
+            UnknownDestination: When any named endpoint is not registered.
+        """
+        raw = destination if isinstance(destination, str) else ""
+        names = [part.strip() for part in raw.split(",") if part.strip()]
+        if not names:
+            names = [DESTINATION_AGENT]
+        missing = [name for name in names if name not in self._endpoints]
+        if missing:
+            known = ", ".join(self.names()) or "none"
+            raise UnknownDestination(
+                f"unregistered destination: {', '.join(missing)}; "
+                f"registered endpoints: {known}"
+            )
+        return [self._endpoints[name] for name in names]
+
+    async def dispatch(self, message: BridgeMessage) -> DispatchResult:
+        """Deliver one message to every endpoint its destination names.
+
+        Every resolved endpoint is attempted even when an earlier one fails, so
+        one channel's failure never suppresses another.
+
+        Args:
+            message (BridgeMessage): The message to deliver.
+
+        Returns:
+            DispatchResult: The endpoints that received it and the ones that
+                failed, with the failure reason.
+
+        Raises:
+            UnknownDestination: When the destination is not registered, so
+                nothing is delivered.
+        """
+        endpoints = self.resolve(message.destination)
+        delivered: list[str] = []
+        failed: dict[str, str] = {}
+        for endpoint in endpoints:
+            try:
+                await endpoint.deliver(message)
+            except Exception as error:
+                reason = f"{type(error).__name__}: {error}"
+                failed[endpoint.name] = reason
+                self._log(f"delivery to {endpoint.name} failed: {reason}")
+                continue
+            delivered.append(endpoint.name)
+        return DispatchResult(delivered=tuple(delivered), failed=failed)

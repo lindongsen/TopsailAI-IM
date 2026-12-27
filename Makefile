@@ -74,9 +74,11 @@ PAYLOAD_LISTENER := \
 	listener/hint_messages.py \
 	listener/host_identity.py \
 	listener/host_load.py \
+	listener/im_bridge.py \
 	listener/inbound_validation.py \
 	listener/instance_lock.py \
 	listener/message_index.py \
+	listener/message_store.py \
 	listener/pipe_writer.py \
 	listener/progress.py \
 	listener/qr_render.py \

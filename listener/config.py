@@ -17,6 +17,10 @@ from inbound_validation import (
     DEFAULT_BLOCKED_TEXTS,
     DEFAULT_REJECTION_REPLY,
 )
+from message_store import (
+    DEFAULT_RETENTION_DAYS as DEFAULT_MESSAGE_RETENTION_DAYS,
+    default_store_url,
+)
 
 DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".topsailai-weixin")
 DEFAULT_LOG_MAX_BYTES = 5 * 1024 * 1024
@@ -196,6 +200,14 @@ class ListenerConfig:
     outbound_media_dirs: tuple[str, ...] = ()
     message_index_path: str = ""
     message_index_max: int = DEFAULT_MESSAGE_INDEX_MAX
+    # The im_bridge message store is an ORM URL, so the same code runs on SQLite
+    # and on PostgreSQL: the default is a file beside the other listener state,
+    # and an operator who runs a database server sets the URL.
+    message_store_url: str = ""
+    # Days a persisted message is kept before it is pruned. A non-positive value
+    # falls back to the default, because a zero would either delete everything
+    # or grow without bound.
+    message_retention_days: int = DEFAULT_MESSAGE_RETENTION_DAYS
     # Reply tokens are persisted so a restart does not kill the reply channel.
     # The file holds a credential that authorises sending to a conversation, so
     # it is owner-only and the operator can turn persistence off entirely.
@@ -532,6 +544,12 @@ def load_config() -> ListenerConfig:
         os.environ.get("TOPSAILAI_WEIXIN_MESSAGE_INDEX_PATH")
         or os.path.join(state_dir, "messages.json")
     )
+    # The im_bridge message store is an ORM URL, so the same code runs on SQLite
+    # and on PostgreSQL. The default is a file beside the other listener state.
+    message_store_url = (
+        os.environ.get("TOPSAILAI_WEIXIN_MESSAGE_STORE_URL")
+        or default_store_url(state_dir)
+    )
     # Reply tokens live in their own file so a restart can restore the reply
     # channel without waiting for the next inbound message.
     context_tokens_path = (
@@ -641,6 +659,10 @@ def load_config() -> ListenerConfig:
         message_index_path=message_index_path,
         message_index_max=_read_int(
             "TOPSAILAI_WEIXIN_MESSAGE_INDEX_MAX", DEFAULT_MESSAGE_INDEX_MAX
+        ),
+        message_store_url=message_store_url,
+        message_retention_days=_read_int(
+            "TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS", DEFAULT_MESSAGE_RETENTION_DAYS
         ),
         context_tokens_path=context_tokens_path,
         context_tokens_max=_read_int(

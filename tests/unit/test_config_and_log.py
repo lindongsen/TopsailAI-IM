@@ -574,3 +574,50 @@ def test_weixin_env_template_declares_the_connect_marker_keys():
     assert (
         'TOPSAILAI_WEIXIN_CONNECT_MARKER_PATH="${TOPSAILAI_WEIXIN_CONNECT_MARKER_PATH:-${TOPSAILAI_WEIXIN_STATE_DIR}/connect.enabled}"'
     ) in env_file
+
+
+def test_message_store_defaults_to_a_sqlite_file_in_the_state_dir(monkeypatch, tmp_path):
+    """The store URL defaults beside the other listener state."""
+    monkeypatch.delenv("TOPSAILAI_WEIXIN_MESSAGE_STORE_URL", raising=False)
+    monkeypatch.delenv("TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS", raising=False)
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", str(tmp_path))
+
+    resolved = config.load_config()
+    assert resolved.message_store_url == f"sqlite:///{tmp_path / 'messages.db'}"
+    assert resolved.message_retention_days == config.DEFAULT_MESSAGE_RETENTION_DAYS
+
+
+def test_message_store_url_and_retention_are_configurable(monkeypatch):
+    """An explicit URL and retention replace the defaults."""
+    monkeypatch.setenv(
+        "TOPSAILAI_WEIXIN_MESSAGE_STORE_URL",
+        "postgresql+psycopg://user@localhost:5432/weixin",
+    )
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS", "30")
+
+    resolved = config.load_config()
+    assert resolved.message_store_url == "postgresql+psycopg://user@localhost:5432/weixin"
+    assert resolved.message_retention_days == 30
+
+
+def test_message_retention_falls_back_when_invalid(monkeypatch):
+    """A non-positive or unreadable retention falls back to the default."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS", "0")
+    assert config.load_config().message_retention_days == config.DEFAULT_MESSAGE_RETENTION_DAYS
+
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS", "not-a-number")
+    assert config.load_config().message_retention_days == config.DEFAULT_MESSAGE_RETENTION_DAYS
+
+
+def test_weixin_env_template_declares_the_message_store_keys():
+    """The template carries the store keys with their defaults."""
+    project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    env_path = os.path.join(project_dir, "config", "weixin.env")
+    with open(env_path, "r", encoding="utf-8") as handle:
+        env_file = handle.read()
+    assert (
+        'TOPSAILAI_WEIXIN_MESSAGE_STORE_URL="${TOPSAILAI_WEIXIN_MESSAGE_STORE_URL:-sqlite:///${TOPSAILAI_WEIXIN_STATE_DIR}/messages.db}"'
+    ) in env_file
+    assert (
+        'TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS="${TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS:-365}"'
+    ) in env_file

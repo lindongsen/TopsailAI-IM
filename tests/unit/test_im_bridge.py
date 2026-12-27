@@ -1,0 +1,148 @@
+'''
+Author: DawsonLin
+Email: lin_dongsen@126.com
+Created: 2026-12-27
+Purpose: Unit tests for the im_bridge message bus core.
+'''
+
+import asyncio
+
+import pytest
+
+import im_bridge
+
+
+class RecordingEndpoint:
+    """An endpoint that records what it received."""
+
+    def __init__(self, name, fail=False):
+        self.name = name
+        self.fail = fail
+        self.received = []
+
+    async def deliver(self, message):
+        if self.fail:
+            raise RuntimeError(f"{self.name} is down")
+        self.received.append(message)
+
+
+def test_source_vocabulary_is_closed():
+    assert im_bridge.SOURCES == frozenset(
+        {"user_wechat", "im_web", "scheduler", "hook", "agent"}
+    )
+
+
+def test_normalize_source_defaults_when_missing():
+    assert im_bridge.normalize_source(None) == im_bridge.SOURCE_HOOK
+    assert im_bridge.normalize_source("") == im_bridge.SOURCE_HOOK
+    assert im_bridge.normalize_source("   ") == im_bridge.SOURCE_HOOK
+
+
+def test_normalize_source_accepts_a_known_value():
+    assert im_bridge.normalize_source("user_wechat") == "user_wechat"
+    assert im_bridge.normalize_source(" im_web ") == "im_web"
+
+
+def test_normalize_source_refuses_an_unknown_value():
+    with pytest.raises(ValueError):
+        im_bridge.normalize_source("carrier_pigeon")
+
+
+def test_normalize_source_refuses_a_non_string():
+    with pytest.raises(ValueError):
+        im_bridge.normalize_source(7)
+
+
+def test_register_refuses_an_endpoint_without_a_name():
+    bus = im_bridge.ImBridge()
+    with pytest.raises(ValueError):
+        bus.register(RecordingEndpoint(""))
+
+
+def test_register_lists_the_endpoint():
+    bus = im_bridge.ImBridge()
+    bus.register(RecordingEndpoint("agent"))
+    bus.register(RecordingEndpoint("im_web"))
+    assert bus.names() == ("agent", "im_web")
+
+
+def test_resolve_defaults_to_the_agent():
+    bus = im_bridge.ImBridge()
+    agent = RecordingEndpoint("agent")
+    bus.register(agent)
+    assert bus.resolve("") == [agent]
+    assert bus.resolve(im_bridge.DESTINATION_AGENT) == [agent]
+
+
+def test_resolve_accepts_several_endpoints():
+    bus = im_bridge.ImBridge()
+    agent = RecordingEndpoint("agent")
+    page = RecordingEndpoint("im_web")
+    bus.register(agent)
+    bus.register(page)
+    assert bus.resolve("agent, im_web") == [agent, page]
+
+
+def test_resolve_refuses_an_unregistered_destination():
+    bus = im_bridge.ImBridge()
+    bus.register(RecordingEndpoint("agent"))
+    with pytest.raises(im_bridge.UnknownDestination):
+        bus.resolve("telegram")
+
+
+def test_dispatch_delivers_to_the_named_endpoint():
+    bus = im_bridge.ImBridge()
+    agent = RecordingEndpoint("agent")
+    bus.register(agent)
+    message = im_bridge.BridgeMessage(source="user_wechat", text="hello")
+    result = asyncio.run(bus.dispatch(message))
+    assert result.ok
+    assert result.delivered == ("agent",)
+    assert agent.received == [message]
+
+
+def test_dispatch_attempts_every_endpoint_when_one_fails():
+    bus = im_bridge.ImBridge()
+    wechat = RecordingEndpoint("user_wechat", fail=True)
+    page = RecordingEndpoint("im_web")
+    bus.register(wechat)
+    bus.register(page)
+    message = im_bridge.BridgeMessage(
+        source="agent", text="reply", destination="user_wechat, im_web"
+    )
+    result = asyncio.run(bus.dispatch(message))
+    assert not result.ok
+    assert result.delivered == ("im_web",)
+    assert "user_wechat" in result.failed
+    assert page.received == [message]
+
+
+def test_dispatch_refuses_an_unregistered_destination():
+    bus = im_bridge.ImBridge()
+    bus.register(RecordingEndpoint("agent"))
+    message = im_bridge.BridgeMessage(
+        source="agent", text="reply", destination="telegram"
+    )
+    with pytest.raises(im_bridge.UnknownDestination):
+        asyncio.run(bus.dispatch(message))
+
+
+def test_a_new_endpoint_needs_no_core_change():
+    bus = im_bridge.ImBridge()
+    bus.register(RecordingEndpoint("agent"))
+    telegram = RecordingEndpoint("telegram")
+    bus.register(telegram)
+    message = im_bridge.BridgeMessage(
+        source="scheduler", text="tick", destination="telegram"
+    )
+    result = asyncio.run(bus.dispatch(message))
+    assert result.delivered == ("telegram",)
+    assert telegram.received == [message]
+
+
+def test_bridge_message_defaults():
+    message = im_bridge.BridgeMessage(source="hook", text="hi")
+    assert message.destination == im_bridge.DESTINATION_AGENT
+    assert message.direction == im_bridge.DIRECTION_IN
+    assert message.delivery == im_bridge.DELIVERY_SENT
+    assert message.kind == "text"
