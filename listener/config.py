@@ -43,6 +43,10 @@ DEFAULT_QUEUE_MAX = 100
 # bounded FIFO and resent once the channel answers again. The bound keeps the
 # buffer small; the oldest entry is dropped when it is exceeded.
 DEFAULT_FAILED_REPLY_MAX = 100
+# Seconds a cached reply stays before it is dropped as stale. A reply is a
+# transport retry buffer, so an answer older than a day belongs to a
+# conversation that has moved on. The default is 24 hours.
+DEFAULT_FAILED_REPLY_TTL_S = 86400.0
 # Seconds during which a text a flush delivered is not sent again, so a retry
 # that arrives after the flush carried the text does not duplicate it. The
 # default is five minutes; zero disables the record.
@@ -171,6 +175,10 @@ class ListenerConfig:
     # Bound of the failed-reply cache: replies that a transient send failure
     # would otherwise lose are kept here and resent once the channel recovers.
     failed_reply_max: int = DEFAULT_FAILED_REPLY_MAX
+    # Seconds a cached reply stays before it is dropped as stale. A reply is a
+    # transport retry buffer, so an answer older than a day belongs to a
+    # conversation that has moved on.
+    failed_reply_ttl_s: float = DEFAULT_FAILED_REPLY_TTL_S
     # Seconds during which a text a flush delivered is not sent again, so a
     # retry that arrives after the flush carried the text does not duplicate
     # it. Zero disables the record.
@@ -588,6 +596,9 @@ def load_config() -> ListenerConfig:
         queue_max=_read_int("TOPSAILAI_WEIXIN_QUEUE_MAX", DEFAULT_QUEUE_MAX),
         failed_reply_max=_read_int(
             "TOPSAILAI_WEIXIN_FAILED_REPLY_MAX", DEFAULT_FAILED_REPLY_MAX
+        ),
+        failed_reply_ttl_s=_read_float(
+            "TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S", DEFAULT_FAILED_REPLY_TTL_S
         ),
         reply_dedupe_window_s=_read_non_negative_float(
             "TOPSAILAI_WEIXIN_REPLY_DEDUPE_WINDOW_S",

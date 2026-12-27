@@ -129,6 +129,8 @@ class Listener:
             _reply_cache=ReplyCache(
                 max_entries=config.failed_reply_max,
                 dedupe_window_s=config.reply_dedupe_window_s,
+                ttl_s=config.failed_reply_ttl_s,
+                log=log.write,
             ),
         )
         self._state.restore_context(self._context_store.tokens())

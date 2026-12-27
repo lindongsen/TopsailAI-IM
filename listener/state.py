@@ -380,7 +380,10 @@ class ListenerState:
                 "account_id": self.account_id,
                 "last_error": self.last_error,
                 "has_pending_reply": bool(self._pending_reply),
-                # Only the count is reported: the cached text is the operator's
-                # own conversation, and a status read must not disclose it.
+                # Only the counts are reported: the cached text is the
+                # operator's own conversation, and a status read must not
+                # disclose it. The expired count makes a TTL cleanup visible
+                # instead of silently shrinking the cache.
                 "failed_replies": self._reply_cache.count(),
+                "expired_replies": self._reply_cache.expired(),
             }

@@ -151,6 +151,7 @@ Must have.
 - Given a reply fails with a transient transport error such as `prepare failed`, then the reply is kept in a bounded FIFO cache instead of being lost, and the failure is still reported to the caller.
 - Given the next reply attempt arrives, then the cached replies are retried first, oldest first, before the new reply is sent, and each is removed once delivered; a send failure stops the flush, so a newer reply never overtakes an older one.
 - Given the cache is full, then the oldest cached reply is dropped to make room for the new one, and the bound is configurable with a default of 100 entries.
+- Given a cached reply is older than the expiry, then it is dropped on the next enqueue, read, or status snapshot, and the cleanup is logged without quoting the text; the expiry is configurable with a default of 24 hours (86400 seconds).
 - Given a cached reply is delivered by a retry of the same text, then the flush does not send it a second time.
 - Given a reply arrives while a flush is sending the same text, then the reply is not sent a second time, because the text is claimed before it is sent and released afterwards.
 - Given two callers send the same text at once, then it is delivered once, because the claim is taken atomically before the send.

@@ -50,6 +50,12 @@ from collections import OrderedDict, deque
 from hint_messages import is_hint_message
 
 DEFAULT_MAX_ENTRIES = 100
+# Seconds a failed reply stays cached before it is dropped as stale. A reply is
+# a transport retry buffer: an answer older than a day belongs to a conversation
+# that has moved on, so replaying it would only deliver stale text. The default
+# is 24 hours; a non-positive value falls back to the default so the cache can
+# never keep entries forever.
+DEFAULT_TTL_S = 86400.0
 # Seconds during which a text delivered by a flush is not sent again. The
 # default covers a retry that arrives minutes after the flush carried the text;
 # zero disables the record.
@@ -66,9 +72,11 @@ class ReplyCache:
         self,
         max_entries: int = DEFAULT_MAX_ENTRIES,
         dedupe_window_s: float = DEFAULT_DEDUPE_WINDOW_S,
+        ttl_s: float = DEFAULT_TTL_S,
         clock=None,
+        log=None,
     ) -> None:
-        """Create an empty cache with the given bound.
+        """Create an empty cache with the given bound and expiry.
 
         Args:
             max_entries (int): Maximum number of retained replies; a
@@ -77,14 +85,20 @@ class ReplyCache:
             dedupe_window_s (float): Seconds during which a text delivered by a
                 flush is not sent again. Zero disables the record; a negative
                 value falls back to the default.
+            ttl_s (float): Seconds a cached reply stays before it is dropped as
+                stale; a non-positive value falls back to the default so an
+                invalid configuration can never keep entries forever.
             clock (callable, optional): Monotonic time source, injectable so a
                 test can advance the window without sleeping.
+            log (callable, optional): Sink receiving one diagnostic line when
+                expired entries are dropped, or None.
         """
         self._max_entries = (
             max_entries if max_entries > 0 else DEFAULT_MAX_ENTRIES
         )
         self._entries: deque = deque()
         self._dropped = 0
+        self._expired = 0
         # One flush at a time. Both the bridge and the listener retry cached
         # replies after a successful send, and they share one cache, so the
         # guard belongs here: two overlapping flushes would deliver the same
@@ -93,7 +107,9 @@ class ReplyCache:
         self._dedupe_window_s = (
             dedupe_window_s if dedupe_window_s >= 0 else DEFAULT_DEDUPE_WINDOW_S
         )
+        self._ttl_s = ttl_s if ttl_s > 0 else DEFAULT_TTL_S
         self._clock = clock or time.monotonic
+        self._log = log or (lambda message: None)
         # Texts currently being sent, so a second caller that sends the same
         # text at the same time does not send it again.
         self._in_flight: set = set()
@@ -111,6 +127,9 @@ class ReplyCache:
         stage rather than an answer, and replaying it after the channel recovers
         would only re-deliver stale noise. Only body content is kept.
 
+        Entries older than the configured TTL are dropped first, so a stale
+        reply can never occupy a slot the new one needs.
+
         Args:
             user_id (str): The WeChat user the reply was addressed to.
             text (str): The reply text that could not be sent.
@@ -126,9 +145,10 @@ class ReplyCache:
             return 0
         if is_hint_message(text):
             return 0
-        if (user_id, text) in self._entries:
+        self._prune_expired()
+        if any(entry[:2] == (user_id, text) for entry in self._entries):
             return 0
-        self._entries.append((user_id, text))
+        self._entries.append((user_id, text, self._clock()))
         dropped = 0
         while len(self._entries) > self._max_entries:
             self._entries.popleft()
@@ -153,7 +173,7 @@ class ReplyCache:
         if not isinstance(user_id, str) or not isinstance(text, str):
             return False
         remaining = [
-            entry for entry in self._entries if entry != (user_id, text)
+            entry for entry in self._entries if entry[:2] != (user_id, text)
         ]
         removed = len(remaining) != len(self._entries)
         if removed:
@@ -244,6 +264,35 @@ class ReplyCache:
                 break
             self._flushed.popitem(last=False)
 
+    def _prune_expired(self) -> int:
+        """Drop cached replies whose TTL has passed.
+
+        Entries are appended oldest first and every entry carries its own
+        timestamp, so the expired ones are always at the front. A cleanup is
+        logged once per call with the count, never the text, because the cached
+        text is the operator's own conversation.
+
+        Returns:
+            int: How many expired entries were dropped.
+        """
+        if not self._entries:
+            return 0
+        now = self._clock()
+        expired = 0
+        while self._entries:
+            added_at = self._entries[0][2]
+            if now - added_at < self._ttl_s:
+                break
+            self._entries.popleft()
+            expired += 1
+        if expired:
+            self._expired += expired
+            self._log(
+                f"dropped {expired} expired cached replies "
+                f"(ttl {self._ttl_s:g}s, remaining {len(self._entries)})"
+            )
+        return expired
+
     def first(self) -> tuple[str, str] | None:
         """Return the oldest cached reply without removing it.
 
@@ -251,9 +300,10 @@ class ReplyCache:
             tuple[str, str] | None: The (user id, text) pair, or None when the
                 cache is empty.
         """
+        self._prune_expired()
         if not self._entries:
             return None
-        return self._entries[0]
+        return self._entries[0][:2]
 
     def pop_first(self) -> tuple[str, str] | None:
         """Remove and return the oldest cached reply.
@@ -262,9 +312,10 @@ class ReplyCache:
             tuple[str, str] | None: The (user id, text) pair, or None when the
                 cache is empty.
         """
+        self._prune_expired()
         if not self._entries:
             return None
-        return self._entries.popleft()
+        return self._entries.popleft()[:2]
 
     def entries(self) -> list[tuple[str, str]]:
         """Return the cached replies, oldest first.
@@ -273,7 +324,8 @@ class ReplyCache:
             list[tuple[str, str]]: A snapshot, so a caller cannot mutate the
                 cache through it.
         """
-        return list(self._entries)
+        self._prune_expired()
+        return [entry[:2] for entry in self._entries]
 
     def count(self) -> int:
         """Return how many replies are cached.
@@ -281,6 +333,7 @@ class ReplyCache:
         Returns:
             int: The number of retained replies.
         """
+        self._prune_expired()
         return len(self._entries)
 
     def dropped(self) -> int:
@@ -290,6 +343,14 @@ class ReplyCache:
             int: Cumulative number of dropped oldest entries.
         """
         return self._dropped
+
+    def expired(self) -> int:
+        """Return how many replies have been dropped by the TTL so far.
+
+        Returns:
+            int: Cumulative number of expired entries.
+        """
+        return self._expired
 
     def is_flushing(self) -> bool:
         """Report whether a flush is currently running.

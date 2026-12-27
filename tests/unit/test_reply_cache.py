@@ -479,6 +479,110 @@ def test_config_reads_the_dedupe_window_and_defaults_to_300(monkeypatch):
     monkeypatch.setenv("TOPSAILAI_WEIXIN_REPLY_DEDUPE_WINDOW_S", "not-a-number")
     assert config.load_config().reply_dedupe_window_s == 300.0
 
+
+def test_default_ttl_is_24_hours():
+    """A cached reply expires after one day by default."""
+    assert reply_cache.DEFAULT_TTL_S == 86400.0
+    assert config.DEFAULT_FAILED_REPLY_TTL_S == 86400.0
+
+
+def test_expired_entries_are_dropped_on_read():
+    """A reply older than the TTL is gone the next time the cache is read."""
+    now = [0.0]
+    cache = reply_cache.ReplyCache(ttl_s=10.0, clock=lambda: now[0])
+    cache.add("user-a", "old")
+    assert cache.entries() == [("user-a", "old")]
+
+    now[0] = 11.0
+    assert cache.entries() == []
+    assert cache.count() == 0
+    assert cache.expired() == 1
+
+
+def test_expired_entries_are_dropped_on_add():
+    """A stale reply cannot occupy a slot the new reply needs."""
+    now = [0.0]
+    cache = reply_cache.ReplyCache(max_entries=2, ttl_s=10.0, clock=lambda: now[0])
+    cache.add("user-a", "old")
+    now[0] = 11.0
+    cache.add("user-a", "new")
+    assert cache.entries() == [("user-a", "new")]
+    assert cache.expired() == 1
+
+
+def test_expired_entries_are_dropped_on_snapshot_count():
+    """The status snapshot reports the live count, not the stale one."""
+    now = [0.0]
+    shared = state.ListenerState(
+        _reply_cache=reply_cache.ReplyCache(ttl_s=10.0, clock=lambda: now[0])
+    )
+    shared.cache_failed_reply("user-a", "old")
+    assert shared.snapshot()["failed_replies"] == 1
+
+    now[0] = 11.0
+    snapshot = shared.snapshot()
+    assert snapshot["failed_replies"] == 0
+    assert snapshot["expired_replies"] == 1
+
+
+def test_first_and_pop_first_skip_expired_entries():
+    """A flush never sends a reply whose TTL has passed."""
+    now = [0.0]
+    cache = reply_cache.ReplyCache(ttl_s=10.0, clock=lambda: now[0])
+    cache.add("user-a", "old")
+    now[0] = 11.0
+    assert cache.first() is None
+    assert cache.pop_first() is None
+    assert cache.expired() == 1
+
+
+def test_expiry_cleanup_is_logged_without_the_text():
+    """The cleanup is observable, and the log never quotes the cached text."""
+    lines = []
+    now = [0.0]
+    cache = reply_cache.ReplyCache(
+        ttl_s=10.0, clock=lambda: now[0], log=lines.append
+    )
+    cache.add("user-a", "secret answer")
+    now[0] = 11.0
+    cache.count()
+    assert len(lines) == 1
+    assert "1 expired" in lines[0]
+    assert "secret answer" not in lines[0]
+
+
+def test_non_positive_ttl_falls_back_to_the_default():
+    """An invalid TTL can never keep entries forever."""
+    cache = reply_cache.ReplyCache(ttl_s=0.0)
+    assert cache._ttl_s == reply_cache.DEFAULT_TTL_S
+    cache = reply_cache.ReplyCache(ttl_s=-5.0)
+    assert cache._ttl_s == reply_cache.DEFAULT_TTL_S
+
+
+def test_config_reads_the_ttl_and_defaults_to_86400(monkeypatch):
+    monkeypatch.delenv("TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S", raising=False)
+    assert config.load_config().failed_reply_ttl_s == 86400.0
+
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S", "60")
+    assert config.load_config().failed_reply_ttl_s == 60.0
+
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S", "not-a-number")
+    assert config.load_config().failed_reply_ttl_s == 86400.0
+
+
+def test_weixin_env_template_declares_the_ttl():
+    """The template carries the key with its default, so operators can find it."""
+    import os
+
+    project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    env_path = os.path.join(project_dir, "config", "weixin.env")
+    with open(env_path, "r", encoding="utf-8") as handle:
+        env_file = handle.read()
+    assert (
+        'TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S="${TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S:-86400}"'
+    ) in env_file
+
+
 async def _request(socket_path: str, payload: dict) -> dict:
     import json
 
