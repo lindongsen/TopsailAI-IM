@@ -543,6 +543,11 @@ The reply hook runs after every final answer, including turns started from a
 terminal. The listener records which conversation is waiting and the bridge
 consumes that marker atomically, so a terminal turn sends nothing to WeChat.
 
+A member agent's final answer and summary notice are never sent to WeChat. The
+hook recognises a member by `TOPSAILAI_TASK_ID`, which TopsailAI sets for a
+member and leaves absent for the Manager, and returns before it calls the
+bridge, so the pending marker stays untouched for the Manager's own answer.
+
 ### The local im_web channel
 
 The im_web channel is a local page that mirrors the WeChat conversation. It is a

@@ -201,12 +201,21 @@ def test_resolve_agent_id_reads_the_name_from_an_ancestor(hook, monkeypatch):
     assert hook.resolve_agent_id() == "wx-ops"
 
 
-def test_main_sends_the_agent_identity_for_a_member(hook, monkeypatch):
-    """The member's identity must reach the bridge, not just the text."""
-    captured = {}
+def test_is_member_agent_reads_the_task_id(hook, monkeypatch):
+    """A member is recognised by TOPSAILAI_TASK_ID, the same discriminator."""
+    monkeypatch.setenv("TOPSAILAI_TASK_ID", "20261211195828-33")
+    assert hook.is_member_agent() is True
+
+    monkeypatch.delenv("TOPSAILAI_TASK_ID", raising=False)
+    assert hook.is_member_agent() is False
+
+
+def test_main_does_not_send_a_member_answer(hook, monkeypatch, capsys):
+    """A member's final answer must never reach the user's WeChat."""
+    called = []
 
     def fake_call_bridge(payload, socket_path, timeout_s):
-        captured["payload"] = payload
+        called.append(payload)
         return {"ok": True, "sent": True, "to": "user-a"}
 
     monkeypatch.setattr(hook, "call_bridge", fake_call_bridge)
@@ -216,7 +225,8 @@ def test_main_sends_the_agent_identity_for_a_member(hook, monkeypatch):
     monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
 
     assert hook.main() == 0
-    assert captured["payload"]["agent_id"] == "wx-dev:20261211195828-33"
+    assert called == []
+    assert "member agent answer is not sent" in capsys.readouterr().err
 
 
 def test_main_sends_the_manager_identity_without_a_task_id(hook, monkeypatch):

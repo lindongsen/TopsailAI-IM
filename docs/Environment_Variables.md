@@ -198,7 +198,7 @@ script.
 |---|---|---|
 | `TOPSAILAI_INPUT_PIPE_ENABLED` | `1` | `topsailai runtime send` writes through the session input pipe |
 | `TOPSAILAI_CHAT_MULTI_LINE` | `1` | Without it the agent reads one line and truncates a multi-line message |
-| `TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER` | `hooks/weixin_reply.py timeout=20` | Sends the agent's answer back to WeChat |
+| `TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER` | `hooks/weixin_reply.py timeout=20` | Sends the agent's answer back to WeChat; a member agent's answer is not sent |
 | `TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_MESSAGE` | `hooks/weixin_notice.py timeout=10` | Tells the operator which input the agent waits for |
 | `TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_YES` | `hooks/weixin_notice.py timeout=10` | Tells the operator a yes/no confirmation is waiting |
 | `TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_DECISION` | `hooks/weixin_notice.py timeout=10` | Tells the operator the agent is blocked on a decision |
@@ -351,7 +351,8 @@ does not fill it.
 The payload carries metadata only (point name, outcome, operation id and the
 error classification); no summary body text exists in it and none is forwarded.
 The message also carries the identity tag, so the operator can tell which agent
-of a shared conversation summarised.
+of a shared conversation summarised. A member agent's summary notice is not
+sent at all; only the Manager's is.
 
 The eight summary points are bound in `config/weixin.env` together with the two
 tool-execute points, and the deployed agent environment therefore needs:
