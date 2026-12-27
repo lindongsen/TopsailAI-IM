@@ -355,6 +355,21 @@ class SequenceReader:
         return self._listings[index]
 
 
+class SessionReader:
+    """Return one session row per call, repeating the last one."""
+
+    def __init__(self, rows):
+        self._rows = list(rows)
+        self.calls = 0
+        self.ids = []
+
+    async def __call__(self, session_id):
+        self.ids.append(session_id)
+        index = min(self.calls, len(self._rows) - 1)
+        self.calls += 1
+        return self._rows[index]
+
+
 async def settle(watcher):
     """Wait for every pending confirmation to finish."""
     pending = list(watcher._recheck_tasks)
@@ -366,7 +381,10 @@ def test_a_waiting_input_transition_is_delivered_after_the_recheck():
     """The report is withheld until the delay elapses, then delivered."""
     rows = [row("wa-1", "running")]
     recorder = Recorder()
-    watcher = ClusterStateWatcher(listing(rows), recorder, recheck_delay_s=0.01)
+    sessions = SessionReader([row("wa-1", "waiting_input")])
+    watcher = ClusterStateWatcher(
+        listing(rows), recorder, recheck_delay_s=0.01, read_session=sessions
+    )
 
     async def drive():
         await watcher.tick()
@@ -380,14 +398,44 @@ def test_a_waiting_input_transition_is_delivered_after_the_recheck():
     assert "running -> waiting for input" in recorder.reports[0]
     assert watcher.stats["rechecks"] == 1
     assert watcher.stats["recheck_drops"] == 0
+    assert sessions.ids == ["wa-1"]
+
+
+def test_the_recheck_reads_one_session_and_not_the_listing():
+    """The confirmation asks the cluster about one session only."""
+    rows = [row("wa-1", "running")]
+    recorder = Recorder()
+    listing_calls = {"count": 0}
+
+    async def read_list():
+        listing_calls["count"] += 1
+        return rows
+
+    sessions = SessionReader([row("wa-1", "waiting_input")])
+    watcher = ClusterStateWatcher(
+        read_list, recorder, recheck_delay_s=0.01, read_session=sessions
+    )
+
+    async def drive():
+        await watcher.tick()
+        rows[0] = row("wa-1", "waiting_input")
+        assert await watcher.tick() == 0
+        await settle(watcher)
+
+    run(drive())
+    assert listing_calls["count"] == 2
+    assert sessions.ids == ["wa-1"]
+    assert len(recorder.reports) == 1
 
 
 def test_a_waiting_input_transition_is_dropped_when_the_session_moved_on():
     """A session that resumed during the wait is not reported."""
     rows = [row("wa-1", "running")]
     recorder = Recorder()
-    reader = SequenceReader([rows, [row("wa-1", "waiting_input")], [row("wa-1", "running")]])
-    watcher = ClusterStateWatcher(reader, recorder, recheck_delay_s=0.01)
+    sessions = SessionReader([row("wa-1", "running")])
+    watcher = ClusterStateWatcher(
+        listing(rows), recorder, recheck_delay_s=0.01, read_session=sessions
+    )
 
     async def drive():
         await watcher.tick()
@@ -399,16 +447,17 @@ def test_a_waiting_input_transition_is_dropped_when_the_session_moved_on():
     assert recorder.reports == []
     assert watcher.stats["recheck_drops"] == 1
     assert watcher.stats["reports"] == 0
+    assert sessions.ids == ["wa-1"]
 
 
 def test_a_waiting_input_transition_is_dropped_when_the_generation_changed():
     """A replacement process is not the session that blocked on input."""
     rows = [row("wa-1", "running")]
     recorder = Recorder()
-    reader = SequenceReader(
-        [rows, [row("wa-1", "waiting_input")], [row("wa-1", "waiting_input", generation="2")]]
+    sessions = SessionReader([row("wa-1", "waiting_input", generation="2")])
+    watcher = ClusterStateWatcher(
+        listing(rows), recorder, recheck_delay_s=0.01, read_session=sessions
     )
-    watcher = ClusterStateWatcher(reader, recorder, recheck_delay_s=0.01)
 
     async def drive():
         await watcher.tick()
@@ -422,11 +471,13 @@ def test_a_waiting_input_transition_is_dropped_when_the_generation_changed():
 
 
 def test_a_waiting_input_transition_is_dropped_when_the_session_vanished():
-    """A session that left the listing is not reported."""
+    """A session the cluster no longer reports is not reported."""
     rows = [row("wa-1", "running")]
     recorder = Recorder()
-    reader = SequenceReader([rows, [row("wa-1", "waiting_input")], [row("wa-other", "running")]])
-    watcher = ClusterStateWatcher(reader, recorder, recheck_delay_s=0.01)
+    sessions = SessionReader([None])
+    watcher = ClusterStateWatcher(
+        listing(rows), recorder, recheck_delay_s=0.01, read_session=sessions
+    )
 
     async def drive():
         await watcher.tick()
@@ -443,17 +494,13 @@ def test_a_failed_recheck_delivers_the_report():
     """A failed query is not evidence the session left waiting_input."""
     rows = [row("wa-1", "running")]
     recorder = Recorder()
-    calls = {"count": 0}
 
-    async def read():
-        calls["count"] += 1
-        if calls["count"] == 3:
-            raise RuntimeError("cli missing")
-        if calls["count"] == 2:
-            return [row("wa-1", "waiting_input")]
-        return rows
+    async def read_session(session_id):
+        raise RuntimeError("cli missing")
 
-    watcher = ClusterStateWatcher(read, recorder, recheck_delay_s=0.01)
+    watcher = ClusterStateWatcher(
+        listing(rows), recorder, recheck_delay_s=0.01, read_session=read_session
+    )
 
     async def drive():
         await watcher.tick()
@@ -465,6 +512,27 @@ def test_a_failed_recheck_delivers_the_report():
     assert len(recorder.reports) == 1
     assert watcher.stats["failures"] == 1
     assert watcher.stats["recheck_drops"] == 0
+
+
+def test_a_recheck_without_a_session_reader_falls_back_to_the_listing():
+    """A caller that supplied no single-session reader still confirms."""
+    rows = [row("wa-1", "running")]
+    recorder = Recorder()
+    logs = []
+    reader = SequenceReader(
+        [rows, [row("wa-1", "waiting_input")], [row("wa-1", "waiting_input")]]
+    )
+    watcher = ClusterStateWatcher(reader, recorder, recheck_delay_s=0.01, log=logs.append)
+
+    async def drive():
+        await watcher.tick()
+        rows[0] = row("wa-1", "waiting_input")
+        assert await watcher.tick() == 0
+        await settle(watcher)
+
+    run(drive())
+    assert len(recorder.reports) == 1
+    assert any("no single-session reader" in line for line in logs)
 
 
 def test_an_empty_recheck_listing_delivers_the_report():

@@ -50,6 +50,45 @@ def _session_row(state: str) -> str:
     )
 
 
+def _session_info(state: str) -> str:
+    """Return one canned `info <session> --json` answer in `state`.
+
+    The confirmation reads one session through the single-session query, so the
+    canned CLI answers `info` with the session record the real CLI wraps in a
+    document.
+
+    Args:
+        state (str): The state the session is reported in.
+
+    Returns:
+        str: The JSON document the canned cluster CLI prints.
+    """
+    return json.dumps(
+        {
+            "endpoint_id": "ep-1",
+            "session": {
+                "cluster_session_id": "sess-1",
+                "provider_session_id": "prov-1",
+                "provider_display_name": "worker",
+                "provider_generation": "gen-7",
+                "state": state,
+                "observed_at_ms": 1700000000000,
+            },
+        }
+    )
+
+
+def _answer(harness, state: str) -> None:
+    """Point both cluster queries at one session state.
+
+    Args:
+        harness (Harness): The running harness.
+        state (str): The state the session is reported in.
+    """
+    harness.set_cluster_response("list", code=0, out=_session_row(state))
+    harness.set_cluster_response("info", code=0, out=_session_info(state))
+
+
 def _watcher(harness):
     """Return the listener's watcher.
 
@@ -89,7 +128,7 @@ def cluster_answers_session_state(harness, state):
         harness (Harness): The running harness.
         state (str): The state the session is reported in.
     """
-    harness.set_cluster_response("list", code=0, out=_session_row(state))
+    _answer(harness, state)
 
 
 @when(parsers.parse('the watcher observes the session in state "{state}"'))
@@ -100,7 +139,7 @@ def watcher_observes_state(harness, state):
         harness (Harness): The running harness.
         state (str): The state the session moves into.
     """
-    harness.set_cluster_response("list", code=0, out=_session_row(state))
+    _answer(harness, state)
     harness.wait_until(
         lambda: _watcher(harness).stats["rechecks"] >= 1,
         "the watcher to schedule a waiting_input confirmation",
@@ -115,7 +154,7 @@ def session_returns_to_running(harness):
     Args:
         harness (Harness): The running harness.
     """
-    harness.set_cluster_response("list", code=0, out=_session_row("running"))
+    _answer(harness, "running")
 
 
 @then("the watcher drops the waiting_input report")
@@ -144,6 +183,17 @@ def watcher_delivers_report(harness):
         "the watcher to deliver the waiting_input report",
         timeout_s=WAIT_S,
     )
+
+
+@then("the confirmation queried the session by id")
+def confirmation_queried_the_session_by_id(harness):
+    """Assert the confirmation asked the cluster about one session only.
+
+    Args:
+        harness (Harness): The running harness.
+    """
+    calls = harness.cluster_calls()
+    assert ["info", "prov-1", "--json"] in calls, calls
 
 
 @then("the agent received no watcher report")

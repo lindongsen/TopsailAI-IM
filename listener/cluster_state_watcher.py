@@ -67,6 +67,12 @@ STATE_LABELS = {
 # reached a live process, so a failure is reported by the caller, not swallowed.
 DeliverReport = Callable[[str], Awaitable[bool]]
 
+# The single-session reader used to confirm a `waiting_input` transition. It
+# returns the one session row the identifier names, or None when the cluster
+# confirmed that no endpoint reports that session. A failed query raises, so the
+# watcher can tell "the session is gone" from "the query did not answer".
+ReadSession = Callable[[str], Awaitable[dict[str, Any] | None]]
+
 # The reaction runner. It is injected so the watcher stays free of subprocess
 # knowledge and a test can observe the dispatch without running a script.
 RunHooks = Callable[[str, dict[str, Any]], int]
@@ -275,6 +281,7 @@ class ClusterStateWatcher:
         own_session_id: str = "",
         run_hooks: RunHooks | None = None,
         recheck_delay_s: float = DEFAULT_RECHECK_DELAY_S,
+        read_session: ReadSession | None = None,
     ) -> None:
         """Store the reader, the delivery callback and the configuration.
 
@@ -298,8 +305,15 @@ class ClusterStateWatcher:
                 bound to one transition. None means no reaction is configured.
             recheck_delay_s (float): Seconds to wait before confirming a
                 `waiting_input` transition. Zero delivers without a re-read.
+            read_session (ReadSession | None): Coroutine that reads one session
+                by identifier. It returns the session row, or None when the
+                cluster confirmed that no endpoint reports that session, and
+                raises when the query failed. None falls back to picking the row
+                out of the listing, which is a full query; the listener always
+                supplies this reader so a confirmation reads one session only.
         """
         self._read_list = read_list
+        self._read_session = read_session
         self._deliver = deliver
         self._transitions = parse_transitions(transitions)
         self._interval_s = _clamp_interval(interval_s)
@@ -308,6 +322,11 @@ class ClusterStateWatcher:
         self._own_session_id = (own_session_id or "").strip()
         self._run_hooks = run_hooks
         self._recheck_delay_s = _clamp_recheck_delay(recheck_delay_s)
+        if read_session is None and self._recheck_delay_s > 0:
+            self._log(
+                "waiting_input confirmation has no single-session reader; it "
+                "will re-read the full listing"
+            )
         self._task: asyncio.Task | None = None
         self._stopped = asyncio.Event()
         # Last observed state and generation per session identity, oldest first.
@@ -602,13 +621,15 @@ class ClusterStateWatcher:
     ) -> None:
         """Wait, re-read the session, and deliver only if it is still blocked.
 
-        A failed or empty re-read is not evidence that the session left
-        `waiting_input`, so the report is delivered and the reason is logged.
-        That is the same rule the watcher applies to a failed poll: an absent
-        observation never invents a state. A confirmed different state, a
-        changed generation, or a session that is gone from the listing drops the
-        report, because the operator no longer needs to be told about a block
-        that has already cleared.
+        The confirmation reads the one session the report is about, never the
+        whole listing, because a listing query costs every endpoint's inventory
+        for a question about a single session. A failed read is not evidence
+        that the session left `waiting_input`, so the report is delivered and
+        the reason is logged. That is the same rule the watcher applies to a
+        failed poll: an absent observation never invents a state. A confirmed
+        different state, a changed generation, or a session the cluster no
+        longer reports drops the report, because the operator no longer needs to
+        be told about a block that has already cleared.
 
         Args:
             row (dict[str, Any]): The session row that changed.
@@ -618,33 +639,15 @@ class ClusterStateWatcher:
         """
         session_id = str(row.get("provider_session_id") or "?")
         await asyncio.sleep(self._recheck_delay_s)
-        try:
-            rows = await self._read_list()
-        except Exception as error:
-            self._failures += 1
-            self._log(
-                "waiting_input confirmation for {} raised {}: {}; reporting "
-                "without a confirmed state".format(
-                    session_id, type(error).__name__, error
-                )
-            )
+        fresh, failed = await self._read_recheck_row(row, session_id)
+        if failed:
             await self._deliver_report(row, previous_state, state, transition)
             return
-        if not rows:
-            self._log(
-                "waiting_input confirmation for {} returned no rows; reporting "
-                "without a confirmed state".format(session_id)
-            )
-            await self._deliver_report(row, previous_state, state, transition)
-            return
-
-        identity = _identity(row)
-        fresh = next((item for item in rows if _identity(item) == identity), None)
         if fresh is None:
             self._recheck_drops += 1
             self._log(
-                "waiting_input confirmation for {} dropped: the session is no "
-                "longer in the listing".format(session_id)
+                "waiting_input confirmation for {} dropped: the cluster no "
+                "longer reports the session".format(session_id)
             )
             return
         fresh_state = str(fresh.get("state") or "").strip()
@@ -664,6 +667,58 @@ class ClusterStateWatcher:
             )
             return
         await self._deliver_report(fresh, previous_state, state, transition)
+
+    async def _read_recheck_row(
+        self,
+        row: dict[str, Any],
+        session_id: str,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        """Read the one session a confirmation is about.
+
+        The single-session reader is the normal path. The listing fallback
+        exists only for a caller that supplied no single-session reader, and it
+        is a full query, so the constructor logs that it is in use.
+
+        Args:
+            row (dict[str, Any]): The session row that changed.
+            session_id (str): The session identifier used in log lines.
+
+        Returns:
+            tuple: The session row, or None when the cluster confirmed that no
+                endpoint reports the session, and a flag that is True when the
+                read did not answer at all.
+        """
+        if self._read_session is not None:
+            try:
+                return await self._read_session(_identity(row)), False
+            except Exception as error:
+                self._failures += 1
+                self._log(
+                    "waiting_input confirmation for {} raised {}: {}; reporting "
+                    "without a confirmed state".format(
+                        session_id, type(error).__name__, error
+                    )
+                )
+                return None, True
+        try:
+            rows = await self._read_list()
+        except Exception as error:
+            self._failures += 1
+            self._log(
+                "waiting_input confirmation for {} raised {}: {}; reporting "
+                "without a confirmed state".format(
+                    session_id, type(error).__name__, error
+                )
+            )
+            return None, True
+        if not rows:
+            self._log(
+                "waiting_input confirmation for {} returned no rows; reporting "
+                "without a confirmed state".format(session_id)
+            )
+            return None, True
+        identity = _identity(row)
+        return next((item for item in rows if _identity(item) == identity), None), False
 
     async def _deliver_report(
         self,

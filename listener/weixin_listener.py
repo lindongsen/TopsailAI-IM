@@ -261,6 +261,7 @@ class Listener:
             log=log.write,
             run_hooks=self._state_hooks.run,
             recheck_delay_s=config.watcher_recheck_delay_s,
+            read_session=self._read_cluster_session,
         )
         self._pending = deque()
         self._pending_event = asyncio.Event()
@@ -700,6 +701,51 @@ class Listener:
             self._log.write("cluster listing is not a list of sessions")
             return []
         return [row for row in document if isinstance(row, dict)]
+
+    async def _read_cluster_session(self, session_id: str) -> dict | None:
+        """Read one session for the watcher's `waiting_input` confirmation.
+
+        The confirmation asks about one session, so it uses the cluster's
+        single-session query instead of re-reading the whole listing: a listing
+        costs every endpoint's inventory for a question about one session.
+
+        A session the cluster no longer reports is a confirmed absence, so it
+        returns None and the watcher drops the report. Any other failure raises,
+        because the watcher must not read a failed query as "the session left
+        `waiting_input`".
+
+        Args:
+            session_id (str): The session identifier the report is about.
+
+        Returns:
+            dict | None: The session row, or None when the cluster confirmed
+                that no endpoint reports the session.
+
+        Raises:
+            RuntimeError: When the query failed or its answer was not a session.
+        """
+        result = await asyncio.to_thread(
+            run_cluster_command,
+            ["info", session_id, "--json"],
+            self._config.cluster_cli_path,
+            self._config.cluster_timeout_s,
+            self._config.ac_output_max_chars,
+            False,
+        )
+        if not result.ok:
+            if result.exit_code == 2 and "was not found on any endpoint" in result.error:
+                return None
+            raise RuntimeError(f"cluster session query failed: {result.error}")
+        try:
+            document = parse_json_document(result.output)
+        except CommandError as error:
+            raise RuntimeError(f"cluster session answer is not valid JSON: {error}") from error
+        if not isinstance(document, dict):
+            raise RuntimeError("cluster session answer is not a session document")
+        session = document.get("session")
+        if not isinstance(session, dict):
+            raise RuntimeError("cluster session answer carries no session record")
+        return session
 
     async def _deliver_cluster_report(self, text: str) -> bool:
         """Deliver one watcher report through the listener's own delivery path.
