@@ -31,6 +31,7 @@ Usage:
     python3 weixin_inject.py --user-id o9cq...@im.wechat "pipeline 123 failed"
     echo "multi line" | python3 weixin_inject.py --user-id o9cq...@im.wechat
     python3 weixin_inject.py --user-id o9cq...@im.wechat --file /path/report.txt
+    python3 weixin_inject.py --user-id o9cq...@im.wechat --source hook "deploy done"
 
 Exit codes:
 
@@ -52,6 +53,12 @@ TOOLS_DIR = os.path.join(PROJECT_DIR, "plugin_weixin")
 # check happens here first and the caller gets a usable message instead of a
 # protocol error.
 MAX_TEXT_CHARS = 8000
+
+# The source this script reports when the caller names none. A scheduled task is
+# the reason this entry point exists, so it is the default; a script-triggered
+# hook names `hook` explicitly. The bridge validates the value against its own
+# closed vocabulary, so an unknown name is refused there rather than stored.
+DEFAULT_SOURCE = "scheduler"
 
 EXIT_OK = 0
 EXIT_INJECT_FAILED = 1
@@ -181,7 +188,7 @@ def command_inject(bridge, args):
     Args:
         bridge (module): The shared bridge client.
         args (argparse.Namespace): Parsed arguments carrying `user_id`, `kind`,
-            `text` and `file`.
+            `source`, `text` and `file`.
 
     Returns:
         int: The process exit code.
@@ -207,11 +214,17 @@ def command_inject(bridge, args):
         sys.stderr.write("usage error: --kind must be a non-empty string\n")
         return EXIT_USAGE
 
+    source = (args.source or DEFAULT_SOURCE).strip()
+    if not source:
+        sys.stderr.write("usage error: --source must be a non-empty string\n")
+        return EXIT_USAGE
+
     payload = {
         "action": "inject_inbound",
         "user_id": user_id,
         "text": text,
         "kind": kind,
+        "source": source,
     }
 
     config = bridge.load_config()
@@ -268,6 +281,14 @@ def build_parser():
         "--kind",
         default="text",
         help="message kind, for example text (default text)",
+    )
+    parser.add_argument(
+        "--source",
+        default=DEFAULT_SOURCE,
+        help=(
+            "who produced this message: user_wechat, im_web, scheduler, hook or "
+            "agent (default {})".format(DEFAULT_SOURCE)
+        ),
     )
     parser.add_argument(
         "--file",

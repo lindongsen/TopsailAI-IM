@@ -115,11 +115,14 @@ Semantics:
 | Target | the `user_id` the message is attributed to |
 | Starts an agent | not at injection time; the delivery worker may launch one later, under conditions |
 | Handler | `listener/bridge_server.py:753` `_action_inject_inbound` |
-| Callers | `scripts/weixin_inject.py:211` |
+| Callers | `scripts/weixin_inject.py` (default source `scheduler`), `im_web/im_web_bridge.py` (source `im_web`) |
 
 Semantics:
 
-- `user_id` and `text` are required; `kind` defaults to `text` (`:779-793`).
+- `user_id` and `text` are required; `kind` defaults to `text`; `source` is
+  optional and names who produced the message, one of `user_wechat`, `im_web`,
+  `scheduler`, `hook` or `agent`. An unknown value is refused; an omitted one is
+  attributed to the hook that delivered it.
 - The bridge hands the message to the listener's own intake rather than queueing
   it itself: `listener/weixin_listener.py:561` `_inject_inbound` builds
   `InboundMessage(context_token="")` (`:580-586`) and awaits

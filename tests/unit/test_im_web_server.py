@@ -379,6 +379,7 @@ def test_send_injects_then_mirrors_to_the_operator(channel):
     assert injected["user_id"] == "operator@im.wechat"
     assert injected["text"] == "hello agent"
     assert injected["kind"] == "text"
+    assert injected["source"] == "im_web"
     assert mirrored["to"] == "operator@im.wechat"
     assert mirrored["text"] == "hello agent"
 

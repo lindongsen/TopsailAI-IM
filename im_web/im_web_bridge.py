@@ -33,6 +33,10 @@ import weixin_bridge  # noqa: E402  (path is prepared above)
 MAX_TEXT_CHARS = 8000
 # The bridge refuses a `recent` limit above this value.
 MAX_RECENT_LIMIT = 50
+# The source this channel reports on every message it injects. The bridge
+# validates the value against its own closed vocabulary, so the channel names
+# itself here rather than letting the bridge fall back to the hook default.
+SOURCE_IM_WEB = "im_web"
 
 
 class BridgeError(Exception):
@@ -154,6 +158,7 @@ def inject_inbound(config, user_id, text, kind="text"):
             "user_id": user_id,
             "text": text,
             "kind": kind,
+            "source": SOURCE_IM_WEB,
         },
     )
 
