@@ -450,6 +450,16 @@ routing decision, and the delivery call; an endpoint owns its own transport and
 its own translation. A new endpoint therefore adds a module and a registration
 and changes no routing code, which is the whole point of the refactor.
 
+Each endpoint is maintained in its own folder: its transport, its translation
+between its own wire format and a bridge message, and its registration with the
+bus all live there, so one endpoint can be changed, tested and released without
+reading another. Shared code and shared scripts stay outside the endpoint folders
+and are reused rather than copied — the bridge client, the bus, the message
+store, the state buffers, the reply cache, the configuration boundary, and the
+start and test helpers. The core MUST NOT import an endpoint module, and an
+endpoint MUST NOT import another endpoint module; both sides reach the other only
+through the bus.
+
 Error behavior: an unregistered destination, a missing source, or a failed
 delivery is reported to the caller and never reported as success. A delivery
 failure leaves the message with its source intact, so a retry is attributable.

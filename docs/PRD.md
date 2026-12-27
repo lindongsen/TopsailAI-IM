@@ -292,6 +292,7 @@ Must have.
 - Given a message names an endpoint destination, then the bridge delivers it to that endpoint, and a message may name the agent or one or more endpoints.
 - Given a message names a destination that is not registered, then the bridge refuses it and delivers nothing, because a message delivered to a guessed destination is worse than a refused one.
 - Given a new endpoint type is added, then it is registered with the bridge and routing reaches it without a change to the routing core.
+- Given an endpoint type is added or changed, then its code lives in its own folder and the change needs no edit to another endpoint's folder or to the routing core, because shared code and shared scripts are reused rather than copied.
 - Given the agent sends a message through its hook, then the message carries source `agent`, because the agent is itself an endpoint.
 - Given a message names no source, then the bridge attributes it to the endpoint that delivered it and never leaves it unattributed.
 - Given the WeChat leg of a reply fails while im_web is connected, then the message still reaches im_web, because sending to the external WeChat user and sending to the im_web page are two independent delivery channels.
