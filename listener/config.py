@@ -172,9 +172,14 @@ class ListenerConfig:
     # Path of the connect marker file. Its presence means "do not connect to
     # external WeChat"; its absence means "connect".
     connect_marker_path: str = ""
-    # Bound of the failed-reply cache: replies that a transient send failure
-    # would otherwise lose are kept here and resent once the channel recovers.
+    # Bound of the failed-reply cache of the WeChat delivery direction: replies
+    # that a transient send failure would otherwise lose are kept here and
+    # resent once the channel recovers.
     failed_reply_max: int = DEFAULT_FAILED_REPLY_MAX
+    # Bound of the failed-reply cache of the web delivery direction. Each
+    # delivery direction owns its queue, so a burst on one direction cannot
+    # evict a message of the other.
+    web_failed_reply_max: int = DEFAULT_FAILED_REPLY_MAX
     # Seconds a cached reply stays before it is dropped as stale. A reply is a
     # transport retry buffer, so an answer older than a day belongs to a
     # conversation that has moved on.
@@ -596,6 +601,9 @@ def load_config() -> ListenerConfig:
         queue_max=_read_int("TOPSAILAI_WEIXIN_QUEUE_MAX", DEFAULT_QUEUE_MAX),
         failed_reply_max=_read_int(
             "TOPSAILAI_WEIXIN_FAILED_REPLY_MAX", DEFAULT_FAILED_REPLY_MAX
+        ),
+        web_failed_reply_max=_read_int(
+            "TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX", DEFAULT_FAILED_REPLY_MAX
         ),
         failed_reply_ttl_s=_read_float(
             "TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S", DEFAULT_FAILED_REPLY_TTL_S

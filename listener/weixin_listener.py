@@ -52,7 +52,13 @@ from inbound_validation import (
 from instance_lock import InstanceLock
 from message_index import MessageIndex
 from progress import ProgressReporter, format_stage
-from reply_cache import ReplyCache, deliver_or_cache, flush_pending_replies
+from reply_cache import (
+    DIRECTION_WECHAT,
+    DIRECTION_WEB,
+    ReplyCacheSet,
+    deliver_or_cache,
+    flush_pending_replies,
+)
 from rotating_log import RotatingLog
 from session_history import SessionHistory
 from slash_commands import run_cluster_command
@@ -126,8 +132,11 @@ class Listener:
         )
         self._state = ListenerState(
             _token_store=self._context_store,
-            _reply_cache=ReplyCache(
-                max_entries=config.failed_reply_max,
+            _reply_caches=ReplyCacheSet(
+                bounds={
+                    DIRECTION_WECHAT: config.failed_reply_max,
+                    DIRECTION_WEB: config.web_failed_reply_max,
+                },
                 dedupe_window_s=config.reply_dedupe_window_s,
                 ttl_s=config.failed_reply_ttl_s,
                 log=log.write,
@@ -876,7 +885,7 @@ class Listener:
         Args:
             user_id (str): The WeChat user whose message triggered the flush.
         """
-        cache = self._state.reply_cache()
+        cache = self._state.reply_cache(DIRECTION_WECHAT)
         delivered = await flush_pending_replies(
             cache,
             self._send_text,
@@ -920,7 +929,11 @@ class Listener:
         )
         try:
             await deliver_or_cache(
-                self._state, self._send_text, message.user_id, reply
+                self._state,
+                self._send_text,
+                message.user_id,
+                reply,
+                DIRECTION_WECHAT,
             )
         except Exception as error:
             # A failed reply must not abort the poll loop; the operator simply
@@ -966,6 +979,7 @@ class Listener:
                     self._config.short_message_reply,
                     self._config.blocked_text_reply,
                 ),
+                DIRECTION_WECHAT,
             )
         except Exception as error:
             # A failed rejection reply must not abort the poll loop; the message

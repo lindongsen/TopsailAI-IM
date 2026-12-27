@@ -514,7 +514,7 @@ def test_expired_entries_are_dropped_on_snapshot_count():
     """The status snapshot reports the live count, not the stale one."""
     now = [0.0]
     shared = state.ListenerState(
-        _reply_cache=reply_cache.ReplyCache(ttl_s=10.0, clock=lambda: now[0])
+        _reply_caches=reply_cache.ReplyCacheSet(ttl_s=10.0, clock=lambda: now[0])
     )
     shared.cache_failed_reply("user-a", "old")
     assert shared.snapshot()["failed_replies"] == 1
@@ -595,3 +595,131 @@ async def _request(socket_path: str, payload: dict) -> dict:
         writer.close()
         await writer.wait_closed()
     return json.loads(raw.decode("utf-8"))
+
+
+def test_each_delivery_direction_owns_its_own_queue():
+    """A failure on one direction never enters the queue of the other."""
+    shared = state.ListenerState()
+    shared.remember_context("user-a", "ctx-1")
+    recorder = Recorder(failures=2)
+
+    with pytest.raises(RuntimeError):
+        _run(
+            reply_cache.deliver_or_cache(
+                shared, recorder, "user-a", "wechat lost", reply_cache.DIRECTION_WECHAT
+            )
+        )
+    with pytest.raises(RuntimeError):
+        _run(
+            reply_cache.deliver_or_cache(
+                shared, recorder, "user-a", "web lost", reply_cache.DIRECTION_WEB
+            )
+        )
+
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
+        ("user-a", "wechat lost")
+    ]
+    assert shared.reply_cache(reply_cache.DIRECTION_WEB).entries() == [
+        ("user-a", "web lost")
+    ]
+    assert shared.snapshot()["failed_replies"] == 2
+    assert shared.snapshot()["failed_replies_by_direction"] == {
+        reply_cache.DIRECTION_WECHAT: 1,
+        reply_cache.DIRECTION_WEB: 1,
+    }
+
+
+def test_a_direction_bound_does_not_evict_the_other_direction():
+    """Each direction has its own bound, so a burst on one keeps the other."""
+    shared = state.ListenerState(
+        _reply_caches=reply_cache.ReplyCacheSet(
+            bounds={reply_cache.DIRECTION_WECHAT: 1, reply_cache.DIRECTION_WEB: 5}
+        )
+    )
+    shared.cache_failed_reply("user-a", "web kept", reply_cache.DIRECTION_WEB)
+    shared.cache_failed_reply("user-a", "wechat 1", reply_cache.DIRECTION_WECHAT)
+    shared.cache_failed_reply("user-a", "wechat 2", reply_cache.DIRECTION_WECHAT)
+
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
+        ("user-a", "wechat 2")
+    ]
+    assert shared.reply_cache(reply_cache.DIRECTION_WEB).entries() == [
+        ("user-a", "web kept")
+    ]
+
+
+def test_flushing_one_direction_does_not_replay_the_other():
+    """The web queue is not retried by a WeChat send, and the reverse."""
+    shared = state.ListenerState()
+    shared.remember_context("user-a", "ctx-1")
+    shared.cache_failed_reply("user-a", "wechat lost", reply_cache.DIRECTION_WECHAT)
+    shared.cache_failed_reply("user-a", "web lost", reply_cache.DIRECTION_WEB)
+    recorder = Recorder()
+
+    _run(
+        reply_cache.deliver_or_cache(
+            shared, recorder, "user-a", "wechat next", reply_cache.DIRECTION_WECHAT
+        )
+    )
+
+    assert recorder.calls == [("user-a", "wechat lost"), ("user-a", "wechat next")]
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 0
+    assert shared.reply_cache(reply_cache.DIRECTION_WEB).entries() == [
+        ("user-a", "web lost")
+    ]
+
+    recorder.calls.clear()
+    _run(
+        reply_cache.deliver_or_cache(
+            shared, recorder, "user-a", "web next", reply_cache.DIRECTION_WEB
+        )
+    )
+
+    assert recorder.calls == [("user-a", "web lost"), ("user-a", "web next")]
+    assert shared.reply_cache(reply_cache.DIRECTION_WEB).count() == 0
+
+
+def test_the_web_direction_is_reachable_without_a_context_token():
+    """The web page is a local channel, so its queue flushes with no token."""
+    shared = state.ListenerState()
+    shared.cache_failed_reply("user-a", "web lost", reply_cache.DIRECTION_WEB)
+    recorder = Recorder()
+
+    _run(
+        reply_cache.deliver_or_cache(
+            shared, recorder, "user-a", "web next", reply_cache.DIRECTION_WEB
+        )
+    )
+
+    assert recorder.calls == [("user-a", "web lost"), ("user-a", "web next")]
+
+
+def test_an_unknown_direction_is_refused():
+    """A typo must not silently put a message in another direction's queue."""
+    shared = state.ListenerState()
+    with pytest.raises(ValueError):
+        shared.reply_cache("telegram")
+
+
+def test_config_reads_the_web_bound_and_defaults_to_100(monkeypatch):
+    monkeypatch.delenv("TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX", raising=False)
+    assert config.load_config().web_failed_reply_max == 100
+
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX", "7")
+    assert config.load_config().web_failed_reply_max == 7
+
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX", "not-a-number")
+    assert config.load_config().web_failed_reply_max == 100
+
+
+def test_weixin_env_template_declares_the_web_bound():
+    """The template carries the key with its default, so operators can find it."""
+    import os
+
+    project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    env_path = os.path.join(project_dir, "config", "weixin.env")
+    with open(env_path, "r", encoding="utf-8") as handle:
+        env_file = handle.read()
+    assert (
+        'TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX="${TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX:-100}"'
+    ) in env_file

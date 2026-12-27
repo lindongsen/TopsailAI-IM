@@ -33,7 +33,8 @@ instead of using `EnvironmentFile`, because systemd does not expand `${...}`.
 | `TOPSAILAI_WEIXIN_CONTEXT_TOKENS_PATH` | path | `<gateway>/context.tokens.json` under the service, `<state>/context.tokens.json` from a checkout | Owner-only bounded store for the persisted conversation context tokens |
 | `TOPSAILAI_WEIXIN_CONTEXT_TOKENS_MAX` | int | `200` | Maximum persisted conversation context tokens; the least recently used entry is dropped beyond this bound |
 | `TOPSAILAI_WEIXIN_QUEUE_MAX` | int | `100` | Pending inbound messages before new ones are dropped |
-| `TOPSAILAI_WEIXIN_FAILED_REPLY_MAX` | int | `100` | Maximum replies kept after a transient send failure (for example `prepare failed`); they are resent in order once a later send succeeds, and the oldest entry is dropped when the bound is exceeded |
+| `TOPSAILAI_WEIXIN_FAILED_REPLY_MAX` | int | `100` | Maximum replies kept after a transient send failure (for example `prepare failed`) on the WeChat delivery direction; they are resent in order once a later send succeeds, and the oldest entry is dropped when the bound is exceeded |
+| `TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX` | int | `100` | Maximum replies kept after a transient send failure on the web delivery direction; the web queue is separate from the WeChat queue, so a burst on one direction never evicts a message of the other |
 | `TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S` | float | `86400` | Seconds a cached reply stays before it is dropped as stale; the default is 24 hours, and a non-positive value falls back to the default so the cache can never keep entries forever |
 | `TOPSAILAI_WEIXIN_REPLY_DEDUPE_WINDOW_S` | float | `300` | Seconds during which a text a flush already delivered is not sent again when a retry of the same text arrives; the record keeps the most recent 200 texts, and `0` disables the record |
 | `TOPSAILAI_WEIXIN_PROGRESS` | bool | `1` | Send progress notices into the conversation |

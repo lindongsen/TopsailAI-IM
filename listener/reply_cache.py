@@ -64,6 +64,13 @@ DEFAULT_DEDUPE_WINDOW_S = 300.0
 # cannot grow it without limit. The oldest entry is dropped beyond it.
 MAX_FLUSHED_RECORDS = 200
 
+# Delivery directions. A failed reply is kept in the queue of the direction it
+# was being delivered to, so a failure on one direction never evicts, replays,
+# or dedupes a message of another. `wechat` is a message sent to the user's
+# WeChat; `web` is a message sent to the WeChat web page.
+DIRECTION_WECHAT = "wechat"
+DIRECTION_WEB = "web"
+DELIVERY_DIRECTIONS = (DIRECTION_WECHAT, DIRECTION_WEB)
 
 class ReplyCache:
     """Bounded FIFO of replies that failed to send, oldest first."""
@@ -361,6 +368,99 @@ class ReplyCache:
         return self._flushing
 
 
+class ReplyCacheSet:
+    """One failed-reply cache per delivery direction.
+
+    A message that fails to reach the user's WeChat and a message that fails to
+    reach the WeChat web are two delivery directions, so each owns its queue:
+    its own bound, its own dedupe record, and its own flush. A failure on one
+    direction therefore never evicts, replays, or dedupes a message of the
+    other, and a channel that is down cannot hold back the queue of a channel
+    that is up.
+    """
+
+    def __init__(
+        self,
+        bounds: dict | None = None,
+        dedupe_window_s: float = DEFAULT_DEDUPE_WINDOW_S,
+        ttl_s: float = DEFAULT_TTL_S,
+        clock=None,
+        log=None,
+    ) -> None:
+        """Create one empty cache per delivery direction.
+
+        Args:
+            bounds (dict | None): Per-direction entry bound, keyed by direction
+                label. A direction absent from the mapping uses the default
+                bound, so a caller that configures only one direction still gets
+                a bounded queue for the other.
+            dedupe_window_s (float): Seconds during which a text delivered by a
+                flush is not sent again, applied to every direction.
+            ttl_s (float): Seconds a cached reply stays before it is dropped as
+                stale, applied to every direction.
+            clock (callable, optional): Monotonic time source, injectable so a
+                test can advance the window without sleeping.
+            log (callable, optional): Sink receiving one diagnostic line when
+                expired entries are dropped, or None.
+        """
+        resolved = dict(bounds or {})
+        self._caches = {
+            direction: ReplyCache(
+                max_entries=resolved.get(direction, DEFAULT_MAX_ENTRIES),
+                dedupe_window_s=dedupe_window_s,
+                ttl_s=ttl_s,
+                clock=clock,
+                log=log,
+            )
+            for direction in DELIVERY_DIRECTIONS
+        }
+
+    def cache(self, direction: str = DIRECTION_WECHAT) -> ReplyCache:
+        """Return the cache that owns one delivery direction.
+
+        Args:
+            direction (str): One of `DELIVERY_DIRECTIONS`.
+
+        Returns:
+            ReplyCache: The queue for that direction.
+
+        Raises:
+            ValueError: When the direction is not a known delivery direction,
+                because silently falling back to another queue would put a
+                message in the wrong one.
+        """
+        if direction not in self._caches:
+            raise ValueError(f"unknown delivery direction: {direction!r}")
+        return self._caches[direction]
+
+    def counts(self) -> dict[str, int]:
+        """Return how many replies are cached per direction.
+
+        Returns:
+            dict[str, int]: The cached count keyed by direction label.
+        """
+        return {
+            direction: cache.count()
+            for direction, cache in self._caches.items()
+        }
+
+    def total(self) -> int:
+        """Return how many replies are cached across every direction.
+
+        Returns:
+            int: The sum of the per-direction counts.
+        """
+        return sum(cache.count() for cache in self._caches.values())
+
+    def expired(self) -> int:
+        """Return how many replies every direction has dropped by the TTL.
+
+        Returns:
+            int: The sum of the per-direction expired counts.
+        """
+        return sum(cache.expired() for cache in self._caches.values())
+
+
 async def flush_pending_replies(cache, send, has_token) -> int:
     """Retry cached replies in order until one fails or the cache is empty.
 
@@ -414,7 +514,13 @@ async def flush_pending_replies(cache, send, has_token) -> int:
     return delivered
 
 
-async def deliver_or_cache(state, send, user_id: str, text: str) -> None:
+async def deliver_or_cache(
+    state,
+    send,
+    user_id: str,
+    text: str,
+    direction: str = DIRECTION_WECHAT,
+) -> None:
     """Send one reply, caching it on failure and retrying the cache first.
 
     A failed send is kept in the bounded cache instead of being lost, so a
@@ -422,34 +528,61 @@ async def deliver_or_cache(state, send, user_id: str, text: str) -> None:
     trigger: the cached replies are retried first, oldest first, so a newer
     answer can never overtake an older one.
 
+    The queue belongs to the delivery direction: a reply sent to the user's
+    WeChat retries and caches only the WeChat queue, and a message sent to the
+    WeChat web retries and caches only the web queue. A failure on one direction
+    therefore never evicts, replays, or dedupes a message of the other.
+
     A reply whose text is already cached is not sent a second time when the
     flush has just delivered it: the retry already carried that text. The same
     claim covers a reply that arrives while a flush is sending the same text and
     two callers that send the same text at once, so only one of them sends it.
 
     Args:
-        state (ListenerState): Shared state holding the cache and the context
+        state (ListenerState): Shared state holding the caches and the context
             tokens.
         send: Coroutine that sends one text to one user; raises on failure.
         user_id (str): The WeChat user the reply was addressed to.
         text (str): The reply text.
+        direction (str): The delivery direction whose queue this send belongs
+            to; one of `DELIVERY_DIRECTIONS`.
 
     Raises:
         Exception: The send failure, re-raised so the caller still reports it.
     """
-    cache = state.reply_cache()
+    cache = state.reply_cache(direction)
     await flush_pending_replies(
         cache,
         send,
-        lambda uid: bool(state.context_token_for(uid)),
+        _reachable(state, direction),
     )
     if not cache.claim(user_id, text):
         return
     try:
         await send(user_id, text)
     except Exception:
-        state.cache_failed_reply(user_id, text)
+        state.cache_failed_reply(user_id, text, direction)
         cache.release(user_id, text)
         raise
-    state.note_reply_delivered(user_id, text)
+    state.note_reply_delivered(user_id, text, direction)
     cache.release(user_id, text)
+
+
+def _reachable(state, direction: str):
+    """Return the reachability test for one delivery direction.
+
+    A WeChat conversation is reachable only while it has a cached context token,
+    because WeChat allows a reply only after that user messaged the bot. The web
+    page is a local channel with no per-conversation token, so its queue is
+    always reachable.
+
+    Args:
+        state (ListenerState): Shared state holding the context tokens.
+        direction (str): The delivery direction.
+
+    Returns:
+        callable: A predicate taking a user id and reporting reachability.
+    """
+    if direction == DIRECTION_WEB:
+        return lambda uid: True
+    return lambda uid: bool(state.context_token_for(uid))

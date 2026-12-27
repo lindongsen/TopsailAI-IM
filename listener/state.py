@@ -24,7 +24,7 @@ from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from reply_cache import ReplyCache
+from reply_cache import DIRECTION_WECHAT, ReplyCache, ReplyCacheSet
 
 MAX_RECENT_MESSAGES = 200
 MAX_CONTEXT_TOKENS = 200
@@ -96,9 +96,11 @@ class ListenerState:
     _token_store: Any = None
     # Replies that a transient send failure would otherwise lose. It lives on
     # the shared state because the bridge and the listener both send replies
-    # and must see one cache: a failure recorded by the bridge is retried by
-    # whichever path next proves the channel works.
-    _reply_cache: ReplyCache = field(default_factory=ReplyCache)
+    # and must see the same queues: a failure recorded by the bridge is retried
+    # by whichever path next proves the channel works. Each delivery direction
+    # owns its own queue, so a failure on one direction never evicts, replays,
+    # or dedupes a message of another.
+    _reply_caches: ReplyCacheSet = field(default_factory=ReplyCacheSet)
 
     def remember_context(self, user_id: str, context_token: str) -> None:
         """Cache the reply token for one conversation.
@@ -240,43 +242,55 @@ class ListenerState:
         with self._lock:
             return self._pending_reply
 
-    def cache_failed_reply(self, user_id: str, text: str) -> int:
+    def cache_failed_reply(
+        self, user_id: str, text: str, direction: str = DIRECTION_WECHAT
+    ) -> int:
         """Keep one reply that a transient send failure would otherwise lose.
 
-        The cache is bounded and shared by every send path, so a failure
-        recorded here is retried by whichever path next proves the channel
-        works. The oldest entry is dropped when the bound is exceeded.
+        The queue belongs to the delivery direction, so a failure on one
+        direction never evicts a message of another. The oldest entry of that
+        direction is dropped when its bound is exceeded.
 
         Args:
             user_id (str): The WeChat user the reply was addressed to.
             text (str): The reply text that could not be sent.
+            direction (str): The delivery direction whose queue keeps the reply.
 
         Returns:
             int: How many oldest entries were dropped to make room.
         """
         with self._lock:
-            return self._reply_cache.add(user_id, text)
+            return self._reply_caches.cache(direction).add(user_id, text)
 
-    def note_reply_delivered(self, user_id: str, text: str) -> bool:
+    def note_reply_delivered(
+        self, user_id: str, text: str, direction: str = DIRECTION_WECHAT
+    ) -> bool:
         """Drop a cached reply whose text was just delivered by a retry.
 
         Args:
             user_id (str): The WeChat user the reply was addressed to.
             text (str): The reply text that was just delivered.
+            direction (str): The delivery direction whose queue holds the entry.
 
         Returns:
             bool: True when a matching cached entry was removed.
         """
         with self._lock:
-            return self._reply_cache.note_delivered(user_id, text)
+            return self._reply_caches.cache(direction).note_delivered(
+                user_id, text
+            )
 
-    def reply_cache(self) -> ReplyCache:
-        """Return the shared failed-reply cache.
+    def reply_cache(self, direction: str = DIRECTION_WECHAT) -> ReplyCache:
+        """Return the failed-reply cache of one delivery direction.
+
+        Args:
+            direction (str): The delivery direction whose queue is requested.
 
         Returns:
-            ReplyCache: The cache the bridge and the listener both use.
+            ReplyCache: The queue the bridge and the listener both use for that
+                direction.
         """
-        return self._reply_cache
+        return self._reply_caches.cache(direction)
 
     def add_recent(self, message: RecentMessage) -> None:
         """Append one inbound message, dropping the oldest when full.
@@ -383,7 +397,10 @@ class ListenerState:
                 # Only the counts are reported: the cached text is the
                 # operator's own conversation, and a status read must not
                 # disclose it. The expired count makes a TTL cleanup visible
-                # instead of silently shrinking the cache.
-                "failed_replies": self._reply_cache.count(),
-                "expired_replies": self._reply_cache.expired(),
+                # instead of silently shrinking the cache. The per-direction
+                # counts show which delivery direction holds the pending
+                # replies, because each direction owns its own queue.
+                "failed_replies": self._reply_caches.total(),
+                "failed_replies_by_direction": self._reply_caches.counts(),
+                "expired_replies": self._reply_caches.expired(),
             }
