@@ -4,7 +4,7 @@ Email: lin_dongsen@126.com
 Created: 2026-12-26
 Purpose: Verify that the listener records an outbound message only after a send succeeded.
 
-The web channel mirrors the whole conversation, so the listener keeps a bounded
+The im_web channel mirrors the whole conversation, so the listener keeps a bounded
 record of what it sent to WeChat. The record is written after the adapter
 accepted the message: a refused or failed send must never appear on the page,
 because the operator would then read a message WeChat never received.

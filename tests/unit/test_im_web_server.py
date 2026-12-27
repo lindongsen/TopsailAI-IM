@@ -2,7 +2,7 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-26
-Purpose: Unit tests for the web channel at its real HTTP boundary.
+Purpose: Unit tests for the im_web channel at its real HTTP boundary.
 
 The channel is a bridge client, so the properties worth asserting are the ones
 that decide whether a message is mirrored or silently lost, and whether a
@@ -30,9 +30,9 @@ import urllib.request
 
 import pytest
 
-import web_bridge
-import web_config
-import web_server
+import im_web_bridge
+import im_web_config
+import im_web_server
 
 
 class FakeBridge:
@@ -128,14 +128,14 @@ class BridgeThread:
 
 
 def _config(tmp_path, **overrides):
-    """Build a web channel config pointing at a temporary bridge socket.
+    """Build a im_web channel config pointing at a temporary bridge socket.
 
     Args:
         tmp_path: The pytest temporary directory.
         **overrides: Fields to replace.
 
     Returns:
-        web_config.WebConfig: The resolved configuration.
+        im_web_config.ImWebConfig: The resolved configuration.
     """
     values = dict(
         host="127.0.0.1",
@@ -148,11 +148,11 @@ def _config(tmp_path, **overrides):
         upload_dir=str(tmp_path / "uploads"),
     )
     values.update(overrides)
-    return web_config.WebConfig(**values)
+    return im_web_config.ImWebConfig(**values)
 
 
 class Channel:
-    """A running web channel plus its fake bridge."""
+    """A running im_web channel plus its fake bridge."""
 
     def __init__(self, tmp_path, **overrides) -> None:
         """Start the bridge and the HTTP server.
@@ -164,7 +164,7 @@ class Channel:
         self.config = _config(tmp_path, **overrides)
         self.bridge = BridgeThread(self.config.bridge_socket)
         self.bridge.start()
-        self.server = web_server.build_server(self.config)
+        self.server = im_web_server.build_server(self.config)
         self.port = self.server.server_address[1]
         self._thread = threading.Thread(
             target=self.server.serve_forever, daemon=True
@@ -232,7 +232,7 @@ class Channel:
 
 @pytest.fixture
 def channel(tmp_path):
-    """Provide one running web channel and close it after the test."""
+    """Provide one running im_web channel and close it after the test."""
     instance = Channel(tmp_path)
     try:
         yield instance
@@ -242,7 +242,7 @@ def channel(tmp_path):
 
 SEND_HEADERS = {
     "Content-Type": "application/json",
-    "X-Requested-With": "topsailai-weixin-web",
+    "X-Requested-With": "topsailai-weixin-im-web",
 }
 
 
@@ -357,7 +357,7 @@ def test_messages_endpoint_shows_an_outbound_reply_beside_the_inbound_one(channe
 def test_messages_endpoint_reports_an_unreachable_bridge(tmp_path):
     """A missing bridge must be reported, not rendered as an empty list."""
     config = _config(tmp_path, bridge_socket=str(tmp_path / "absent.sock"))
-    channel = web_server.WebChannel(config)
+    channel = im_web_server.ImWebChannel(config)
 
     result = channel.messages()
 
@@ -435,7 +435,7 @@ def test_send_refuses_empty_and_oversized_text(channel):
     assert status == 400
     assert json.loads(body)["ok"] is False
 
-    too_long = "a" * (web_bridge.MAX_TEXT_CHARS + 1)
+    too_long = "a" * (im_web_bridge.MAX_TEXT_CHARS + 1)
     status, body = channel.post("/api/send", {"text": too_long}, SEND_HEADERS)
     assert status == 400
     assert json.loads(body)["ok"] is False
@@ -448,7 +448,7 @@ def test_send_requires_the_json_content_type(channel):
     status, body = channel.post(
         "/api/send",
         {"text": "hello"},
-        {"Content-Type": "text/plain", "X-Requested-With": "topsailai-weixin-web"},
+        {"Content-Type": "text/plain", "X-Requested-With": "topsailai-weixin-im-web"},
     )
 
     assert status == 415
@@ -483,7 +483,7 @@ def test_unknown_path_is_not_found(channel):
 def test_oversized_body_is_refused(channel):
     """One request must not be able to exhaust memory."""
     status, body = channel.post(
-        "/api/send", b"x" * (web_server.MAX_BODY_BYTES + 1), SEND_HEADERS
+        "/api/send", b"x" * (im_web_server.MAX_BODY_BYTES + 1), SEND_HEADERS
     )
 
     assert status == 413
@@ -493,11 +493,11 @@ def test_oversized_body_is_refused(channel):
 def test_config_defaults_are_loopback(monkeypatch):
     """The channel must bind loopback and read the operator from the allowlist."""
     for name in (
-        "TOPSAILAI_WEIXIN_WEB_HOST",
-        "TOPSAILAI_WEIXIN_WEB_PORT",
-        "TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES",
-        "TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS",
-        "TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR",
+        "TOPSAILAI_WEIXIN_IM_WEB_HOST",
+        "TOPSAILAI_WEIXIN_IM_WEB_PORT",
+        "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES",
+        "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS",
+        "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR",
         "TOPSAILAI_WEIXIN_MEDIA_DIR",
         "TOPSAILAI_WEIXIN_STATE_DIR",
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET",
@@ -505,54 +505,87 @@ def test_config_defaults_are_loopback(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", " user-a , user-b ")
 
-    resolved = web_config.load_config()
+    resolved = im_web_config.load_config()
 
     assert resolved.host == "127.0.0.1"
-    assert resolved.port == web_config.DEFAULT_PORT
-    assert resolved.max_messages == web_config.DEFAULT_MAX_MESSAGES
+    assert resolved.port == im_web_config.DEFAULT_PORT
+    assert resolved.max_messages == im_web_config.DEFAULT_MAX_MESSAGES
     assert resolved.operator_user == "user-a"
-    assert resolved.allowed_hosts == web_config.DEFAULT_ALLOWED_HOSTS
-    assert resolved.upload_dir.endswith(os.path.join("media", "web-uploads"))
+    assert resolved.allowed_hosts == im_web_config.DEFAULT_ALLOWED_HOSTS
+    assert resolved.upload_dir.endswith(os.path.join("media", "im-web-uploads"))
 
 
 def test_config_upload_dir_follows_the_media_dir(monkeypatch, tmp_path):
     """An operator who moved the media root moves the upload directory with it."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR", raising=False)
+    monkeypatch.delenv("TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR", raising=False)
     monkeypatch.setenv("TOPSAILAI_WEIXIN_MEDIA_DIR", str(tmp_path / "media"))
 
-    resolved = web_config.load_config()
+    resolved = im_web_config.load_config()
 
-    assert resolved.upload_dir == str(tmp_path / "media" / "web-uploads")
+    assert resolved.upload_dir == str(tmp_path / "media" / "im-web-uploads")
 
 
 def test_config_upload_dir_explicit_value_wins(monkeypatch, tmp_path):
     """An explicit upload directory is used as given."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR", str(tmp_path / "up"))
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR", str(tmp_path / "up"))
 
-    assert web_config.load_config().upload_dir == str(tmp_path / "up")
+    assert im_web_config.load_config().upload_dir == str(tmp_path / "up")
 
 
 def test_config_clamps_the_message_bound(monkeypatch):
     """A bound above the bridge limit must be clamped, not rejected by it."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES", "999")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES", "999")
 
-    assert web_config.load_config().max_messages == 50
+    assert im_web_config.load_config().max_messages == 50
+
+
+def test_config_reads_the_legacy_env_names(monkeypatch, tmp_path):
+    """An operator conffile written before the rename still configures the channel."""
+    for name in (
+        "TOPSAILAI_WEIXIN_IM_WEB_HOST",
+        "TOPSAILAI_WEIXIN_IM_WEB_PORT",
+        "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES",
+        "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS",
+        "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_HOST", "192.0.2.10")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_PORT", "8791")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES", "20")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS", "192.0.2.10,localhost")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR", str(tmp_path / "legacy-up"))
+
+    resolved = im_web_config.load_config()
+
+    assert resolved.host == "192.0.2.10"
+    assert resolved.port == 8791
+    assert resolved.max_messages == 20
+    assert resolved.allowed_hosts == ("192.0.2.10", "localhost")
+    assert resolved.upload_dir == str(tmp_path / "legacy-up")
+
+
+def test_config_prefers_the_new_env_name_over_the_legacy_one(monkeypatch):
+    """The new spelling wins when both are set, so a migrated conffile is authoritative."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_PORT", "9001")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_PORT", "8791")
+
+    assert im_web_config.load_config().port == 9001
 
 
 def test_config_falls_back_on_invalid_values(monkeypatch):
     """An invalid port or timeout must not become zero."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_PORT", "not-a-port")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_PORT", "not-a-port")
     monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "-5")
 
-    resolved = web_config.load_config()
+    resolved = im_web_config.load_config()
 
-    assert resolved.port == web_config.DEFAULT_PORT
+    assert resolved.port == im_web_config.DEFAULT_PORT
     assert resolved.bridge_timeout_s == pytest.approx(15.0)
 
 
 MEDIA_HEADERS = {
     "Content-Type": "application/octet-stream",
-    "X-Requested-With": "topsailai-weixin-web",
+    "X-Requested-With": "topsailai-weixin-im-web",
 }
 
 
@@ -610,7 +643,7 @@ def test_upload_requires_the_octet_stream_content_type(channel):
     status, body = channel.post(
         "/api/media?name=shot.png",
         b"png-bytes",
-        {"Content-Type": "multipart/form-data", "X-Requested-With": "topsailai-weixin-web"},
+        {"Content-Type": "multipart/form-data", "X-Requested-With": "topsailai-weixin-im-web"},
     )
 
     assert status == 415
@@ -677,7 +710,7 @@ def test_upload_refuses_an_empty_body(channel):
 
 def test_upload_refuses_a_body_above_the_cap(channel, monkeypatch):
     """One request must not be able to exhaust memory or disk."""
-    monkeypatch.setattr(web_server, "MAX_UPLOAD_BYTES", 8)
+    monkeypatch.setattr(im_web_server, "MAX_UPLOAD_BYTES", 8)
 
     status, body = channel.post(
         "/api/media?name=shot.png", b"x" * 9, MEDIA_HEADERS
@@ -690,7 +723,7 @@ def test_upload_refuses_a_body_above_the_cap(channel, monkeypatch):
 def test_media_refusal_uses_the_kind_cap(tmp_path):
     """Video has its own larger cap, so a 30 MiB clip is accepted and a 30 MiB image is not."""
     config = _config(tmp_path)
-    channel = web_server.WebChannel(config)
+    channel = im_web_server.ImWebChannel(config)
 
     assert channel.media_refusal("clip.mp4", 30 * 1024 * 1024) == ""
     assert "cap" in channel.media_refusal("shot.png", 30 * 1024 * 1024)

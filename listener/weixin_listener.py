@@ -1009,7 +1009,7 @@ class Listener:
 
         The message is recorded for the recent-message read only after the
         adapter accepted it, so a refused or failed send never appears on the
-        web page. Every outbound text path goes through here, including the
+        im_web page. Every outbound text path goes through here, including the
         bridge's own sends, so this is the single place that records them.
 
         Args:
@@ -1062,7 +1062,7 @@ class Listener:
         """Send one validated local media file with the cached context token.
 
         The record is written after the adapter accepted the file, so a refused
-        or failed send never appears on the web page. The text is the same
+        or failed send never appears on the im_web page. The text is the same
         placeholder an inbound media message carries, so the page renders both
         directions the same way.
         """

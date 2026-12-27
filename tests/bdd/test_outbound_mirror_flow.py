@@ -2,7 +2,7 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-26
-Purpose: Step definitions for the outbound half of the web page.
+Purpose: Step definitions for the outbound half of the im_web page.
 
 The scenario drives the real bridge socket and the real HTTP boundary: the
 listener sends through the bridge's own reply action, and the page reads the
@@ -18,15 +18,15 @@ import urllib.request
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
-import web_config
-import web_server
+import im_web_config
+import im_web_server
 from harness import HUMAN, text_message
 
 scenarios("outbound_mirror.feature")
 
 
 class MirrorChannel:
-    """A running web channel bound to the harness bridge socket."""
+    """A running im_web channel bound to the harness bridge socket."""
 
     def __init__(self, harness) -> None:
         """Start the channel on an ephemeral loopback port.
@@ -34,17 +34,17 @@ class MirrorChannel:
         Args:
             harness (Harness): The running listener harness.
         """
-        self.config = web_config.WebConfig(
+        self.config = im_web_config.ImWebConfig(
             host="127.0.0.1",
             port=0,
-            max_messages=web_config.DEFAULT_MAX_MESSAGES,
+            max_messages=im_web_config.DEFAULT_MAX_MESSAGES,
             bridge_socket=harness.config.socket_path,
             bridge_timeout_s=5.0,
             operator_user=HUMAN,
-            allowed_hosts=web_config.DEFAULT_ALLOWED_HOSTS,
-            upload_dir=str(harness.tmp / "media" / "web-uploads"),
+            allowed_hosts=im_web_config.DEFAULT_ALLOWED_HOSTS,
+            upload_dir=str(harness.tmp / "media" / "im-web-uploads"),
         )
-        self.server = web_server.build_server(self.config)
+        self.server = im_web_server.build_server(self.config)
         self.port = self.server.server_address[1]
         self._thread = threading.Thread(
             target=self.server.serve_forever, daemon=True
@@ -85,7 +85,7 @@ class MirrorChannel:
             f"http://127.0.0.1:{self.port}{path}", data=body, method="POST"
         )
         request.add_header("Content-Type", "application/json")
-        request.add_header("X-Requested-With", "topsailai-weixin-web")
+        request.add_header("X-Requested-With", "topsailai-weixin-im-web")
         with urllib.request.urlopen(request, timeout=5) as response:
             return response.status, response.read().decode("utf-8")
 
@@ -142,7 +142,7 @@ def operator_messaged(harness):
     )
 
 
-@given("a web channel running against the bridge socket")
+@given("a im_web channel running against the bridge socket")
 def channel_running(harness, context):
     """Start the channel as the configured operator."""
     _channel(harness, context)

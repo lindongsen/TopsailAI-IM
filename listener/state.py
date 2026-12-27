@@ -14,7 +14,7 @@ unbounded list would grow until the process is killed.
 
 Both directions are kept, in two separate buffers. Inbound messages are what
 the agent tool reads to learn who is talking to the bot; outbound messages are
-what the bridge sent to WeChat, which the web channel shows so the page mirrors
+what the bridge sent to WeChat, which the im_web channel shows so the page mirrors
 the whole conversation. They are separate because a shared bound would let a
 burst of progress notices evict the inbound messages the tool needs.
 '''

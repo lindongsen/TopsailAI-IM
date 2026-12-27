@@ -32,7 +32,7 @@ import sys
 import time
 
 PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-for _relative in ("plugin_weixin", "listener", "hooks", "web"):
+for _relative in ("plugin_weixin", "listener", "hooks", "im_web"):
     _absolute = os.path.join(PROJECT_DIR, _relative)
     if _absolute not in sys.path:
         sys.path.insert(0, _absolute)
@@ -506,7 +506,7 @@ class Harness:
             media_dir=str(self.tmp / "media"),
             # The listener's default outbound-media root is `<state>/media`, so
             # the harness names it explicitly: a scenario that sends a file from
-            # the web page needs an approved root the upload directory sits in.
+            # the im_web page needs an approved root the upload directory sits in.
             outbound_media_dirs=(str(self.tmp / "media"),),
             media_max_age_s=media_max_age_s,
             media_max_bytes=media_max_bytes,

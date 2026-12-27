@@ -29,12 +29,12 @@ One host, one systemd unit, no inbound port, no database, no container.
 | `hooks/weixin_notice.py` | short-lived hook per input prompt | TopsailAI, from the listener's environment |
 | `hooks/weixin_tool_notify.py` | Hook Point Module inside the agent process | TopsailAI, bound through `TOPSAILAI_HOOK_POINTS` |
 | `hooks/weixin_summary_notify.py` | Hook Point Module inside the agent process | TopsailAI, bound through `TOPSAILAI_HOOK_POINTS` |
-| `web/web_server.py` | resident systemd service | `topsailai-weixin-web.service` |
+| `im_web/im_web_server.py` | resident systemd service | `topsailai-weixin-im-web.service` |
 | TopsailAI agent | one headless agent session | the listener, through the public `topsailai` CLI |
 
 The listener is the long-lived process that owns the bot. It owns the bot token
 and the long-poll cursor, and it owns the lifecycle of the agent it launched.
-The web channel is a second long-lived process, but it owns no credential and no
+The im_web channel is a second long-lived process, but it owns no credential and no
 conversation state: it is a client of the bridge socket. The agent is not a
 child of the listener: it is launched through the CLI, which reparents it, so
 the listener stops it explicitly with `topsailai workspace kill` during
@@ -99,24 +99,24 @@ Two consequences follow from that omission:
 upgrade. `postrm` preserves `<state>/` even on purge, so removing the package
 never destroys the bot identity.
 
-### The web channel is its own package
+### The im_web channel is its own package
 
-The web channel ships as a second package, `topsailai-weixin-web`, because it is
+The im_web channel ships as a second package, `topsailai-weixin-im-web`, because it is
 a separate process with its own unit, its own configuration template and its own
-lifecycle. It installs to `/opt/topsailai-weixin-web` and carries `web/`, the
+lifecycle. It installs to `/opt/topsailai-weixin-im-web` and carries `im_web/`, the
 shared bridge client `plugin_weixin/weixin_bridge.py` it imports, its unit
-template and its `config/weixin-web.env` template. The listener package no
-longer carries `web/`, so the channel has exactly one owner.
+template and its `config/im-web.env` template. The listener package no
+longer carries `im_web/`, so the channel has exactly one owner.
 
 ```bash
-make deb-web            # build dist/topsailai-weixin-web_<version>_all.deb
-make verify-web-package # list the contents and prove no secret ships
-make deploy-web DEPLOY_HOST=<ssh-host>  # copy to that host and run dpkg -i
+make deb-im-web         # build dist/topsailai-weixin-im-web_<version>_all.deb
+make verify-im-web-package # list the contents and prove no secret ships
+make deploy-im-web DEPLOY_HOST=<ssh-host>  # copy to that host and run dpkg -i
 ```
 
 The package depends on `topsailai-weixin`, so install the listener package
-first; `dpkg` refuses the web package otherwise. Unlike the listener, the web
-channel needs no QR login and no credential, so its `postinst` renders the unit,
+first; `dpkg` refuses the im_web package otherwise. Unlike the listener, the
+im_web channel needs no QR login and no credential, so its `postinst` renders the unit,
 enables it and starts it: the channel is managed by systemd from the moment the
 package is installed. `prerm` stops, disables and deletes the unit on remove and
 purge, and leaves it running during an upgrade for `postinst` to restart.
@@ -132,10 +132,10 @@ evaluation (`from __future__ import annotations`). A host whose `python3` is
 older than 3.11 — Ubuntu 20.04 focal ships 3.8 — therefore installs and runs the
 channel; the listener still needs 3.11 or newer, because `uv` provides it.
 
-`config/weixin-web.env` is declared in `conffiles`, so an operator edit survives
+`config/im-web.env` is declared in `conffiles`, so an operator edit survives
 an upgrade. The unit sources the gateway `weixin.env` first and
-`config/weixin-web.env` second, so a value set in the gateway file wins over the
-web file's default. Both files use `${VAR:-default}`, which systemd's
+`config/im-web.env` second, so a value set in the gateway file wins over the
+im_web file's default. Both files use `${VAR:-default}`, which systemd's
 `EnvironmentFile` does not expand, so the unit sources them with bash, the same
 way the listener unit does.
 
@@ -543,17 +543,17 @@ The reply hook runs after every final answer, including turns started from a
 terminal. The listener records which conversation is waiting and the bridge
 consumes that marker atomically, so a terminal turn sends nothing to WeChat.
 
-### The local web channel
+### The local im_web channel
 
-The web channel is a local page that mirrors the WeChat conversation. It is a
+The im_web channel is a local page that mirrors the WeChat conversation. It is a
 separate process beside the listener and a client of the bridge socket, so it
 never owns the bot token, never polls WeChat, and never reads the listener's
 state files. It ships as its own package and runs as its own systemd unit, so it
 is enabled and started by the package install rather than by hand:
 
 ```bash
-sudo systemctl status topsailai-weixin-web
-journalctl -u topsailai-weixin-web -f
+sudo systemctl status topsailai-weixin-im-web
+journalctl -u topsailai-weixin-im-web -f
 ```
 
 It binds `127.0.0.1:8787` by default and serves the page at `/`. The page shows
@@ -584,18 +584,18 @@ send to WeChat succeeded, so a refused or failed send never appears on the page.
 
 The channel adds no bridge action and reuses the existing `recent`, `status`,
 `send`, `inject_inbound` and `send_media` actions. Its settings are
-`TOPSAILAI_WEIXIN_WEB_HOST`, `TOPSAILAI_WEIXIN_WEB_PORT`,
-`TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES`, `TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS`
-and `TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR`, read from `config/weixin-web.env`; see
+`TOPSAILAI_WEIXIN_IM_WEB_HOST`, `TOPSAILAI_WEIXIN_IM_WEB_PORT`,
+`TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES`, `TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS`
+and `TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR`, read from `config/im-web.env`; see
 `docs/Environment_Variables.md`. The upload directory must sit inside one of the
 listener's approved outbound-media roots (`TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS`),
 or the bridge refuses the send.
 
 The listen address and the port are both configuration, never a constant in the
-unit: edit `TOPSAILAI_WEIXIN_WEB_HOST` or `TOPSAILAI_WEIXIN_WEB_PORT` in
-`/opt/topsailai-weixin-web/config/weixin-web.env` and restart the unit. The
+unit: edit `TOPSAILAI_WEIXIN_IM_WEB_HOST` or `TOPSAILAI_WEIXIN_IM_WEB_PORT` in
+`/opt/topsailai-weixin-im-web/config/im-web.env` and restart the unit. The
 default port is `8787`; change it when another process already holds that port,
-and add the host name to `TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS` when binding a
+and add the host name to `TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS` when binding a
 non-loopback address, or every request is refused by the Host check.
 
 ## Routine operations
@@ -607,9 +607,9 @@ non-loopback address, or every request is refused by the Host check.
 | stop the service | `sudo systemctl stop topsailai-weixin` |
 | restart after a config change | `sudo systemctl restart topsailai-weixin` |
 | follow the log | `journalctl -u topsailai-weixin -f` |
-| stop the web channel | `sudo systemctl stop topsailai-weixin-web` |
-| restart the web channel after a config change | `sudo systemctl restart topsailai-weixin-web` |
-| follow the web channel log | `journalctl -u topsailai-weixin-web -f` |
+| stop the im_web channel | `sudo systemctl stop topsailai-weixin-im-web` |
+| restart the im_web channel after a config change | `sudo systemctl restart topsailai-weixin-im-web` |
+| follow the im_web channel log | `journalctl -u topsailai-weixin-im-web -f` |
 | run the test suite | `./scripts/test.sh` |
 
 `start.sh` delegates to systemd and then shows the state. It never starts a
@@ -627,9 +627,9 @@ getupdates cursor. The listener also holds an instance lock at
 | the agent workspace or state directory | edit the gateway `weixin.env`, then restart |
 | a hook timeout | edit the gateway `weixin.env`, then restart |
 | `HOME`, `PATH`, the dbus guard | edit `deploy/topsailai-weixin.service`, then re-run `sudo ./scripts/install-service.sh` |
-| the web listen address or port | edit `TOPSAILAI_WEIXIN_WEB_HOST` or `TOPSAILAI_WEIXIN_WEB_PORT` in `/opt/topsailai-weixin-web/config/weixin-web.env`, then `sudo systemctl restart topsailai-weixin-web` |
-| the web allowed host names | edit `TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS` in the same file, then restart the web unit |
-| the web upload directory | edit `TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR` in the same file, then restart the web unit; it must stay inside an approved outbound-media root |
+| the im_web listen address or port | edit `TOPSAILAI_WEIXIN_IM_WEB_HOST` or `TOPSAILAI_WEIXIN_IM_WEB_PORT` in `/opt/topsailai-weixin-im-web/config/im-web.env`, then `sudo systemctl restart topsailai-weixin-im-web` |
+| the im_web allowed host names | edit `TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS` in the same file, then restart the im_web unit |
+| the im_web upload directory | edit `TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR` in the same file, then restart the im_web unit; it must stay inside an approved outbound-media root |
 
 The file is sourced at process start, so nothing takes effect until the service
 restarts. The gateway `weixin.env` is seeded from `config/weixin.env` only when
@@ -663,15 +663,28 @@ place on purpose: it holds the bot credentials, and `.state/credentials.json` is
 tracked by git in this project, so deleting it means scanning a new QR code.
 Remove `<project>/.state` only when the bot identity should be discarded.
 
-The web channel package is upgraded and removed the same way, with its own
+The im_web channel package was renamed from `topsailai-weixin-web`, so the old
+package must be removed before the new one is installed: the control file
+declares a conflict, and `dpkg` keeps a conffile on remove, so the old
+`/opt/topsailai-weixin-web/config/weixin-web.env` is still there for the new
+`postinst` to read. `postinst` copies an operator value that differs from the
+new template's default into `/opt/topsailai-weixin-im-web/config/im-web.env`
+and logs only the key names. The five keys were also renamed from
+`TOPSAILAI_WEIXIN_WEB_*` to `TOPSAILAI_WEIXIN_IM_WEB_*`; the code still reads
+the old names as a fallback, so an unmigrated conffile keeps working. A legacy
+`topsailai-weixin-web.service` unit file still present on the host is stopped,
+disabled and deleted before the new unit starts, because both units bind the
+same port.
+
+The im_web channel package is upgraded and removed the same way, with its own
 package name:
 
 ```bash
-sudo dpkg -i topsailai-weixin-web_<version>_all.deb   # upgrade: postinst restarts the unit
-sudo dpkg -r topsailai-weixin-web                     # prerm stops, disables and deletes the unit
+sudo dpkg -i topsailai-weixin-im-web_<version>_all.deb   # upgrade: postinst restarts the unit
+sudo dpkg -r topsailai-weixin-im-web                     # prerm stops, disables and deletes the unit
 ```
 
-Removing the web package leaves the listener package, its credentials and its
+Removing the im_web package leaves the listener package, its credentials and its
 state directory untouched, because the channel owns none of them.
 
 ## Troubleshooting

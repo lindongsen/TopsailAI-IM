@@ -2,7 +2,7 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-26
-Purpose: Render the single page the web channel serves.
+Purpose: Render the single page the im_web channel serves.
 
 The page is one self-contained document with no external asset: the channel has
 no login and no build step, so a page that fetched a script or a stylesheet from
@@ -510,7 +510,7 @@ PAGE_HTML = """<!DOCTYPE html>
         render(payload.messages || []);
       })
       .catch(function (error) {
-        stateBox.textContent = "web channel unreachable: " + error;
+        stateBox.textContent = "im_web channel unreachable: " + error;
       });
   }
 
@@ -523,7 +523,7 @@ PAGE_HTML = """<!DOCTYPE html>
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Requested-With": "topsailai-weixin-web"
+        "X-Requested-With": "topsailai-weixin-im-web"
       },
       body: JSON.stringify({ text: text })
     })
@@ -550,7 +550,7 @@ PAGE_HTML = """<!DOCTYPE html>
       method: "POST",
       headers: {
         "Content-Type": "application/octet-stream",
-        "X-Requested-With": "topsailai-weixin-web"
+        "X-Requested-With": "topsailai-weixin-im-web"
       },
       body: file
     })

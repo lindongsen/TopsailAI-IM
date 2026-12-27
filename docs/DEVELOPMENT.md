@@ -44,10 +44,10 @@ The `Makefile` is the single entry point. Run `make help` for the full list.
 | `make test` | Runs the unit, integration, and BDD suites. |
 | `make package` | Assembles the listener payload under `.tmp/deb`. |
 | `make deb` | Builds the listener Debian package from the payload. |
-| `make package-web` | Assembles the web channel payload under `.tmp/deb-web`. |
-| `make deb-web` | Builds the web channel Debian package from its payload. |
+| `make package-im-web` | Assembles the im_web channel payload under `.tmp/deb-im-web`. |
+| `make deb-im-web` | Builds the im_web channel Debian package from its payload. |
 | `make verify-package` | Installs the listener package into a throwaway root and checks the layout. |
-| `make verify-web-package` | Installs the web channel package into a throwaway root and checks the layout. |
+| `make verify-im-web-package` | Installs the im_web channel package into a throwaway root and checks the layout. |
 | `make sync-check` | Confirms `VERSION` and the package version agree. |
 | `make release` | Cuts a release: verifies the version, tags, pushes, and verifies the tag. |
 | `make clean` | Removes build output. |
@@ -65,7 +65,7 @@ or directory can be selected. Tests run without colour by default.
 
 ```text
 listener/          The long-running bridge process.
-web/               The optional local web channel that mirrors the conversation.
+im_web/            The optional local im_web channel that mirrors the conversation.
 plugin_weixin/     The tool the agent calls to send a message back.
 hooks/             Event hooks the bridge installs into the agent.
 config/            Operator configuration templates.
@@ -216,9 +216,9 @@ whole process group, so a wrapper's real work cannot survive as an orphan.
 The allowlist is checked before dispatch. If it ran after, any stranger who
 found the bot could run a destructive command against a live session.
 
-### The web channel is a bridge client, not a second listener
+### The im_web channel is a bridge client, not a second listener
 
-The web channel lives in `web/` and runs as its own process beside the listener.
+The im_web channel lives in `im_web/` and runs as its own process beside the listener.
 It speaks the same JSON-line protocol over the bridge socket through the shared
 client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of the
 socket call and its failure wording. It never owns the bot token, never polls
@@ -251,12 +251,12 @@ and the hooks use. Access control is structural rather than a login: loopback
 bind by default, a Host header check, a JSON content type plus a custom request
 header on the send endpoint, and a bounded request body.
 
-The channel ships as its own Debian package, `topsailai-weixin-web`, with its own
-unit `topsailai-weixin-web.service` and its own configuration template
-`config/weixin-web.env`. The listener package no longer carries `web/`, so the
+The channel ships as its own Debian package, `topsailai-weixin-im-web`, with its own
+unit `topsailai-weixin-im-web.service` and its own configuration template
+`config/im-web.env`. The listener package no longer carries `im_web/`, so the
 channel has one owner. The unit runs `/usr/bin/python3` directly rather than
 `uv`, because the channel is stdlib-only Python: no virtualenv and no network at
-service start. `make deb-web` builds the package and `make verify-web-package`
+service start. `make deb-im-web` builds the package and `make verify-im-web-package`
 proves its layout and that no secret ships.
 
 ## Related documents

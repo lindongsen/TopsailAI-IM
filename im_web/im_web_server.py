@@ -2,7 +2,7 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-26
-Purpose: Serve the local web channel that mirrors the WeChat conversation.
+Purpose: Serve the local im_web channel that mirrors the WeChat conversation.
 
 The channel is a bridge client, not a second listener. It reads the conversation
 through the existing `recent` action, asking for both directions so the page
@@ -45,10 +45,10 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import web_bridge  # noqa: E402  (path is prepared above)
-import web_media  # noqa: E402  (path is prepared above)
-from web_config import WebConfig, load_config  # noqa: E402
-from web_page import render_page  # noqa: E402
+import im_web_bridge  # noqa: E402  (path is prepared above)
+import im_web_media  # noqa: E402  (path is prepared above)
+from im_web_config import ImWebConfig, load_config  # noqa: E402
+from im_web_page import render_page  # noqa: E402
 
 # A message body is bounded: the bridge refuses text above 8000 characters, and
 # a JSON envelope adds a little on top. The cap keeps one request from
@@ -56,7 +56,7 @@ from web_page import render_page  # noqa: E402
 MAX_BODY_BYTES = 64 * 1024
 # An upload is bounded by the bridge's own largest cap, so a body the bridge
 # would refuse is never written to disk in the first place.
-MAX_UPLOAD_BYTES = web_media.MAX_VIDEO_BYTES
+MAX_UPLOAD_BYTES = im_web_media.MAX_VIDEO_BYTES
 # The content type the upload endpoint accepts. A form post cannot set it, so a
 # cross-origin form cannot reach the endpoint.
 UPLOAD_CONTENT_TYPE = "application/octet-stream"
@@ -64,7 +64,7 @@ UPLOAD_CONTENT_TYPE = "application/octet-stream"
 # cannot set a custom header without a preflight, and this server answers no
 # preflight.
 SEND_HEADER = "X-Requested-With"
-SEND_HEADER_VALUE = "topsailai-weixin-web"
+SEND_HEADER_VALUE = "topsailai-weixin-im-web"
 # The fields the page is allowed to see. `user_id` is deliberately absent: the
 # channel has no user concept, and the page must not disclose who is talking to
 # the bot. `direction` is what tells an inbound message from one the bridge sent
@@ -84,18 +84,18 @@ def _visible(message):
     return {field: message.get(field) for field in VISIBLE_FIELDS}
 
 
-class WebChannel:
+class ImWebChannel:
     """The bridge-facing half of the channel, kept free of HTTP details."""
 
-    def __init__(self, config: WebConfig, log_sink=None) -> None:
+    def __init__(self, config: ImWebConfig, log_sink=None) -> None:
         """Store the resolved configuration and the upload store.
 
         Args:
-            config (WebConfig): Resolved web channel configuration.
+            config (ImWebConfig): Resolved im_web channel configuration.
             log_sink: Optional sink exposing `write(text)`.
         """
         self._config = config
-        self._uploads = web_media.UploadStore(config.upload_dir, log=log_sink)
+        self._uploads = im_web_media.UploadStore(config.upload_dir, log=log_sink)
 
     def messages(self):
         """Read the newest messages in both directions and the login state.
@@ -105,9 +105,9 @@ class WebChannel:
                 could not be reached.
         """
         try:
-            state = web_bridge.status(self._config)
-            messages = web_bridge.recent(self._config, self._config.max_messages)
-        except web_bridge.BridgeError as error:
+            state = im_web_bridge.status(self._config)
+            messages = im_web_bridge.recent(self._config, self._config.max_messages)
+        except im_web_bridge.BridgeError as error:
             return {"ok": False, "error": str(error), "messages": []}
         return {
             "ok": True,
@@ -131,11 +131,11 @@ class WebChannel:
         """
         if not isinstance(text, str) or not text.strip():
             return {"ok": False, "error": "message text must not be empty"}
-        if len(text) > web_bridge.MAX_TEXT_CHARS:
+        if len(text) > im_web_bridge.MAX_TEXT_CHARS:
             return {
                 "ok": False,
                 "error": (
-                    f"text is longer than {web_bridge.MAX_TEXT_CHARS} characters"
+                    f"text is longer than {im_web_bridge.MAX_TEXT_CHARS} characters"
                 ),
             }
         operator = self._config.operator_user
@@ -149,8 +149,8 @@ class WebChannel:
             }
 
         try:
-            injected = web_bridge.inject_inbound(self._config, operator, text)
-        except web_bridge.BridgeError as error:
+            injected = im_web_bridge.inject_inbound(self._config, operator, text)
+        except im_web_bridge.BridgeError as error:
             return {"ok": False, "error": str(error)}
         if not injected.get("ok"):
             return {
@@ -159,8 +159,8 @@ class WebChannel:
             }
 
         try:
-            mirrored = web_bridge.send(self._config, operator, text)
-        except web_bridge.BridgeError as error:
+            mirrored = im_web_bridge.send(self._config, operator, text)
+        except im_web_bridge.BridgeError as error:
             return {"ok": True, "mirrored": False, "mirror_error": str(error)}
         if not mirrored.get("ok"):
             return {
@@ -195,8 +195,8 @@ class WebChannel:
             return "no upload directory is configured"
         if length <= 0:
             return "upload body is empty"
-        kind = web_media.kind_for(name)
-        cap = web_media.max_bytes_for(kind)
+        kind = im_web_media.kind_for(name)
+        cap = im_web_media.max_bytes_for(kind)
         if length > cap:
             return f"{kind} upload exceeds the {cap} byte cap"
         return ""
@@ -221,16 +221,16 @@ class WebChannel:
         refusal = self.media_refusal(name, length)
         if refusal:
             return {"ok": False, "error": refusal}
-        kind = web_media.kind_for(name)
+        kind = im_web_media.kind_for(name)
         try:
             path = self._uploads.save(name, stream, length)
         except (OSError, ValueError) as error:
             return {"ok": False, "error": f"upload could not be stored: {error}"}
         try:
-            reply = web_bridge.send_media(
+            reply = im_web_bridge.send_media(
                 self._config, self._config.operator_user, path, kind
             )
-        except web_bridge.BridgeError as error:
+        except im_web_bridge.BridgeError as error:
             return {"ok": False, "error": str(error)}
         finally:
             self._uploads.remove(path)
@@ -242,13 +242,13 @@ class WebChannel:
         return {"ok": True, "sent": True, "kind": kind}
 
 
-class WebHandler(BaseHTTPRequestHandler):
+class ImWebHandler(BaseHTTPRequestHandler):
     """Serve the page and the two JSON endpoints."""
 
-    server_version = "TopsailAIWeixinWeb/1.0"
+    server_version = "TopsailAIWeixinImWeb/1.0"
     # The channel is a local tool, so the default per-request log line is
     # replaced by the listener-style log the caller supplies.
-    channel: WebChannel | None = None
+    channel: ImWebChannel | None = None
     allowed_hosts: tuple[str, ...] = ()
     log_sink = None
 
@@ -261,7 +261,7 @@ class WebHandler(BaseHTTPRequestHandler):
         """
         sink = self.log_sink
         if sink is not None:
-            sink.write("web: " + (format % args))
+            sink.write("im_web: " + (format % args))
 
     def _host_allowed(self) -> bool:
         """Report whether the request's Host header names an allowed host.
@@ -437,19 +437,19 @@ class WebHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"ok": False, "error": "not found"})
 
 
-def build_server(config: WebConfig, log_sink=None) -> ThreadingHTTPServer:
+def build_server(config: ImWebConfig, log_sink=None) -> ThreadingHTTPServer:
     """Build the HTTP server for one channel run.
 
     Args:
-        config (WebConfig): Resolved web channel configuration.
+        config (ImWebConfig): Resolved im_web channel configuration.
         log_sink: Optional sink exposing `write(text)`.
 
     Returns:
         ThreadingHTTPServer: The bound server, ready to serve.
     """
-    channel = WebChannel(config, log_sink=log_sink)
+    channel = ImWebChannel(config, log_sink=log_sink)
 
-    class BoundHandler(WebHandler):
+    class BoundHandler(ImWebHandler):
         """The handler bound to this channel's configuration."""
 
         pass
@@ -466,7 +466,7 @@ def build_server(config: WebConfig, log_sink=None) -> ThreadingHTTPServer:
 
 
 def main() -> int:
-    """Run the web channel until it is stopped.
+    """Run the im_web channel until it is stopped.
 
     Returns:
         int: Process exit code.
@@ -474,7 +474,7 @@ def main() -> int:
     config = load_config()
     server = build_server(config)
     host, port = server.server_address[:2]
-    sys.stderr.write(f"[weixin-web] listening on http://{host}:{port}\n")
+    sys.stderr.write(f"[weixin-im-web] listening on http://{host}:{port}\n")
     sys.stderr.flush()
     try:
         server.serve_forever()

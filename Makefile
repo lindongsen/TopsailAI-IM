@@ -42,15 +42,15 @@ STAGE_ROOT := $(STAGE_DIR)/$(PACKAGE)
 PKG_VERSION ?= $(DEV_VERSION)
 DEB_FILE := $(DIST_DIR)/$(PACKAGE)_$(PKG_VERSION)_$(ARCH).deb
 
-# The web channel ships as its own package: it is a separate process with its
+# The im_web channel ships as its own package: it is a separate process with its
 # own unit, its own config template and its own lifecycle, so it is installed
 # and removed on its own. It depends on the listener package, because the
 # bridge socket it talks to belongs to the listener.
-WEB_PACKAGE := topsailai-weixin-web
-WEB_INSTALL_DIR := /opt/$(WEB_PACKAGE)
-WEB_STAGE_DIR := $(TMP_DIR)/deb-web
-WEB_STAGE_ROOT := $(WEB_STAGE_DIR)/$(WEB_PACKAGE)
-WEB_DEB_FILE := $(DIST_DIR)/$(WEB_PACKAGE)_$(PKG_VERSION)_$(ARCH).deb
+IM_WEB_PACKAGE := topsailai-weixin-im-web
+IM_WEB_INSTALL_DIR := /opt/$(IM_WEB_PACKAGE)
+IM_WEB_STAGE_DIR := $(TMP_DIR)/deb-im-web
+IM_WEB_STAGE_ROOT := $(IM_WEB_STAGE_DIR)/$(IM_WEB_PACKAGE)
+IM_WEB_DEB_FILE := $(DIST_DIR)/$(IM_WEB_PACKAGE)_$(PKG_VERSION)_$(ARCH).deb
 
 # Payload: runtime source only. Runtime state, tests and the agent's own issue
 # notes stay out. Plugin tools are runtime files because the unit publishes them
@@ -103,16 +103,16 @@ PAYLOAD_TOOLS := \
 	plugin_weixin/weixin_chat.py \
 	plugin_weixin/weixin_media_tool.py
 
-# The web channel modules belong to the web package, not to the listener
+# The im_web channel modules belong to the im_web package, not to the listener
 # package: the channel has one owner, and installing the listener must not
 # install a second process it never starts. The list stays here because the
-# build target compiles it and the web package stages it.
-PAYLOAD_WEB := \
-	web/web_config.py \
-	web/web_bridge.py \
-	web/web_media.py \
-	web/web_page.py \
-	web/web_server.py
+# build target compiles it and the im_web package stages it.
+PAYLOAD_IM_WEB := \
+	im_web/im_web_config.py \
+	im_web/im_web_bridge.py \
+	im_web/im_web_media.py \
+	im_web/im_web_page.py \
+	im_web/im_web_server.py
 
 PAYLOAD_SCRIPTS := \
 	scripts/attach.sh \
@@ -156,14 +156,14 @@ FORBIDDEN := \
 	.state/agent.sessions.json \
 	.state/listener.lock
 
-# Payload of the web package. It carries the channel modules, the shared bridge
+# Payload of the im_web package. It carries the channel modules, the shared bridge
 # client they import, its own config template and its own unit template. The
 # listener package is a dependency, so the listener's own files are not copied
 # here: the channel reads the gateway weixin.env the listener owns.
-WEB_PAYLOAD := $(PAYLOAD_WEB) \
+IM_WEB_PAYLOAD := $(PAYLOAD_IM_WEB) \
 	plugin_weixin/weixin_bridge.py \
-	config/weixin-web.env \
-	deploy/topsailai-weixin-web.service \
+	config/im-web.env \
+	deploy/topsailai-weixin-im-web.service \
 	README.md \
 	README.zh-TW.md \
 	docs/Deployment.md \
@@ -171,7 +171,7 @@ WEB_PAYLOAD := $(PAYLOAD_WEB) \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build test package deb package-web deb-web verify-package verify-web-package deploy deploy-web clean release sync-check
+.PHONY: help build test package deb package-im-web deb-im-web verify-package verify-im-web-package deploy deploy-im-web clean release sync-check
 
 help:
 	@echo "Targets:"
@@ -179,13 +179,13 @@ help:
 	@echo "  test                run the unit test suite"
 	@echo "  package             assemble the listener .deb tree under .tmp/deb"
 	@echo "  deb                 development build: $(PACKAGE)_$(DEV_VERSION)_$(ARCH).deb"
-	@echo "  package-web         assemble the web channel .deb tree under .tmp/deb-web"
-	@echo "  deb-web             development build: $(WEB_PACKAGE)_$(DEV_VERSION)_$(ARCH).deb"
+	@echo "  package-im-web      assemble the im_web channel .deb tree under .tmp/deb-im-web"
+	@echo "  deb-im-web          development build: $(IM_WEB_PACKAGE)_$(DEV_VERSION)_$(ARCH).deb"
 	@echo "  verify-package      list the listener package contents and prove no secret ships"
-	@echo "  verify-web-package  list the web package contents and prove no secret ships"
+	@echo "  verify-im-web-package  list the im_web package contents and prove no secret ships"
 	@echo "  deploy              copy the listener .deb to DEPLOY_HOST and install it"
-	@echo "  deploy-web          copy the web channel .deb to DEPLOY_HOST and install it"
-	@echo "  release             release build: $(PACKAGE) and $(WEB_PACKAGE) $(BASE_VERSION)-$(REVISION)_$(ARCH).deb, annotated tag v$(BASE_VERSION), pushed and verified"
+	@echo "  deploy-im-web       copy the im_web channel .deb to DEPLOY_HOST and install it"
+	@echo "  release             release build: $(PACKAGE) and $(IM_WEB_PACKAGE) $(BASE_VERSION)-$(REVISION)_$(ARCH).deb, annotated tag v$(BASE_VERSION), pushed and verified"
 	@echo "  sync-check          warn when pyproject.toml version diverges from VERSION"
 	@echo "  clean               remove dist, staging and verify trees"
 
@@ -196,7 +196,7 @@ build:
 	@uv sync --quiet
 	@echo "[build] checking modules compile"
 	@PYTHONPYCACHEPREFIX=$(TMP_DIR)/pycache uv run --quiet python -m compileall -q \
-		$(PAYLOAD_LISTENER) $(PAYLOAD_HOOKS) $(PAYLOAD_TOOLS) $(PAYLOAD_WEB)
+		$(PAYLOAD_LISTENER) $(PAYLOAD_HOOKS) $(PAYLOAD_TOOLS) $(PAYLOAD_IM_WEB)
 	@echo "[build] ok"
 
 test:
@@ -248,45 +248,45 @@ deb: package
 	@dpkg-deb --build --root-owner-group "$(STAGE_ROOT)" "$(DEB_FILE)"
 	@echo "[deb] $$(du -h "$(DEB_FILE)" | cut -f1) $(DEB_FILE)"
 
-# Assemble the web package. The staging tree is rebuilt from scratch, so a
+# Assemble the im_web package. The staging tree is rebuilt from scratch, so a
 # stale file can never survive into a package.
 #
 # The allowlist is checked against the source tree first: a module added to
-# web/ but forgotten here would ship a channel that cannot import it, and the
+# im_web/ but forgotten here would ship a channel that cannot import it, and the
 # failure would appear only after systemd starts the service.
-package-web:
-	@echo "[package-web] checking the allowlist covers every module"
+package-im-web:
+	@echo "[package-im-web] checking the allowlist covers every module"
 	@missing="$$(comm -23 \
-		<(ls web/*.py | sort) \
-		<(printf '%s\n' $(PAYLOAD_WEB) | sort))"; \
+		<(ls im_web/*.py | sort) \
+		<(printf '%s\n' $(PAYLOAD_IM_WEB) | sort))"; \
 	if [ -n "$$missing" ]; then \
-		echo "[package-web] FAIL: these modules are not in PAYLOAD_WEB:" >&2; \
+		echo "[package-im-web] FAIL: these modules are not in PAYLOAD_IM_WEB:" >&2; \
 		printf '  %s\n' $$missing >&2; \
 		exit 1; \
 	fi; \
-	echo "[package-web] ok: every module is listed"
-	@echo "[package-web] staging $(WEB_PACKAGE) $(PKG_VERSION) into $(WEB_STAGE_ROOT)"
-	@rm -rf "$(WEB_STAGE_DIR)"
-	@mkdir -p "$(WEB_STAGE_ROOT)$(WEB_INSTALL_DIR)" "$(WEB_STAGE_ROOT)/DEBIAN"
-	@for file in $(WEB_PAYLOAD); do \
-		install -D -m 0644 "$$file" "$(WEB_STAGE_ROOT)$(WEB_INSTALL_DIR)/$$file"; \
+	echo "[package-im-web] ok: every module is listed"
+	@echo "[package-im-web] staging $(IM_WEB_PACKAGE) $(PKG_VERSION) into $(IM_WEB_STAGE_ROOT)"
+	@rm -rf "$(IM_WEB_STAGE_DIR)"
+	@mkdir -p "$(IM_WEB_STAGE_ROOT)$(IM_WEB_INSTALL_DIR)" "$(IM_WEB_STAGE_ROOT)/DEBIAN"
+	@for file in $(IM_WEB_PAYLOAD); do \
+		install -D -m 0644 "$$file" "$(IM_WEB_STAGE_ROOT)$(IM_WEB_INSTALL_DIR)/$$file"; \
 	done
-	@install -m 0644 deploy/deb-web/control "$(WEB_STAGE_ROOT)/DEBIAN/control"
-	@install -m 0644 deploy/deb-web/conffiles "$(WEB_STAGE_ROOT)/DEBIAN/conffiles"
-	@install -m 0755 deploy/deb-web/postinst "$(WEB_STAGE_ROOT)/DEBIAN/postinst"
-	@install -m 0755 deploy/deb-web/prerm "$(WEB_STAGE_ROOT)/DEBIAN/prerm"
+	@install -m 0644 deploy/deb-im-web/control "$(IM_WEB_STAGE_ROOT)/DEBIAN/control"
+	@install -m 0644 deploy/deb-im-web/conffiles "$(IM_WEB_STAGE_ROOT)/DEBIAN/conffiles"
+	@install -m 0755 deploy/deb-im-web/postinst "$(IM_WEB_STAGE_ROOT)/DEBIAN/postinst"
+	@install -m 0755 deploy/deb-im-web/prerm "$(IM_WEB_STAGE_ROOT)/DEBIAN/prerm"
 	@sed -i -e "s|__VERSION__|$(PKG_VERSION)|g" -e "s|__ARCH__|$(ARCH)|g" \
-		-e "s|__INSTALL_DIR__|$(WEB_INSTALL_DIR)|g" "$(WEB_STAGE_ROOT)/DEBIAN/control"
-	@sed -i -e "s|__INSTALL_DIR__|$(WEB_INSTALL_DIR)|g" \
-		"$(WEB_STAGE_ROOT)/DEBIAN/conffiles" \
-		"$(WEB_STAGE_ROOT)/DEBIAN/postinst"
-	@echo "[package-web] staged $$(find "$(WEB_STAGE_ROOT)" -type f | wc -l) files"
+		-e "s|__INSTALL_DIR__|$(IM_WEB_INSTALL_DIR)|g" "$(IM_WEB_STAGE_ROOT)/DEBIAN/control"
+	@sed -i -e "s|__INSTALL_DIR__|$(IM_WEB_INSTALL_DIR)|g" \
+		"$(IM_WEB_STAGE_ROOT)/DEBIAN/conffiles" \
+		"$(IM_WEB_STAGE_ROOT)/DEBIAN/postinst"
+	@echo "[package-im-web] staged $$(find "$(IM_WEB_STAGE_ROOT)" -type f | wc -l) files"
 
-deb-web: package-web
+deb-im-web: package-im-web
 	@mkdir -p "$(DIST_DIR)"
-	@echo "[deb-web] building $(WEB_DEB_FILE)"
-	@dpkg-deb --build --root-owner-group "$(WEB_STAGE_ROOT)" "$(WEB_DEB_FILE)"
-	@echo "[deb-web] $$(du -h "$(WEB_DEB_FILE)" | cut -f1) $(WEB_DEB_FILE)"
+	@echo "[deb-im-web] building $(IM_WEB_DEB_FILE)"
+	@dpkg-deb --build --root-owner-group "$(IM_WEB_STAGE_ROOT)" "$(IM_WEB_DEB_FILE)"
+	@echo "[deb-im-web] $$(du -h "$(IM_WEB_DEB_FILE)" | cut -f1) $(IM_WEB_DEB_FILE)"
 
 # Two independent proofs: the file list must not contain a runtime or secret
 # path, and the extracted payload must not contain the live token value.
@@ -325,46 +325,46 @@ verify-package: deb
 	@rm -f "$(TMP_DIR)/verify/.token"
 	@echo "[verify] ok: the bot token is absent from the package"
 
-# The web package carries no credential of its own, so the proofs are: the file
+# The im_web package carries no credential of its own, so the proofs are: the file
 # list holds no runtime or secret path, the extracted payload imports with the
 # system interpreter alone (the unit runs /usr/bin/python3, not uv), and the
 # live bot token is absent from the payload.
-verify-web-package: deb-web
-	@echo "[verify-web] package contents"
-	@dpkg-deb -c "$(WEB_DEB_FILE)"
-	@echo "[verify-web] checking forbidden paths"
-	@listing="$$(dpkg-deb -c "$(WEB_DEB_FILE)")"; \
+verify-im-web-package: deb-im-web
+	@echo "[verify-im-web] package contents"
+	@dpkg-deb -c "$(IM_WEB_DEB_FILE)"
+	@echo "[verify-im-web] checking forbidden paths"
+	@listing="$$(dpkg-deb -c "$(IM_WEB_DEB_FILE)")"; \
 	for path in $(FORBIDDEN); do \
 		if grep -q -- "$$path" <<< "$$listing"; then \
-			echo "[verify-web] FAIL: $$path is present in the package" >&2; \
+			echo "[verify-im-web] FAIL: $$path is present in the package" >&2; \
 			exit 1; \
 		fi; \
 	done; \
-	echo "[verify-web] ok: no runtime or credential path is present"
-	@echo "[verify-web] checking the payload imports with the system interpreter"
-	@rm -rf "$(TMP_DIR)/verify-web"; mkdir -p "$(TMP_DIR)/verify-web"
-	@dpkg-deb -x "$(WEB_DEB_FILE)" "$(TMP_DIR)/verify-web"
+	echo "[verify-im-web] ok: no runtime or credential path is present"
+	@echo "[verify-im-web] checking the payload imports with the system interpreter"
+	@rm -rf "$(TMP_DIR)/verify-im-web"; mkdir -p "$(TMP_DIR)/verify-im-web"
+	@dpkg-deb -x "$(IM_WEB_DEB_FILE)" "$(TMP_DIR)/verify-im-web"
 	@/usr/bin/python3 -S -c "import sys; \
 		root = sys.argv[1]; \
-		sys.path.insert(0, root + '/web'); \
+		sys.path.insert(0, root + '/im_web'); \
 		sys.path.insert(0, root + '/plugin_weixin'); \
-		import web_config, web_bridge, web_page, web_server; \
-		print('[verify-web] ok: the channel imports with the system interpreter')" \
-		"$(TMP_DIR)/verify-web$(WEB_INSTALL_DIR)"
+		import im_web_config, im_web_bridge, im_web_page, im_web_server; \
+		print('[verify-im-web] ok: the channel imports with the system interpreter')" \
+		"$(TMP_DIR)/verify-im-web$(IM_WEB_INSTALL_DIR)"
 	@TOKEN_FILE="$${TOPSAILAI_WEIXIN_TOKEN_PATH:-$$(readlink -f "$${TOPSAILAI_HOME:-$$HOME/.topsailai}")/gateway/$(PACKAGE)/credentials.json}"; \
 	if [ ! -f "$$TOKEN_FILE" ]; then \
-		echo "[verify-web] SKIP: no credential at $$TOKEN_FILE, so the token-absence check cannot run" >&2; \
-		touch "$(TMP_DIR)/verify-web/.token"; \
+		echo "[verify-im-web] SKIP: no credential at $$TOKEN_FILE, so the token-absence check cannot run" >&2; \
+		touch "$(TMP_DIR)/verify-im-web/.token"; \
 	else \
 		uv run --quiet python -c "import json,sys; print(json.load(open(sys.argv[1]))['token'])" "$$TOKEN_FILE" \
-			> "$(TMP_DIR)/verify-web/.token"; \
+			> "$(TMP_DIR)/verify-im-web/.token"; \
 	fi
-	@if grep -rqF -f "$(TMP_DIR)/verify-web/.token" "$(TMP_DIR)/verify-web$(WEB_INSTALL_DIR)"; then \
-		echo "[verify-web] FAIL: the bot token is present in the package" >&2; \
+	@if grep -rqF -f "$(TMP_DIR)/verify-im-web/.token" "$(TMP_DIR)/verify-im-web$(IM_WEB_INSTALL_DIR)"; then \
+		echo "[verify-im-web] FAIL: the bot token is present in the package" >&2; \
 		exit 1; \
 	fi
-	@rm -f "$(TMP_DIR)/verify-web/.token"
-	@echo "[verify-web] ok: the bot token is absent from the package"
+	@rm -f "$(TMP_DIR)/verify-im-web/.token"
+	@echo "[verify-im-web] ok: the bot token is absent from the package"
 
 # Install on the deployment host. Credentials are deliberately not part of this
 # target: they are placed out of band, because the package must never carry them.
@@ -387,25 +387,25 @@ deploy: verify-package
 	@ssh "$(DEPLOY_HOST)" "dpkg -i /tmp/$(notdir $(DEB_FILE))"
 	@echo "[deploy] installed; next: place credentials, then run $(INSTALL_DIR)/scripts/install-service.sh"
 
-# Install the web channel package on the deployment host. It depends on the
-# listener package, so install that one first; dpkg refuses the web package
+# Install the im_web channel package on the deployment host. It depends on the
+# listener package, so install that one first; dpkg refuses the im_web package
 # otherwise. The channel needs no credential and no login, so postinst enables
 # and starts its unit as soon as the package is unpacked.
-deploy-web: verify-web-package
+deploy-im-web: verify-im-web-package
 	@if [ -z "$(DEPLOY_HOST)" ]; then \
-		echo "[deploy-web] ERROR: DEPLOY_HOST is not set" >&2; \
-		echo "[deploy-web] usage: make deploy-web DEPLOY_HOST=<ssh-host>" >&2; \
+		echo "[deploy-im-web] ERROR: DEPLOY_HOST is not set" >&2; \
+		echo "[deploy-im-web] usage: make deploy-im-web DEPLOY_HOST=<ssh-host>" >&2; \
 		exit 1; \
 	fi
-	@echo "[deploy-web] copying $(WEB_DEB_FILE) to $(DEPLOY_HOST)"
-	@scp -q "$(WEB_DEB_FILE)" "$(DEPLOY_HOST):/tmp/"
-	@echo "[deploy-web] installing on $(DEPLOY_HOST)"
-	@ssh "$(DEPLOY_HOST)" "dpkg -i /tmp/$(notdir $(WEB_DEB_FILE))"
-	@echo "[deploy-web] installed; the unit is enabled and started by postinst"
+	@echo "[deploy-im-web] copying $(IM_WEB_DEB_FILE) to $(DEPLOY_HOST)"
+	@scp -q "$(IM_WEB_DEB_FILE)" "$(DEPLOY_HOST):/tmp/"
+	@echo "[deploy-im-web] installing on $(DEPLOY_HOST)"
+	@ssh "$(DEPLOY_HOST)" "dpkg -i /tmp/$(notdir $(IM_WEB_DEB_FILE))"
+	@echo "[deploy-im-web] installed; the unit is enabled and started by postinst"
 
 clean:
-	@echo "[clean] removing $(DIST_DIR), $(STAGE_DIR), $(WEB_STAGE_DIR), $(TMP_DIR)/verify and $(TMP_DIR)/verify-web"
-	@rm -rf "$(DIST_DIR)" "$(STAGE_DIR)" "$(WEB_STAGE_DIR)" "$(TMP_DIR)/verify" "$(TMP_DIR)/verify-web"
+	@echo "[clean] removing $(DIST_DIR), $(STAGE_DIR), $(IM_WEB_STAGE_DIR), $(TMP_DIR)/verify and $(TMP_DIR)/verify-im-web"
+	@rm -rf "$(DIST_DIR)" "$(STAGE_DIR)" "$(IM_WEB_STAGE_DIR)" "$(TMP_DIR)/verify" "$(TMP_DIR)/verify-im-web"
 	@echo "[clean] done"
 
 # Warn when pyproject.toml version diverges from the VERSION file.
@@ -466,21 +466,21 @@ release:
 			exit 1; \
 		fi; \
 	fi
-	@echo "[release] releasing $(PACKAGE) and $(WEB_PACKAGE) $(BASE_VERSION)-$(REVISION), tag v$(BASE_VERSION)"
+	@echo "[release] releasing $(PACKAGE) and $(IM_WEB_PACKAGE) $(BASE_VERSION)-$(REVISION), tag v$(BASE_VERSION)"
 	@$(MAKE) --no-print-directory clean
 	@$(MAKE) --no-print-directory package PKG_VERSION="$(BASE_VERSION)-$(REVISION)"
-	@$(MAKE) --no-print-directory package-web PKG_VERSION="$(BASE_VERSION)-$(REVISION)"
+	@$(MAKE) --no-print-directory package-im-web PKG_VERSION="$(BASE_VERSION)-$(REVISION)"
 	@mkdir -p "$(DIST_DIR)"
 	@release_deb="$(DIST_DIR)/$(PACKAGE)_$(BASE_VERSION)-$(REVISION)_$(ARCH).deb"; \
 	echo "[release] building $$release_deb"; \
 	dpkg-deb --build --root-owner-group "$(STAGE_ROOT)" "$$release_deb"; \
 	echo "[release] built $$(du -h "$$release_deb" | cut -f1) $$release_deb"
-	@release_deb="$(DIST_DIR)/$(WEB_PACKAGE)_$(BASE_VERSION)-$(REVISION)_$(ARCH).deb"; \
+	@release_deb="$(DIST_DIR)/$(IM_WEB_PACKAGE)_$(BASE_VERSION)-$(REVISION)_$(ARCH).deb"; \
 	echo "[release] building $$release_deb"; \
-	dpkg-deb --build --root-owner-group "$(WEB_STAGE_ROOT)" "$$release_deb"; \
+	dpkg-deb --build --root-owner-group "$(IM_WEB_STAGE_ROOT)" "$$release_deb"; \
 	echo "[release] built $$(du -h "$$release_deb" | cut -f1) $$release_deb"
 	@for release_deb in "$(DIST_DIR)/$(PACKAGE)_$(BASE_VERSION)-$(REVISION)_$(ARCH).deb" \
-		"$(DIST_DIR)/$(WEB_PACKAGE)_$(BASE_VERSION)-$(REVISION)_$(ARCH).deb"; do \
+		"$(DIST_DIR)/$(IM_WEB_PACKAGE)_$(BASE_VERSION)-$(REVISION)_$(ARCH).deb"; do \
 		pkg_version="$$(dpkg-deb -f "$$release_deb" Version)"; \
 		if [ "$$pkg_version" != "$(BASE_VERSION)-$(REVISION)" ]; then \
 			echo "[release] FAIL: $$release_deb reports $$pkg_version, expected $(BASE_VERSION)-$(REVISION)" >&2; \

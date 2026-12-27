@@ -895,7 +895,7 @@ class BridgeServer:
 
         The read is inbound-only by default. `include_outbound` merges the
         messages the bridge sent to WeChat into the same time-ordered list and
-        labels every message with its direction, which is what the web channel
+        labels every message with its direction, which is what the im_web channel
         asks for so the page mirrors the whole conversation.
 
         Args:

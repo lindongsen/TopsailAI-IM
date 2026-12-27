@@ -24,7 +24,7 @@ import subprocess
 
 import pytest
 
-import web_page
+import im_web_page
 
 PARSER_START = "// <markdown-parser>"
 PARSER_END = "// </markdown-parser>"
@@ -36,7 +36,7 @@ def _parser_source() -> str:
     Returns:
         str: The JavaScript between the two parser markers.
     """
-    document = web_page.render_page()
+    document = im_web_page.render_page()
     start = document.index(PARSER_START) + len(PARSER_START)
     end = document.index(PARSER_END)
     return document[start:end]
@@ -151,7 +151,7 @@ def test_html_in_a_message_stays_text():
 
 def test_page_never_writes_markup():
     """The page must build nodes with textContent and never innerHTML."""
-    document = web_page.render_page()
+    document = im_web_page.render_page()
 
     assert "innerHTML" not in document
     assert "textContent" in document
@@ -161,7 +161,7 @@ def test_page_never_writes_markup():
 
 def test_page_offers_the_upload_row():
     """The page must carry the file input and the upload call."""
-    document = web_page.render_page()
+    document = im_web_page.render_page()
 
     assert 'id="media-form"' in document
     assert 'type="file"' in document

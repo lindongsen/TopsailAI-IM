@@ -1,9 +1,9 @@
 # Author: DawsonLin
 # Email: lin_dongsen@126.com
 # Created: 2026-12-26
-# Purpose: Run the local web channel as a resident service beside the listener.
+# Purpose: Run the local im_web channel as a resident service beside the listener.
 #
-# The web channel is a bridge client, not a second listener: it never owns the
+# The im_web channel is a bridge client, not a second listener: it never owns the
 # bot token, never polls WeChat, and never reads the listener's state files. It
 # speaks the JSON-line protocol over the bridge socket, so it must run as the
 # same account as the listener: that socket is mode 0600 and owned by the
@@ -15,15 +15,15 @@
 # listener keeps uv because it needs the iLink SDK.
 
 [Unit]
-Description=TopsailAI WeChat bridge local web channel
-Documentation=file:__WEB_DIR__/README.md
+Description=TopsailAI WeChat bridge local im_web channel
+Documentation=file:__IM_WEB_DIR__/README.md
 After=network-online.target topsailai-weixin.service
 Wants=network-online.target
 
 [Service]
 Type=simple
 User=__USER__
-WorkingDirectory=__WEB_DIR__
+WorkingDirectory=__IM_WEB_DIR__
 Environment=HOME=__HOME__
 # The install tree is root-owned and the service runs as another account, so a
 # bytecode cache could never be written there; skip the attempt.
@@ -36,13 +36,13 @@ Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent-bus-socket
 #
 #   1. the gateway weixin.env, which owns the bridge socket, the timeout and the
 #      operator (the first entry of TOPSAILAI_WEIXIN_ALLOWED_USERS);
-#   2. config/weixin-web.env, which owns the listen address, the port, the
+#   2. config/im-web.env, which owns the listen address, the port, the
 #      message bound and the allowed host names.
 #
 # Both use ${VAR:-default}, which systemd's EnvironmentFile does NOT expand: it
-# would pass the literal text "${TOPSAILAI_WEIXIN_WEB_PORT:-8787}" as the value.
+# would pass the literal text "${TOPSAILAI_WEIXIN_IM_WEB_PORT:-8787}" as the value.
 # They are therefore sourced by bash, which is what they were written for. The
-# gateway file is sourced first, so a value set there wins over the web file's
+# gateway file is sourced first, so a value set there wins over the im_web file's
 # default. The gateway file is optional: without it the channel falls back to
 # the code defaults and refuses to send, because no operator is configured.
 #
@@ -52,7 +52,7 @@ Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent-bus-socket
 # PROJECT_DIR names the listener install tree, because the gateway file derives
 # its hook and plugin paths from it; the channel reads none of them, but a
 # wrong value would still be a lie in the environment.
-ExecStart=/bin/bash -c 'PROJECT_DIR=__LISTENER_DIR__ GATEWAY_DIR=__GATEWAY_DIR__; set -a; if [ -f __GATEWAY_DIR__/weixin.env ]; then . __GATEWAY_DIR__/weixin.env; fi; . __WEB_DIR__/config/weixin-web.env; set +a; exec /usr/bin/python3 web/web_server.py'
+ExecStart=/bin/bash -c 'PROJECT_DIR=__LISTENER_DIR__ GATEWAY_DIR=__GATEWAY_DIR__; set -a; if [ -f __GATEWAY_DIR__/weixin.env ]; then . __GATEWAY_DIR__/weixin.env; fi; . __IM_WEB_DIR__/config/im-web.env; set +a; exec /usr/bin/python3 im_web/im_web_server.py'
 
 Restart=always
 RestartSec=5
@@ -67,7 +67,7 @@ PrivateTmp=no
 
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=topsailai-weixin-web
+SyslogIdentifier=topsailai-weixin-im-web
 
 [Install]
 WantedBy=multi-user.target

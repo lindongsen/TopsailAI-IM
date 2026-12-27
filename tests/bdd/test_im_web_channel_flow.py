@@ -2,7 +2,7 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-26
-Purpose: Step definitions for the local web channel.
+Purpose: Step definitions for the local im_web channel.
 
 The channel is driven at its real HTTP boundary against the harness's real
 bridge socket, so the socket call, the framing and the HTTP reply are all
@@ -25,20 +25,20 @@ import urllib.request
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
-import web_config
-import web_server
+import im_web_config
+import im_web_server
 from harness import HUMAN, PNG_BYTES, text_message
 
-scenarios("web_channel.feature")
+scenarios("im_web_channel.feature")
 
 SEND_HEADERS = {
     "Content-Type": "application/json",
-    "X-Requested-With": "topsailai-weixin-web",
+    "X-Requested-With": "topsailai-weixin-im-web",
 }
 
 
-class WebChannel:
-    """A running web channel bound to the harness bridge socket."""
+class ImWebChannel:
+    """A running im_web channel bound to the harness bridge socket."""
 
     def __init__(self, harness, operator: str) -> None:
         """Start the channel on an ephemeral loopback port.
@@ -47,19 +47,19 @@ class WebChannel:
             harness (Harness): The running listener harness.
             operator (str): The operator user id the channel may address.
         """
-        self.config = web_config.WebConfig(
+        self.config = im_web_config.ImWebConfig(
             host="127.0.0.1",
             port=0,
-            max_messages=web_config.DEFAULT_MAX_MESSAGES,
+            max_messages=im_web_config.DEFAULT_MAX_MESSAGES,
             bridge_socket=harness.config.socket_path,
             bridge_timeout_s=5.0,
             operator_user=operator,
-            allowed_hosts=web_config.DEFAULT_ALLOWED_HOSTS,
+            allowed_hosts=im_web_config.DEFAULT_ALLOWED_HOSTS,
             # Inside the harness's approved outbound-media root, so a file the
             # page uploads is a path the bridge will accept.
-            upload_dir=str(harness.tmp / "media" / "web-uploads"),
+            upload_dir=str(harness.tmp / "media" / "im-web-uploads"),
         )
-        self.server = web_server.build_server(self.config)
+        self.server = im_web_server.build_server(self.config)
         self.port = self.server.server_address[1]
         self._thread = threading.Thread(
             target=self.server.serve_forever, daemon=True
@@ -138,7 +138,7 @@ class WebChannel:
             method="POST",
         )
         request.add_header("Content-Type", "application/octet-stream")
-        request.add_header("X-Requested-With", "topsailai-weixin-web")
+        request.add_header("X-Requested-With", "topsailai-weixin-im-web")
         try:
             with urllib.request.urlopen(request, timeout=5) as response:
                 return response.status, response.read().decode("utf-8")
@@ -146,19 +146,19 @@ class WebChannel:
             return error.code, error.read().decode("utf-8")
 
 
-def _channel(harness, context) -> WebChannel:
-    """Return the scenario's running web channel, starting it on first use.
+def _channel(harness, context) -> ImWebChannel:
+    """Return the scenario's running im_web channel, starting it on first use.
 
     Args:
         harness (Harness): The running listener harness.
         context (dict): The per-scenario scratch dictionary.
 
     Returns:
-        WebChannel: The running channel.
+        ImWebChannel: The running channel.
     """
     channel = context.get("web_channel")
     if channel is None:
-        channel = WebChannel(harness, operator=HUMAN)
+        channel = ImWebChannel(harness, operator=HUMAN)
         context["web_channel"] = channel
     return channel
 
@@ -178,7 +178,7 @@ def _request(harness, call):
 
 @pytest.fixture(autouse=True)
 def _close_web_channel(context):
-    """Stop the scenario's web channel after the scenario finishes.
+    """Stop the scenario's im_web channel after the scenario finishes.
 
     Args:
         context (dict): The per-scenario scratch dictionary.
@@ -204,16 +204,16 @@ def bridge_running_allowlisted(harness):
     harness.start(allowed=(HUMAN,))
 
 
-@given("the web channel is running against the bridge socket")
+@given("the im_web channel is running against the bridge socket")
 def web_channel_running(harness, context):
     """Start the channel as the configured operator."""
     _channel(harness, context)
 
 
-@given("the web channel is running without an operator")
+@given("the im_web channel is running without an operator")
 def web_channel_running_without_operator(harness, context):
     """Start the channel with no operator, so it has no recipient."""
-    context["web_channel"] = WebChannel(harness, operator="")
+    context["web_channel"] = ImWebChannel(harness, operator="")
 
 
 @when("the page asks for the recent messages")
@@ -281,14 +281,14 @@ def message_sent_to_operator(harness):
     )
 
 
-@then("the web channel refuses the request")
+@then("the im_web channel refuses the request")
 def channel_refuses(context):
     """Assert the foreign Host header was refused."""
     assert context["messages_status"] == 403
     assert context["messages_body"].get("ok") is False
 
 
-@then("the web channel refuses the send")
+@then("the im_web channel refuses the send")
 def channel_refuses_send(context):
     """Assert the send was refused because no operator is configured."""
     assert context["send_status"] == 400
@@ -403,7 +403,7 @@ def upload_deleted(harness, context):
         harness (Harness): The running listener harness.
         context (dict): The per-scenario scratch dictionary.
     """
-    uploads = harness.tmp / "media" / "web-uploads"
+    uploads = harness.tmp / "media" / "im-web-uploads"
     harness.wait_until(
         lambda: not list(uploads.iterdir()) if uploads.exists() else True,
         "the upload directory to be empty",

@@ -2,7 +2,7 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-27
-Purpose: Store one web upload inside an approved outbound-media directory.
+Purpose: Store one im_web upload inside an approved outbound-media directory.
 
 The bridge owns the media transaction: it validates the source path against
 `TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS`, checks the kind and the size cap, and
@@ -137,7 +137,7 @@ class UploadStore:
             text (str): The line to record.
         """
         if self._log is not None:
-            self._log.write("web: " + text)
+            self._log.write("im_web: " + text)
 
     def save(self, name: str, stream, length: int) -> str:
         """Write one upload to a unique file inside the directory.
@@ -161,7 +161,7 @@ class UploadStore:
         self._directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         stamp = int(time.time() * 1000)
         target = self._directory / (
-            f"web-{stamp}-{secrets.token_hex(4)}-{safe_name(name)}"
+            f"im-web-{stamp}-{secrets.token_hex(4)}-{safe_name(name)}"
         )
         if target.resolve().parent != self._directory.resolve():
             raise ValueError("resolved upload path leaves the upload directory")
@@ -197,7 +197,7 @@ class UploadStore:
         except OSError as error:
             self._write_log(f"could not delete upload {path.name}: {error}")
             return
-        self._write_log(f"deleted web upload: {path.name}")
+        self._write_log(f"deleted im_web upload: {path.name}")
 
     def remove(self, path: str) -> None:
         """Delete one upload once its send is over.

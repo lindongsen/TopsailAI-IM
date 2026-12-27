@@ -2,11 +2,11 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-26
-Purpose: Resolve the web channel configuration from the environment at startup.
+Purpose: Resolve the im_web channel configuration from the environment at startup.
 
-The web channel is a separate process beside the listener, so it has its own
+The im_web channel is a separate process beside the listener, so it has its own
 configuration boundary: environment variables are read once here and converted
-into an explicit object, and no other module in `web/` reads process-wide state.
+into an explicit object, and no other module in `im_web/` reads process-wide state.
 
 The channel introduces no user identity. The single recipient it may address is
 the configured operator, which is the first entry of
@@ -14,6 +14,10 @@ the configured operator, which is the first entry of
 hooks already use, so the concept needs no second spelling and no second key.
 An empty allowlist leaves no operator, and the channel then refuses to send
 instead of guessing a recipient.
+
+The five channel keys were renamed from `TOPSAILAI_WEIXIN_WEB_*` to
+`TOPSAILAI_WEIXIN_IM_WEB_*`. The old names are still read as a fallback, so a
+conffile an operator already edited keeps working after the rename.
 '''
 
 from __future__ import annotations
@@ -33,10 +37,24 @@ DEFAULT_TIMEOUT_MS = 15000
 # loopback port through DNS rebinding and read the conversation.
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "::1")
 
+# The channel keys, and the legacy spelling each one replaced. The legacy name
+# is read only when the new one is unset or empty, so an operator who already
+# edited the old conffile keeps their value after the rename.
+ENV_HOST = "TOPSAILAI_WEIXIN_IM_WEB_HOST"
+ENV_PORT = "TOPSAILAI_WEIXIN_IM_WEB_PORT"
+ENV_MAX_MESSAGES = "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES"
+ENV_ALLOWED_HOSTS = "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS"
+ENV_UPLOAD_DIR = "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR"
+LEGACY_ENV_HOST = "TOPSAILAI_WEIXIN_WEB_HOST"
+LEGACY_ENV_PORT = "TOPSAILAI_WEIXIN_WEB_PORT"
+LEGACY_ENV_MAX_MESSAGES = "TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES"
+LEGACY_ENV_ALLOWED_HOSTS = "TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS"
+LEGACY_ENV_UPLOAD_DIR = "TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR"
+
 
 @dataclass(frozen=True)
-class WebConfig:
-    """Resolved configuration for one web channel run."""
+class ImWebConfig:
+    """Resolved configuration for one im_web channel run."""
 
     host: str
     port: int
@@ -51,17 +69,38 @@ class WebConfig:
     upload_dir: str = ""
 
 
-def _read_port(name: str, default: int) -> int:
+def _read_env(name: str, legacy_name: str) -> str:
+    """Read one channel setting, falling back to its legacy spelling.
+
+    The new name wins when it carries a value; the legacy name is read only
+    when the new one is unset or empty, so an operator who edited the old
+    conffile keeps their value after the rename.
+
+    Args:
+        name (str): The current environment variable name.
+        legacy_name (str): The name this key carried before the rename.
+
+    Returns:
+        str: The raw value, or an empty string when neither name is set.
+    """
+    raw = (os.environ.get(name) or "").strip()
+    if raw:
+        return raw
+    return (os.environ.get(legacy_name) or "").strip()
+
+
+def _read_port(name: str, legacy_name: str, default: int) -> int:
     """Read a TCP port from the environment.
 
     Args:
         name (str): Environment variable name.
+        legacy_name (str): Legacy environment variable name.
         default (int): Value used when unset or invalid.
 
     Returns:
         int: The resolved port, always inside 1..65535.
     """
-    raw = os.environ.get(name, "").strip()
+    raw = _read_env(name, legacy_name)
     if not raw:
         return default
     try:
@@ -71,7 +110,7 @@ def _read_port(name: str, default: int) -> int:
     return value if 1 <= value <= 65535 else default
 
 
-def _read_max_messages(name: str, default: int) -> int:
+def _read_max_messages(name: str, legacy_name: str, default: int) -> int:
     """Read the page's message bound from the environment.
 
     The bridge refuses a `recent` limit above 50, so a larger value is clamped
@@ -79,12 +118,13 @@ def _read_max_messages(name: str, default: int) -> int:
 
     Args:
         name (str): Environment variable name.
+        legacy_name (str): Legacy environment variable name.
         default (int): Value used when unset or invalid.
 
     Returns:
         int: The resolved bound, always inside 1..50.
     """
-    raw = os.environ.get(name, "").strip()
+    raw = _read_env(name, legacy_name)
     if not raw:
         return default
     try:
@@ -129,7 +169,7 @@ def _read_allowed_hosts() -> tuple[str, ...]:
     Returns:
         tuple[str, ...]: The allowed host names, never empty.
     """
-    raw = os.environ.get("TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS", "")
+    raw = _read_env(ENV_ALLOWED_HOSTS, LEGACY_ENV_ALLOWED_HOSTS)
     parsed = tuple(part.strip().lower() for part in raw.split(",") if part.strip())
     return parsed or DEFAULT_ALLOWED_HOSTS
 
@@ -169,21 +209,21 @@ def _read_upload_dir(state_dir: str) -> str:
     Returns:
         str: The absolute upload directory.
     """
-    explicit = (os.environ.get("TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR") or "").strip()
+    explicit = _read_env(ENV_UPLOAD_DIR, LEGACY_ENV_UPLOAD_DIR)
     if explicit:
         return os.path.abspath(os.path.expanduser(explicit))
     media_dir = (os.environ.get("TOPSAILAI_WEIXIN_MEDIA_DIR") or "").strip()
     base = os.path.abspath(os.path.expanduser(media_dir)) if media_dir else os.path.join(
         state_dir, "media"
     )
-    return os.path.join(base, "web-uploads")
+    return os.path.join(base, "im-web-uploads")
 
 
-def load_config() -> WebConfig:
-    """Build the web channel configuration from the environment.
+def load_config() -> ImWebConfig:
+    """Build the im_web channel configuration from the environment.
 
     Returns:
-        WebConfig: The resolved configuration.
+        ImWebConfig: The resolved configuration.
     """
     state_dir = os.environ.get("TOPSAILAI_WEIXIN_STATE_DIR") or os.path.join(
         os.path.expanduser("~"), ".topsailai-weixin"
@@ -192,13 +232,13 @@ def load_config() -> WebConfig:
         os.environ.get("TOPSAILAI_WEIXIN_BRIDGE_SOCKET")
         or os.path.join(state_dir, "bridge.sock")
     )
-    host = (os.environ.get("TOPSAILAI_WEIXIN_WEB_HOST") or "").strip() or DEFAULT_HOST
+    host = _read_env(ENV_HOST, LEGACY_ENV_HOST) or DEFAULT_HOST
 
-    return WebConfig(
+    return ImWebConfig(
         host=host,
-        port=_read_port("TOPSAILAI_WEIXIN_WEB_PORT", DEFAULT_PORT),
+        port=_read_port(ENV_PORT, LEGACY_ENV_PORT, DEFAULT_PORT),
         max_messages=_read_max_messages(
-            "TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES", DEFAULT_MAX_MESSAGES
+            ENV_MAX_MESSAGES, LEGACY_ENV_MAX_MESSAGES, DEFAULT_MAX_MESSAGES
         ),
         bridge_socket=socket_path,
         bridge_timeout_s=_read_timeout_s(

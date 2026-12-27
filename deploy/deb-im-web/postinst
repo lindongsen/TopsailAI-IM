@@ -1,0 +1,199 @@
+#!/bin/bash
+# Author: DawsonLin
+# Email: lin_dongsen@126.com
+# Created: 2026-12-26
+# Purpose: Install, enable and start the im_web channel unit after unpacking.
+#
+# Unlike the listener, the im_web channel needs no QR login: it is a client of
+# the bridge socket, so it can start as soon as the package is installed. The
+# unit is therefore rendered, enabled and started here, and a brief readiness
+# poll reports an immediate bind failure instead of leaving a restart loop
+# silent.
+#
+# The run account is the listener unit's `User=` when that unit is installed,
+# because the bridge socket is mode 0600 and owned by the listener's account. A
+# channel running as another account could not reach the socket at all.
+#
+# The package was renamed from topsailai-weixin-web, so an operator's values in
+# the old conffile are copied into the new one before the unit starts. The old
+# package is removed before this one is installed (the control file declares a
+# conflict), and dpkg keeps a conffile on remove, so the old file is still there
+# to read.
+
+set -euo pipefail
+
+INSTALL_DIR="__INSTALL_DIR__"
+LISTENER_DIR="/opt/topsailai-weixin"
+LEGACY_DIR="/opt/topsailai-weixin-web"
+LEGACY_ENV="${LEGACY_DIR}/config/weixin-web.env"
+UNIT_NAME="topsailai-weixin-im-web.service"
+UNIT_TEMPLATE="${INSTALL_DIR}/deploy/${UNIT_NAME}"
+UNIT_TARGET="/etc/systemd/system/${UNIT_NAME}"
+LISTENER_UNIT="/etc/systemd/system/topsailai-weixin.service"
+ENV_FILE="${INSTALL_DIR}/config/im-web.env"
+
+function log() {
+    echo "[topsailai-weixin-im-web] $*"
+}
+
+function error_quit() {
+    echo "[topsailai-weixin-im-web] ERROR: $*" >&2
+    exit 1
+}
+
+# --- Run account ------------------------------------------------------------
+
+RUN_USER="root"
+if [ -f "${LISTENER_UNIT}" ]; then
+    listener_user="$(sed -n 's/^User=//p' "${LISTENER_UNIT}" | head -1)"
+    if [ -n "${listener_user}" ]; then
+        RUN_USER="${listener_user}"
+    fi
+fi
+RUN_HOME="$(getent passwd "${RUN_USER}" | cut -d: -f6)"
+[ -n "${RUN_HOME}" ] || error_quit "cannot resolve the home directory of ${RUN_USER}"
+
+# --- Gateway directory ------------------------------------------------------
+#
+# Real configuration lives outside the project tree, so a public checkout never
+# carries a live token. TOPSAILAI_HOME resolves in three tiers: an explicit
+# value, then $HOME/.topsailai, then /topsailai. The realpath is used because
+# systemd resolves real inodes, and the home directory may be a symlink.
+TOPSAILAI_HOME="${TOPSAILAI_HOME:-${RUN_HOME}/.topsailai}"
+[ -d "${TOPSAILAI_HOME}" ] || TOPSAILAI_HOME="/topsailai"
+GATEWAY_DIR="$(readlink -f "${TOPSAILAI_HOME}")/gateway/topsailai-weixin"
+
+# --- Legacy configuration migration -----------------------------------------
+#
+# The five channel keys were renamed from TOPSAILAI_WEIXIN_WEB_* to
+# TOPSAILAI_WEIXIN_IM_WEB_*. The old conffile is sourced in a subshell so its
+# ${VAR:-default} lines expand to the values the operator actually had, and a
+# value that differs from the new template's default is written into the new
+# conffile as a literal. A value equal to the default is left alone, so the new
+# file keeps its own default line. Only key names are logged, never values.
+
+function legacy_value() {
+    local name="$1"
+    ( set -a; . "${LEGACY_ENV}" >/dev/null 2>&1; printf '%s' "${!name:-}" )
+}
+
+function migrate_legacy_env() {
+    if [ ! -f "${LEGACY_ENV}" ]; then
+        return 0
+    fi
+    if [ ! -f "${ENV_FILE}" ]; then
+        log "WARN: ${ENV_FILE} is missing, so the legacy values cannot be migrated"
+        return 0
+    fi
+
+    local host port max_messages allowed_hosts upload_dir
+    host="$(legacy_value TOPSAILAI_WEIXIN_WEB_HOST)"
+    port="$(legacy_value TOPSAILAI_WEIXIN_WEB_PORT)"
+    max_messages="$(legacy_value TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES)"
+    allowed_hosts="$(legacy_value TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS)"
+    upload_dir="$(legacy_value TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR)"
+
+    log "migrating operator values from ${LEGACY_ENV}"
+    python3 - "${ENV_FILE}" \
+        "TOPSAILAI_WEIXIN_IM_WEB_HOST=${host}" \
+        "TOPSAILAI_WEIXIN_IM_WEB_PORT=${port}" \
+        "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES=${max_messages}" \
+        "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS=${allowed_hosts}" \
+        "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR=${upload_dir}" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+values = dict(item.split("=", 1) for item in sys.argv[2:])
+with open(path, "r", encoding="utf-8") as handle:
+    lines = handle.read().splitlines()
+
+out = []
+for line in lines:
+    key = line.split("=", 1)[0]
+    if key in values:
+        default = re.search(r"\$\{" + re.escape(key) + r":-(.*)\}", line)
+        default_value = default.group(1) if default else ""
+        value = values[key]
+        if value and value != default_value:
+            out.append(f'{key}="{value}"')
+            print(f"migrated: {key}")
+            continue
+    out.append(line)
+
+with open(path, "w", encoding="utf-8") as handle:
+    handle.write("\n".join(out) + "\n")
+PY
+}
+
+migrate_legacy_env
+
+# --- Legacy unit ------------------------------------------------------------
+#
+# The old package's prerm stops and deletes its unit, but a host where the old
+# package was removed by hand can still carry the unit file. The new unit binds
+# the same port, so a legacy unit left active would make the new one fail to
+# bind. Stop it, disable it and delete its unit file before the new unit starts.
+
+LEGACY_UNIT_NAME="topsailai-weixin-web.service"
+LEGACY_UNIT_TARGET="/etc/systemd/system/${LEGACY_UNIT_NAME}"
+
+function retire_legacy_unit() {
+    if [ ! -f "${LEGACY_UNIT_TARGET}" ]; then
+        return 0
+    fi
+    log "retiring the legacy unit ${LEGACY_UNIT_NAME}"
+    systemctl stop "${LEGACY_UNIT_NAME}" >/dev/null 2>&1 || true
+    systemctl disable "${LEGACY_UNIT_NAME}" >/dev/null 2>&1 || true
+    rm -f "${LEGACY_UNIT_TARGET}"
+    systemctl daemon-reload || true
+}
+
+retire_legacy_unit
+
+# --- Unit -------------------------------------------------------------------
+
+[ -f "${UNIT_TEMPLATE}" ] || error_quit "unit template missing: ${UNIT_TEMPLATE}"
+
+log "installing ${UNIT_TARGET} (user ${RUN_USER})"
+sed \
+    -e "s|__IM_WEB_DIR__|${INSTALL_DIR}|g" \
+    -e "s|__LISTENER_DIR__|${LISTENER_DIR}|g" \
+    -e "s|__GATEWAY_DIR__|${GATEWAY_DIR}|g" \
+    -e "s|__USER__|${RUN_USER}|g" \
+    -e "s|__HOME__|${RUN_HOME}|g" \
+    "${UNIT_TEMPLATE}" > "${UNIT_TARGET}"
+chmod 0644 "${UNIT_TARGET}"
+
+WAS_ACTIVE=0
+if systemctl is-active --quiet "${UNIT_NAME}"; then
+    WAS_ACTIVE=1
+fi
+
+systemctl daemon-reload || error_quit "systemctl daemon-reload failed"
+systemctl enable "${UNIT_NAME}" || error_quit "systemctl enable failed"
+
+if [ "${WAS_ACTIVE}" -eq 1 ]; then
+    log "restarting ${UNIT_NAME}: it was already running"
+    systemctl restart "${UNIT_NAME}" || error_quit "systemctl restart failed"
+else
+    log "starting ${UNIT_NAME}"
+    systemctl start "${UNIT_NAME}" || error_quit "systemctl start failed"
+fi
+
+# --- Readiness --------------------------------------------------------------
+#
+# A bind failure exits at once, so a short wait followed by one state check
+# reports it instead of leaving a restart loop silent. The wait is deliberately
+# short: postinst must not block an install for long.
+sleep 1
+if systemctl is-active --quiet "${UNIT_NAME}"; then
+    log "service active: ${UNIT_NAME}"
+    log "follow the log with: journalctl -u ${UNIT_NAME} -f"
+    exit 0
+fi
+
+systemctl status "${UNIT_NAME}" --no-pager || true
+error_quit "service did not stay active; see journalctl -u ${UNIT_NAME}"
+
+exit 0

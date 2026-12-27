@@ -2,7 +2,7 @@
 # Author: DawsonLin
 # Email: lin_dongsen@126.com
 # Created: 2026-12-26
-# Purpose: Stop and remove the web channel unit when the package is removed.
+# Purpose: Stop and remove the im_web channel unit when the package is removed.
 #
 # An upgrade leaves the unit in place: postinst rewrites it and restarts the
 # service, so stopping it here would only add an outage. On remove and purge the
@@ -14,11 +14,11 @@
 
 set -euo pipefail
 
-UNIT_NAME="topsailai-weixin-web.service"
+UNIT_NAME="topsailai-weixin-im-web.service"
 UNIT_TARGET="/etc/systemd/system/${UNIT_NAME}"
 
 function log() {
-    echo "[topsailai-weixin-web] $*"
+    echo "[topsailai-weixin-im-web] $*"
 }
 
 case "${1:-}" in

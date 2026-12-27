@@ -2,9 +2,9 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-26
-Purpose: Talk to the local weixin bridge socket from the web channel.
+Purpose: Talk to the local weixin bridge socket from the im_web channel.
 
-The web channel is a bridge client, not a second listener: it never owns the
+The im_web channel is a bridge client, not a second listener: it never owns the
 bot token, never polls WeChat, and never reads the listener's state files. It
 speaks the same JSON-line protocol as every other client, and it reuses
 `plugin_weixin/weixin_bridge.py` for the socket call and the failure wording, so
@@ -40,10 +40,10 @@ class BridgeError(Exception):
 
 
 def _bridge_config(config):
-    """Build the shared client's config from the web channel config.
+    """Build the shared client's config from the im_web channel config.
 
     Args:
-        config (web_config.WebConfig): Resolved web channel configuration.
+        config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
 
     Returns:
         weixin_bridge.BridgeConfig: The socket location and timeout.
@@ -58,7 +58,7 @@ def _call(config, payload):
     """Send one request to the bridge and return its reply.
 
     Args:
-        config (web_config.WebConfig): Resolved web channel configuration.
+        config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
         payload (dict): The request body, including an `action` key.
 
     Returns:
@@ -83,7 +83,7 @@ def status(config):
     """Read the bridge login state.
 
     Args:
-        config (web_config.WebConfig): Resolved web channel configuration.
+        config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
 
     Returns:
         dict: The bridge reply.
@@ -97,13 +97,13 @@ def status(config):
 def recent(config, limit, include_outbound=True):
     """Read the newest messages the bridge has observed.
 
-    The web channel mirrors the whole conversation, so it asks for both
+    The im_web channel mirrors the whole conversation, so it asks for both
     directions: the messages received from WeChat and the ones sent to it. The
     bridge labels each message with its direction when the outbound half is
     requested.
 
     Args:
-        config (web_config.WebConfig): Resolved web channel configuration.
+        config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
         limit (int): How many messages to ask for, 1 to 50.
         include_outbound (bool): Whether to merge the outbound messages in.
 
@@ -136,7 +136,7 @@ def inject_inbound(config, user_id, text, kind="text"):
     """Feed one message through the listener's own inbound intake.
 
     Args:
-        config (web_config.WebConfig): Resolved web channel configuration.
+        config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
         user_id (str): The WeChat user id the message is attributed to.
         text (str): The message text.
         kind (str): The message kind, normally `text`.
@@ -162,7 +162,7 @@ def send(config, user_id, text):
     """Send one text message to the configured WeChat conversation.
 
     Args:
-        config (web_config.WebConfig): Resolved web channel configuration.
+        config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
         user_id (str): The WeChat user id to address.
         text (str): The message text.
 
@@ -184,7 +184,7 @@ def send_media(config, user_id, media_path, kind, fallback_as_file=True):
     names an absolute path, so binary data never travels through the socket.
 
     Args:
-        config (web_config.WebConfig): Resolved web channel configuration.
+        config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
         user_id (str): The WeChat user id to address.
         media_path (str): Absolute path of the file to send.
         kind (str): One of image, video, voice, or file.
