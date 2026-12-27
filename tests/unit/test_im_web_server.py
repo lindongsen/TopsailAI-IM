@@ -738,3 +738,62 @@ def test_page_carries_the_file_row_and_no_inner_html(channel):
     assert 'id="media-form"' in body
     assert 'type="file"' in body
     assert "innerHTML" not in body
+
+
+def test_messages_endpoint_asks_the_bridge_for_the_provenance_labels(channel):
+    """The channel must ask for the delivery label, or a failed leg is invisible."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for("recent", {"ok": True, "messages": []})
+
+    channel.get("/api/messages")
+
+    recent_requests = [
+        request
+        for request in channel.bridge.bridge.requests
+        if request.get("action") == "recent"
+    ]
+    assert recent_requests
+    assert recent_requests[0].get("include_meta") is True
+
+
+def test_messages_endpoint_shows_a_failed_wechat_delivery(channel):
+    """A message whose WeChat leg failed must still appear, labelled failed."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for(
+        "recent",
+        {
+            "ok": True,
+            "messages": [
+                {
+                    "user_id": "operator@im.wechat",
+                    "text": "the agent's answer",
+                    "kind": "text",
+                    "timestamp_ms": 1700000001000,
+                    "direction": "out",
+                    "source": "agent",
+                    "destination": "user_wechat",
+                    "delivery": "failed",
+                }
+            ],
+        },
+    )
+
+    status, body = channel.get("/api/messages")
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["messages"] == [
+        {
+            "text": "the agent's answer",
+            "kind": "text",
+            "timestamp_ms": 1700000001000,
+            "direction": "out",
+            "delivery": "failed",
+        }
+    ]
+    assert "user_id" not in body
+    assert "operator@im.wechat" not in body

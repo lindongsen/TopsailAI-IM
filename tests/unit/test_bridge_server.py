@@ -2744,3 +2744,64 @@ def test_recent_rejects_a_non_boolean_include_outbound(tmp_path):
     reply = _run(scenario())
     assert reply["ok"] is False
     assert "include_outbound" in reply["error"]
+
+
+def test_recent_include_meta_adds_the_provenance_labels(tmp_path):
+    """The second opt-in must add source, destination and delivery labels."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    shared.add_recent(state.RecentMessage("user-a", "hi", "text", 1))
+    shared.add_outbound(
+        state.RecentMessage(
+            "user-a",
+            "hello",
+            "text",
+            2,
+            source="agent",
+            destination="user_wechat",
+            delivery="failed",
+        )
+    )
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "recent",
+                    "limit": 5,
+                    "include_outbound": True,
+                    "include_meta": True,
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is True
+    assert reply["messages"][1]["delivery"] == "failed"
+    assert reply["messages"][1]["source"] == "agent"
+    assert reply["messages"][1]["destination"] == "user_wechat"
+
+
+def test_recent_rejects_a_non_boolean_include_meta(tmp_path):
+    """A malformed provenance flag must be refused, not read as truthy."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {"action": "recent", "limit": 5, "include_meta": "yes"},
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is False
+    assert "include_meta" in reply["error"]

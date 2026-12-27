@@ -69,6 +69,9 @@ PAGE_HTML = """<!DOCTYPE html>
     align-self: flex-end;
     background: #3b82f633;
   }
+  .message.undelivered {
+    border: 1px dashed #b91c1c;
+  }
   .message .meta {
     display: block;
     font-size: 0.7rem;
@@ -481,13 +484,16 @@ PAGE_HTML = """<!DOCTYPE html>
     }
     messages.forEach(function (message) {
       var outbound = message.direction === "out";
+      var failed = message.delivery === "failed";
       var item = document.createElement("div");
       item.className = outbound ? "message outbound" : "message";
+      if (failed) { item.className += " undelivered"; }
       var meta = document.createElement("span");
       meta.className = "meta";
       meta.textContent = (outbound ? "sent · " : "received · ") +
         formatTime(message.timestamp_ms) +
-        (message.kind && message.kind !== "text" ? " · " + message.kind : "");
+        (message.kind && message.kind !== "text" ? " · " + message.kind : "") +
+        (failed ? " · WeChat delivery failed" : "");
       var body = document.createElement("div");
       body.className = "body";
       body.appendChild(renderMarkdown(message.text || ""));

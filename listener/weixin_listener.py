@@ -53,6 +53,7 @@ from instance_lock import InstanceLock
 from endpoints import AgentEndpoint, QueueFull, UserWechatEndpoint
 from im_bridge import (
     DELIVERY_FAILED,
+    DELIVERY_PENDING,
     DELIVERY_SENT,
     DESTINATION_AGENT,
     DIRECTION_IN,
@@ -1079,10 +1080,13 @@ class Listener:
     async def _send_text(self, user_id: str, text: str) -> None:
         """Send text to one conversation using its cached context token.
 
-        The message is recorded for the recent-message read only after the
-        adapter accepted it, so a refused or failed send never appears on the
-        im_web page. Every outbound text path goes through here, including the
-        bridge's own sends, so this is the single place that records them.
+        The message is recorded for the recent-message read before the send is
+        attempted and carries the delivery outcome afterwards, so a refused or
+        failed WeChat send still appears on the im_web page labelled with the
+        channel that failed: sending to the external WeChat user and sending to
+        the im_web page are two independent delivery channels. Every outbound
+        text path goes through here, including the bridge's own sends, so this
+        is the single place that records them.
 
         Args:
             user_id (str): The WeChat user id.
@@ -1098,15 +1102,24 @@ class Listener:
             raise RuntimeError(
                 f"no context token for {user_id}; that user must message the bot first"
             )
-        await self._adapter.send_text(user_id, context_token, text)
-        self._state.add_outbound(
+        record = self._state.add_outbound(
             RecentMessage(
                 user_id=user_id,
                 text=text,
                 kind="text",
                 timestamp_ms=_now_ms(),
+                source=SOURCE_AGENT,
+                destination=SOURCE_USER_WECHAT,
+                delivery=DELIVERY_PENDING,
             )
         )
+        try:
+            await self._adapter.send_text(user_id, context_token, text)
+        except Exception:
+            self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
+            self._record_outbound(user_id, text, "text", DELIVERY_FAILED)
+            raise
+        self._state.mark_outbound_delivery(record, DELIVERY_SENT)
         self._record_outbound(user_id, text, "text")
 
     def _require_wechat_connection(self) -> None:
@@ -1134,10 +1147,11 @@ class Listener:
     ) -> None:
         """Send one validated local media file with the cached context token.
 
-        The record is written after the adapter accepted the file, so a refused
-        or failed send never appears on the im_web page. The text is the same
-        placeholder an inbound media message carries, so the page renders both
-        directions the same way.
+        The record is written before the send is attempted and carries the
+        delivery outcome afterwards, so a refused or failed WeChat send still
+        appears on the im_web page labelled with the channel that failed. The
+        text is the same placeholder an inbound media message carries, so the
+        page renders both directions the same way.
         """
         self._require_wechat_connection()
         context_token = self._state.context_token_for(user_id)
@@ -1148,19 +1162,66 @@ class Listener:
         if kind == "voice":
             if not fallback_as_file:
                 raise ValueError("native WeChat bot voice messages are unsupported")
+        elif kind not in ("image", "video", "file"):
+            raise ValueError(f"unsupported media kind: {kind}")
+        record = self._state.add_outbound(
+            RecentMessage(
+                user_id=user_id,
+                text=f"[{kind} message]",
+                kind=kind,
+                timestamp_ms=_now_ms(),
+                source=SOURCE_AGENT,
+                destination=SOURCE_USER_WECHAT,
+                delivery=DELIVERY_PENDING,
+            )
+        )
+        try:
+            await self._send_media_item(
+                user_id, context_token, media_path, kind, fallback_as_file
+            )
+        except Exception:
+            self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
+            self._record_outbound(
+                user_id, f"[{kind} message]", kind, DELIVERY_FAILED
+            )
+            raise
+        self._state.mark_outbound_delivery(record, DELIVERY_SENT)
+        self._record_outbound(user_id, f"[{kind} message]", kind)
+
+    async def _send_media_item(
+        self,
+        user_id: str,
+        context_token: str,
+        media_path: str,
+        kind: str,
+        fallback_as_file: bool,
+    ) -> None:
+        """Send one validated media item, applying the fallback policy.
+
+        Args:
+            user_id (str): The WeChat user the file is sent to.
+            context_token (str): The cached context token of the conversation.
+            media_path (str): The validated local file path.
+            kind (str): One of image, video, voice, or file.
+            fallback_as_file (bool): Whether a native failure falls back to a
+                plain file attachment.
+
+        Raises:
+            SessionExpired: When the reply authority expired, so the listener
+                must recover the login instead of falling back.
+            Exception: The send failure when no fallback applies.
+        """
+        if kind == "voice":
             await self._adapter.send_voice_as_file(
                 user_id, context_token, media_path
             )
-            self._record_outbound_media(user_id, kind)
             return
         senders = {
             "image": self._adapter.send_image,
             "video": self._adapter.send_video,
             "file": self._adapter.send_file,
         }
-        sender = senders.get(kind)
-        if sender is None:
-            raise ValueError(f"unsupported media kind: {kind}")
+        sender = senders[kind]
         try:
             await sender(user_id, context_token, media_path)
         except SessionExpired:
@@ -1169,24 +1230,6 @@ class Listener:
             if not fallback_as_file or kind == "file":
                 raise
             await self._adapter.send_file(user_id, context_token, media_path)
-        self._record_outbound_media(user_id, kind)
-
-    def _record_outbound_media(self, user_id: str, kind: str) -> None:
-        """Keep one sent media message for the recent-message read.
-
-        Args:
-            user_id (str): The WeChat user the file was sent to.
-            kind (str): The media kind that was sent.
-        """
-        self._state.add_outbound(
-            RecentMessage(
-                user_id=user_id,
-                text=f"[{kind} message]",
-                kind=kind,
-                timestamp_ms=_now_ms(),
-            )
-        )
-        self._record_outbound(user_id, f"[{kind} message]", kind)
 
     def _record_inbound(self, message: InboundMessage) -> None:
         """Persist one inbound message that never reached the bus.
@@ -1214,7 +1257,9 @@ class Listener:
             )
         )
 
-    def _record_outbound(self, user_id: str, text: str, kind: str) -> None:
+    def _record_outbound(
+        self, user_id: str, text: str, kind: str, delivery: str = DELIVERY_SENT
+    ) -> None:
         """Persist one outbound message the listener sent to WeChat.
 
         The bus owns the store, so the listener asks the bus to record the
@@ -1225,6 +1270,7 @@ class Listener:
             user_id (str): The WeChat user the message was sent to.
             text (str): The message text.
             kind (str): The message kind.
+            delivery (str): The delivery outcome of the WeChat leg.
         """
         bus = getattr(self, "_bridge_bus", None)
         if bus is None:
@@ -1238,7 +1284,7 @@ class Listener:
                 timestamp_ms=_now_ms(),
                 destination=SOURCE_USER_WECHAT,
                 direction=DIRECTION_OUT,
-                delivery=DELIVERY_SENT,
+                delivery=delivery,
             )
         )
 

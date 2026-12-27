@@ -98,18 +98,23 @@ def status(config):
     return _call(config, {"action": "status"})
 
 
-def recent(config, limit, include_outbound=True):
+def recent(config, limit, include_outbound=True, include_meta=True):
     """Read the newest messages the bridge has observed.
 
     The im_web channel mirrors the whole conversation, so it asks for both
     directions: the messages received from WeChat and the ones sent to it. The
     bridge labels each message with its direction when the outbound half is
-    requested.
+    requested. The channel also asks for the provenance labels, because the
+    WeChat leg and the im_web leg are independent delivery channels: a message
+    whose WeChat send failed still appears on the page, and the delivery label
+    is what tells the reader that.
 
     Args:
         config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
         limit (int): How many messages to ask for, 1 to 50.
         include_outbound (bool): Whether to merge the outbound messages in.
+        include_meta (bool): Whether to add the source, destination and
+            delivery labels.
 
     Returns:
         list[dict]: The messages, oldest first.
@@ -124,6 +129,7 @@ def recent(config, limit, include_outbound=True):
             "action": "recent",
             "limit": bounded,
             "include_outbound": bool(include_outbound),
+            "include_meta": bool(include_meta),
         },
     )
     if not reply.get("ok"):

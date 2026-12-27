@@ -68,8 +68,14 @@ SEND_HEADER_VALUE = "topsailai-weixin-im-web"
 # The fields the page is allowed to see. `user_id` is deliberately absent: the
 # channel has no user concept, and the page must not disclose who is talking to
 # the bot. `direction` is what tells an inbound message from one the bridge sent
-# to WeChat, so the page can show both sides of the conversation.
+# to WeChat, so the page can show both sides of the conversation. `delivery` is
+# the outcome of the WeChat leg: the two delivery channels are independent, so a
+# message whose WeChat send failed still appears on the page and this label is
+# what tells the reader that.
 VISIBLE_FIELDS = ("text", "kind", "timestamp_ms", "direction")
+# The delivery label is added only when the bridge reported one, so a reply that
+# never asked for the provenance labels keeps its documented shape.
+OPTIONAL_VISIBLE_FIELDS = ("delivery",)
 
 
 def _visible(message):
@@ -81,7 +87,12 @@ def _visible(message):
     Returns:
         dict: The visible fields only.
     """
-    return {field: message.get(field) for field in VISIBLE_FIELDS}
+    visible = {field: message.get(field) for field in VISIBLE_FIELDS}
+    for field in OPTIONAL_VISIBLE_FIELDS:
+        value = message.get(field)
+        if value:
+            visible[field] = value
+    return visible
 
 
 class ImWebChannel:

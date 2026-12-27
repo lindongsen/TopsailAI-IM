@@ -319,20 +319,40 @@ class ListenerState:
             message.seq = self._recent_seq
             self._recent.append(message)
 
-    def add_outbound(self, message: RecentMessage) -> None:
+    def add_outbound(self, message: RecentMessage) -> RecentMessage:
         """Append one message the bridge sent to WeChat.
 
         The record goes to its own bounded buffer, so a burst of outbound
-        notices cannot evict the inbound messages the agent tool reads.
+        notices cannot evict the inbound messages the agent tool reads. The
+        record is written before the send is attempted, so the caller keeps the
+        returned message and marks its delivery outcome afterwards.
 
         Args:
             message (RecentMessage): The message to keep.
+
+        Returns:
+            RecentMessage: The same message, now carrying its arrival order.
         """
         with self._lock:
             self._recent_seq += 1
             message.seq = self._recent_seq
             message.direction = DIRECTION_OUT
             self._outbound.append(message)
+        return message
+
+    def mark_outbound_delivery(self, message: RecentMessage, delivery: str) -> None:
+        """Write the delivery outcome on one outbound record.
+
+        The record is written before the send is attempted, so a failed WeChat
+        send still appears on the im_web page; this label is what tells the
+        reader which channel received the message and which one failed.
+
+        Args:
+            message (RecentMessage): The record returned by `add_outbound`.
+            delivery (str): The outcome label, `sent` or `failed`.
+        """
+        with self._lock:
+            message.delivery = delivery
 
     def recent(
         self,

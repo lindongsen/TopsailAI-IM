@@ -2,12 +2,15 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-26
-Purpose: Verify that the listener records an outbound message only after a send succeeded.
+Purpose: Verify that the listener records an outbound message before the WeChat send is attempted.
 
 The im_web channel mirrors the whole conversation, so the listener keeps a bounded
-record of what it sent to WeChat. The record is written after the adapter
-accepted the message: a refused or failed send must never appear on the page,
-because the operator would then read a message WeChat never received.
+record of what it sent to WeChat. Sending to the external WeChat user and sending
+to the im_web page are two independent delivery channels: the record is written
+before the adapter is called and carries the delivery outcome, so a refused or
+failed WeChat send still appears on the page, labelled with the channel that
+failed. A send the connect marker refuses never reaches the adapter, so it is
+never recorded at all.
 '''
 
 import asyncio
@@ -122,8 +125,8 @@ def test_send_text_records_the_message_after_it_is_sent(tmp_path):
     assert messages[0]["kind"] == "text"
 
 
-def test_send_text_records_nothing_when_the_send_fails(tmp_path):
-    """A failed send must not appear on the page."""
+def test_send_text_records_the_message_as_failed_when_the_send_fails(tmp_path):
+    """A failed WeChat send must still appear on the page, labelled failed."""
     adapter = AdapterRecorder(fail=True)
     listener = _listener(adapter, str(tmp_path / "connect.enabled"))
 
@@ -134,7 +137,13 @@ def test_send_text_records_nothing_when_the_send_fails(tmp_path):
         raised = error
 
     assert raised is not None
-    assert _outbound(listener) == []
+    messages = _outbound(listener)
+    assert [message["text"] for message in messages] == ["hello"]
+    assert messages[0]["direction"] == "out"
+    meta = listener._state.recent(50, include_outbound=True, include_meta=True)
+    assert meta[0]["delivery"] == "failed"
+    assert meta[0]["source"] == "agent"
+    assert meta[0]["destination"] == "user_wechat"
 
 
 def test_send_text_records_nothing_when_the_marker_refuses_the_send(tmp_path):
@@ -168,8 +177,8 @@ def test_send_media_records_one_placeholder_after_the_file_is_sent(tmp_path):
     assert messages[0]["direction"] == "out"
 
 
-def test_send_media_records_nothing_when_the_send_fails(tmp_path):
-    """A failed media send must not appear on the page."""
+def test_send_media_records_the_message_as_failed_when_the_send_fails(tmp_path):
+    """A failed media send must still appear on the page, labelled failed."""
     adapter = AdapterRecorder(fail=True)
     listener = _listener(adapter, str(tmp_path / "connect.enabled"))
 
@@ -180,7 +189,10 @@ def test_send_media_records_nothing_when_the_send_fails(tmp_path):
         raised = error
 
     assert raised is not None
-    assert _outbound(listener) == []
+    messages = _outbound(listener)
+    assert [message["text"] for message in messages] == ["[image message]"]
+    meta = listener._state.recent(50, include_outbound=True, include_meta=True)
+    assert meta[0]["delivery"] == "failed"
 
 
 def test_send_media_fallback_records_one_message_not_two(tmp_path):

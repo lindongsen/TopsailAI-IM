@@ -926,7 +926,10 @@ class BridgeServer:
         The read is inbound-only by default. `include_outbound` merges the
         messages the bridge sent to WeChat into the same time-ordered list and
         labels every message with its direction, which is what the im_web channel
-        asks for so the page mirrors the whole conversation.
+        asks for so the page mirrors the whole conversation. `include_meta` is a
+        second opt-in that adds the source, destination and delivery labels, so
+        the page can tell a message whose WeChat leg failed from one that was
+        delivered.
 
         Args:
             request (dict[str, Any]): The decoded request.
@@ -945,10 +948,18 @@ class BridgeServer:
                 "ok": False,
                 "error": "parameter 'include_outbound' must be a boolean",
             }
+        include_meta = request.get("include_meta", False)
+        if not isinstance(include_meta, bool):
+            return {
+                "ok": False,
+                "error": "parameter 'include_meta' must be a boolean",
+            }
 
         return {
             "ok": True,
-            "messages": self._state.recent(limit, include_outbound),
+            "messages": self._state.recent(
+                limit, include_outbound, include_meta=include_meta
+            ),
         }
 
     def _action_status(self) -> dict[str, Any]:

@@ -167,3 +167,12 @@ def test_page_offers_the_upload_row():
     assert 'type="file"' in document
     assert "api/media?name=" in document
     assert "application/octet-stream" in document
+
+
+def test_page_marks_a_failed_wechat_delivery():
+    """A message whose WeChat leg failed must be marked on the page."""
+    document = im_web_page.render_page()
+
+    assert 'message.delivery === "failed"' in document
+    assert "WeChat delivery failed" in document
+    assert "undelivered" in document

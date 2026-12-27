@@ -579,7 +579,9 @@ requires a JSON content type and a custom request header on the send endpoint an
 an octet-stream content type plus the same custom header on the upload endpoint,
 so a cross-origin page cannot drive either, and bounds the request body. The
 outbound half is read through the same `recent` action with its opt-in
-`include_outbound` parameter, and an outbound message is recorded before the
+`include_outbound` parameter, and the channel also sets the second opt-in
+`include_meta` so each message carries its source, destination and delivery
+labels; an outbound message is recorded before the
 send to WeChat is attempted and carries the delivery outcome, so a refused or
 failed WeChat send still appears on the page labelled with the channel that
 failed, because the WeChat leg and the im_web leg are two independent delivery
