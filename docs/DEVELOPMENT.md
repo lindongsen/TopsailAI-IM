@@ -64,8 +64,9 @@ or directory can be selected. Tests run without colour by default.
 ## Layout
 
 ```text
-listener/          The long-running bridge process.
-im_web/            The optional local im_web channel that mirrors the conversation.
+listener/          The long-running bridge process and the shared runtime.
+im_bridge/         The message bus core and its ORM message store.
+endpoints/         One folder per endpoint: weixin/, im_web/, agent/, scheduler/.
 plugin_weixin/     The tool the agent calls to send a message back.
 hooks/             Event hooks the bridge installs into the agent.
 config/            Operator configuration templates.
@@ -218,7 +219,7 @@ found the bot could run a destructive command against a live session.
 
 ### The im_web channel is a bridge client, not a second listener
 
-The im_web channel lives in `im_web/` and runs as its own process beside the listener.
+The im_web channel lives in `endpoints/im_web/` and runs as its own process beside the listener.
 It speaks the same JSON-line protocol over the bridge socket through the shared
 client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of the
 socket call and its failure wording. It never owns the bot token, never polls
@@ -256,7 +257,7 @@ header on the send endpoint, and a bounded request body.
 
 The channel ships as its own Debian package, `topsailai-weixin-im-web`, with its own
 unit `topsailai-weixin-im-web.service` and its own configuration template
-`config/im-web.env`. The listener package no longer carries `im_web/`, so the
+`config/im-web.env`. The listener package no longer carries `endpoints/im_web/`, so the
 channel has one owner. The unit runs `/usr/bin/python3` directly rather than
 `uv`, because the channel is stdlib-only Python: no virtualenv and no network at
 service start. `make deb-im-web` builds the package and `make verify-im-web-package`

@@ -18,7 +18,7 @@ listener package stays untouched:
    because the bridge socket is mode 0600 and owned by that account.
 4. prerm stops and removes the unit on remove and purge, and leaves it alone on
    upgrade.
-5. The listener package no longer ships `im_web/`: the channel has one owner.
+5. The listener package no longer ships `endpoints/im_web/`: the channel has one owner.
 
 The environment-loading tests run the real bash line from the unit, so the
 `${VAR:-default}` semantics are exercised rather than asserted as text.
@@ -122,7 +122,7 @@ def _render_exec_start(tmp_path, gateway_env: str, im_web_env: str) -> str:
     command = command.replace("__LISTENER_DIR__", str(listener_dir))
     command = command.replace("__GATEWAY_DIR__", str(gateway_dir))
     command = command.replace(
-        "exec /usr/bin/python3 im_web/im_web_server.py", "env"
+        "exec /usr/bin/python3 endpoints/im_web/im_web_server.py", "env"
     )
     return command
 
@@ -242,7 +242,7 @@ def test_im_web_modules_import_under_python_38():
             "-S",
             "-c",
             script,
-            os.path.join(PROJECT_DIR, "im_web"),
+            os.path.join(PROJECT_DIR, "endpoints", "im_web"),
             os.path.join(PROJECT_DIR, "plugin_weixin"),
         ],
         capture_output=True,
@@ -264,7 +264,7 @@ def test_unit_runs_the_system_interpreter_without_uv():
     """The channel is stdlib-only, so the unit needs no virtualenv."""
     unit = _directives(_read(UNIT_PATH))
 
-    assert "exec /usr/bin/python3 im_web/im_web_server.py" in unit
+    assert "exec /usr/bin/python3 endpoints/im_web/im_web_server.py" in unit
     assert "uv " not in unit
     assert "WorkingDirectory=__IM_WEB_DIR__" in unit
     assert "User=__USER__" in unit
@@ -543,11 +543,11 @@ def test_makefile_im_web_payload_carries_the_channel_and_its_bridge_client():
     web_payload = makefile.split("IM_WEB_PAYLOAD :=", 1)[1].split("\n\n", 1)[0]
 
     for path in (
-        "im_web/im_web_config.py",
-        "im_web/im_web_bridge.py",
-        "im_web/im_web_media.py",
-        "im_web/im_web_page.py",
-        "im_web/im_web_server.py",
+        "endpoints/im_web/im_web_config.py",
+        "endpoints/im_web/im_web_bridge.py",
+        "endpoints/im_web/im_web_media.py",
+        "endpoints/im_web/im_web_page.py",
+        "endpoints/im_web/im_web_server.py",
     ):
         assert path in channel_payload, f"{path} missing from PAYLOAD_IM_WEB"
     assert "$(PAYLOAD_IM_WEB)" in web_payload

@@ -29,7 +29,12 @@ import sys
 import time
 from collections import deque
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_PROJECT_DIR = os.path.dirname(_HERE)
+for _relative in ("listener", "im_bridge", "endpoints/weixin", "endpoints/agent"):
+    _absolute = os.path.join(_PROJECT_DIR, _relative)
+    if _absolute not in sys.path:
+        sys.path.insert(0, _absolute)
 
 from ac_command import AcCommandService
 from agent_status import build_status_report
@@ -50,7 +55,8 @@ from inbound_validation import (
     reply_for_reason,
 )
 from instance_lock import InstanceLock
-from endpoints import AgentEndpoint, QueueFull, UserWechatEndpoint
+from agent_endpoint import AgentEndpoint, QueueFull
+from user_wechat_endpoint import UserWechatEndpoint
 from im_bridge import (
     DELIVERY_FAILED,
     DELIVERY_PENDING,

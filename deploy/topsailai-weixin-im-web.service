@@ -52,7 +52,7 @@ Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent-bus-socket
 # PROJECT_DIR names the listener install tree, because the gateway file derives
 # its hook and plugin paths from it; the channel reads none of them, but a
 # wrong value would still be a lie in the environment.
-ExecStart=/bin/bash -c 'PROJECT_DIR=__LISTENER_DIR__ GATEWAY_DIR=__GATEWAY_DIR__; set -a; if [ -f __GATEWAY_DIR__/weixin.env ]; then . __GATEWAY_DIR__/weixin.env; fi; . __IM_WEB_DIR__/config/im-web.env; set +a; exec /usr/bin/python3 im_web/im_web_server.py'
+ExecStart=/bin/bash -c 'PROJECT_DIR=__LISTENER_DIR__ GATEWAY_DIR=__GATEWAY_DIR__; set -a; if [ -f __GATEWAY_DIR__/weixin.env ]; then . __GATEWAY_DIR__/weixin.env; fi; . __IM_WEB_DIR__/config/im-web.env; set +a; exec /usr/bin/python3 endpoints/im_web/im_web_server.py'
 
 Restart=always
 RestartSec=5

@@ -15,7 +15,8 @@ import asyncio
 import pytest
 
 import config as listener_config
-from endpoints import AgentEndpoint, QueueFull, UserWechatEndpoint
+from agent_endpoint import AgentEndpoint, QueueFull
+from user_wechat_endpoint import UserWechatEndpoint
 from im_bridge import (
     DESTINATION_AGENT,
     SOURCE_USER_WECHAT,

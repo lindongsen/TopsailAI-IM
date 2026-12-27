@@ -20,7 +20,7 @@ host, for example `/opt/topsailai-weixin` for a package install.
 
 ## What is deployed
 
-One host, one systemd unit, no inbound port, no database, no container.
+One host, one listener unit plus the optional im_web unit, no inbound listener port, one ORM message store, and no container.
 
 | Piece | Runs as | Started by |
 |---|---|---|
@@ -29,7 +29,7 @@ One host, one systemd unit, no inbound port, no database, no container.
 | `hooks/weixin_notice.py` | short-lived hook per input prompt | TopsailAI, from the listener's environment |
 | `hooks/weixin_tool_notify.py` | Hook Point Module inside the agent process | TopsailAI, bound through `TOPSAILAI_HOOK_POINTS` |
 | `hooks/weixin_summary_notify.py` | Hook Point Module inside the agent process | TopsailAI, bound through `TOPSAILAI_HOOK_POINTS` |
-| `im_web/im_web_server.py` | resident systemd service | `topsailai-weixin-im-web.service` |
+| `endpoints/im_web/im_web_server.py` | resident systemd service | `topsailai-weixin-im-web.service` |
 | TopsailAI agent | one headless agent session | the listener, through the public `topsailai` CLI |
 
 The listener is the long-lived process that owns the bot. It owns the bot token
@@ -103,10 +103,10 @@ never destroys the bot identity.
 
 The im_web channel ships as a second package, `topsailai-weixin-im-web`, because it is
 a separate process with its own unit, its own configuration template and its own
-lifecycle. It installs to `/opt/topsailai-weixin-im-web` and carries `im_web/`, the
+lifecycle. It installs to `/opt/topsailai-weixin-im-web` and carries `endpoints/im_web/`, the
 shared bridge client `plugin_weixin/weixin_bridge.py` it imports, its unit
 template and its `config/im-web.env` template. The listener package no
-longer carries `im_web/`, so the channel has exactly one owner.
+longer carries `endpoints/im_web/`, so the channel has exactly one owner.
 
 ```bash
 make deb-im-web         # build dist/topsailai-weixin-im-web_<version>_all.deb

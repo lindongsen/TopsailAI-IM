@@ -90,7 +90,7 @@ Semantics:
 - The bridge validates and forwards only; target resolution, the launch
   decision and the `runtime btw` call stay in the CLI-agent layer:
   `listener/weixin_listener.py:590` `_inject_btw` →
-  `listener/topsailai_cli_agent.py:818` `deliver_btw`.
+  `endpoints/agent/topsailai_cli_agent.py:818` `deliver_btw`.
 - `deliver_btw` refuses in four cases, each returning `False` and logging the
   reason:
   - no recorded target — `btw injection refused: no recorded agent target; the
@@ -104,7 +104,7 @@ Semantics:
   `{"ok": true, "injected": false, "reason": "no live agent process to inject
   into"}` (`:875-880`). A queued message answers
   `{"ok": true, "injected": true}` (`:881`).
-- Delivery itself is `_deliver_by_injection` (`listener/topsailai_cli_agent.py:889`,
+- Delivery itself is `_deliver_by_injection` (`endpoints/agent/topsailai_cli_agent.py:889`,
   defined at `:987`).
 
 ### `inject_inbound` — into the listener's inbound intake
@@ -115,7 +115,7 @@ Semantics:
 | Target | the `user_id` the message is attributed to |
 | Starts an agent | not at injection time; the delivery worker may launch one later, under conditions |
 | Handler | `listener/bridge_server.py:753` `_action_inject_inbound` |
-| Callers | `scripts/weixin_inject.py` (default source `scheduler`), `im_web/im_web_bridge.py` (source `im_web`) |
+| Callers | `endpoints/scheduler/weixin_inject.py` (default source `scheduler`), `endpoints/im_web/im_web_bridge.py` (source `im_web`) |
 
 Semantics:
 
@@ -135,14 +135,14 @@ Semantics:
   `_pending.append` (`:748`) → `mark_pending_reply` (`:750`).
 - No agent liveness check happens at injection time. It happens in the delivery
   worker: `_deliver_forever` (`:436`) → `supervisor.deliver(text)` (`:460`) →
-  `listener/topsailai_cli_agent.py:785` `deliver` → `_ensure_target` (`:679`) →
+  `endpoints/agent/topsailai_cli_agent.py:785` `deliver` → `_ensure_target` (`:679`) →
   `_observe_session` (`:522`, which runs `workspace list --include-runtime`).
   Only a successful listing that confirms no running process clears the target
   and calls `_launch` (`:647`).
 - So "inject_inbound always starts an agent" is false. It is indirect and
   conditional:
   - `restart_backoff_s` defaults to 5.0 s (`listener/config.py:26`, applied at
-    `listener/topsailai_cli_agent.py:724`), so a launch inside the backoff
+    `endpoints/agent/topsailai_cli_agent.py:724`), so a launch inside the backoff
     window is skipped;
   - an uncertain observation returns `None` and launches nothing;
   - the queue is bounded at `DEFAULT_QUEUE_MAX = 100` (`listener/config.py:41`),
@@ -205,11 +205,11 @@ Query (2):
 |---|---|
 | `listener/bridge_server.py` | the socket server and the eleven actions |
 | `listener/weixin_listener.py` | the resident listener: intake, queue, delivery worker |
-| `listener/topsailai_cli_agent.py` | target resolution, launch decision, `runtime btw` and pipe delivery |
+| `endpoints/agent/topsailai_cli_agent.py` | target resolution, launch decision, `runtime btw` and pipe delivery |
 | `listener/state.py` | context tokens, recent messages, pending-reply marker |
 | `plugin_weixin/weixin_bridge.py` | shared socket client used by every tool and script |
 | `scripts/weixin_send.py` | operator CLI for `send`, `reply_now`, `recent`, `status` |
-| `scripts/weixin_inject.py` | operator CLI for `inject_inbound` |
+| `endpoints/scheduler/weixin_inject.py` | operator CLI for `inject_inbound` |
 
 Line numbers above were read from the source when this document was written.
 The function name is the stable anchor; re-read the file before relying on a

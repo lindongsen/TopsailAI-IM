@@ -46,7 +46,7 @@ import os
 import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
+PROJECT_DIR = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 TOOLS_DIR = os.path.join(PROJECT_DIR, "plugin_weixin")
 
 # The bridge refuses text above this limit rather than truncating it, so the
@@ -86,7 +86,7 @@ def load_bridge_module():
         sys.stderr.write(
             "config error: shared bridge client not found at {}\n"
             "this script must stay inside the project tree, at "
-            "<project>/scripts/\n".format(module_path)
+            "<project>/endpoints/scheduler/\n".format(module_path)
         )
         raise SystemExit(EXIT_USAGE)
 

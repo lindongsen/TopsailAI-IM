@@ -20,7 +20,9 @@ from __future__ import annotations
 import os
 import sys
 
-PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PROJECT_DIR = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+)
 TOOLS_DIR = os.path.join(PROJECT_DIR, "plugin_weixin")
 
 if TOOLS_DIR not in sys.path:

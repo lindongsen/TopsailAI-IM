@@ -32,7 +32,15 @@ import sys
 import time
 
 PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-for _relative in ("plugin_weixin", "listener", "hooks", "im_web"):
+for _relative in (
+    "plugin_weixin",
+    "listener",
+    "hooks",
+    "im_bridge",
+    "endpoints/weixin",
+    "endpoints/agent",
+    "endpoints/im_web",
+):
     _absolute = os.path.join(PROJECT_DIR, _relative)
     if _absolute not in sys.path:
         sys.path.insert(0, _absolute)

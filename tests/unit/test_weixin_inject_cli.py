@@ -25,7 +25,7 @@ import os
 from types import SimpleNamespace
 
 PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-SCRIPT_PATH = os.path.join(PROJECT_DIR, "scripts", "weixin_inject.py")
+SCRIPT_PATH = os.path.join(PROJECT_DIR, "endpoints", "scheduler", "weixin_inject.py")
 
 
 def load_injector():

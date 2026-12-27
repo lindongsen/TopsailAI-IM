@@ -56,6 +56,13 @@ IM_WEB_DEB_FILE := $(DIST_DIR)/$(IM_WEB_PACKAGE)_$(PKG_VERSION)_$(ARCH).deb
 # notes stay out. Plugin tools are runtime files because the unit publishes them
 # through TOPSAILAI_PLUGIN_TOOLS.
 PAYLOAD_LISTENER := \
+	endpoints/agent/agent_endpoint.py \
+	endpoints/agent/topsailai_cli_agent.py \
+	endpoints/weixin/user_wechat_endpoint.py \
+	endpoints/weixin/weixin_adapter.py \
+	endpoints/weixin/weixin_media.py \
+	im_bridge/im_bridge.py \
+	im_bridge/message_store.py \
 	listener/ac_command.py \
 	listener/ac_pane.py \
 	listener/ac_terminal.py \
@@ -71,15 +78,12 @@ PAYLOAD_LISTENER := \
 	listener/confirmations.py \
 	listener/context_store.py \
 	listener/destructive_commands.py \
-	listener/endpoints.py \
 	listener/hint_messages.py \
 	listener/host_identity.py \
 	listener/host_load.py \
-	listener/im_bridge.py \
 	listener/inbound_validation.py \
 	listener/instance_lock.py \
 	listener/message_index.py \
-	listener/message_store.py \
 	listener/pipe_writer.py \
 	listener/progress.py \
 	listener/qr_render.py \
@@ -89,10 +93,7 @@ PAYLOAD_LISTENER := \
 	listener/slash_commands.py \
 	listener/state.py \
 	listener/state_hooks.py \
-	listener/topsailai_cli_agent.py \
-	listener/weixin_adapter.py \
-	listener/weixin_listener.py \
-	listener/weixin_media.py
+	listener/weixin_listener.py
 
 PAYLOAD_HOOKS := \
 	hooks/weixin_notice.py \
@@ -111,11 +112,11 @@ PAYLOAD_TOOLS := \
 # install a second process it never starts. The list stays here because the
 # build target compiles it and the im_web package stages it.
 PAYLOAD_IM_WEB := \
-	im_web/im_web_config.py \
-	im_web/im_web_bridge.py \
-	im_web/im_web_media.py \
-	im_web/im_web_page.py \
-	im_web/im_web_server.py
+	endpoints/im_web/im_web_config.py \
+	endpoints/im_web/im_web_bridge.py \
+	endpoints/im_web/im_web_media.py \
+	endpoints/im_web/im_web_page.py \
+	endpoints/im_web/im_web_server.py
 
 PAYLOAD_SCRIPTS := \
 	scripts/attach.sh \
@@ -124,7 +125,7 @@ PAYLOAD_SCRIPTS := \
 	scripts/login.sh \
 	scripts/start.sh \
 	scripts/test.sh \
-	scripts/weixin_inject.py \
+	endpoints/scheduler/weixin_inject.py \
 	scripts/weixin_send.py
 
 PAYLOAD_DOCS := \
@@ -210,12 +211,14 @@ test:
 # rebuilt from scratch so a stale file can never survive into a package.
 #
 # The allowlist is checked against the source tree first: a module added to
-# listener/, hooks/ or plugin_weixin/ but forgotten here would ship an incomplete
-# runtime, and the failure would appear only after systemd starts the service.
+# listener/, hooks/, plugin_weixin/, im_bridge/ or an endpoint folder but
+# forgotten here would ship an incomplete runtime, and the failure would appear
+# only after systemd starts the service.
 package:
 	@echo "[package] checking the allowlist covers every module"
 	@missing="$$(comm -23 \
-		<(ls listener/*.py hooks/*.py plugin_weixin/*.py | sort) \
+		<(ls listener/*.py hooks/*.py plugin_weixin/*.py im_bridge/*.py \
+			endpoints/agent/*.py endpoints/weixin/*.py | sort) \
 		<(printf '%s\n' $(PAYLOAD_LISTENER) $(PAYLOAD_HOOKS) $(PAYLOAD_TOOLS) | sort))"; \
 	if [ -n "$$missing" ]; then \
 		echo "[package] FAIL: these modules are not in PAYLOAD:" >&2; \
@@ -255,12 +258,12 @@ deb: package
 # stale file can never survive into a package.
 #
 # The allowlist is checked against the source tree first: a module added to
-# im_web/ but forgotten here would ship a channel that cannot import it, and the
-# failure would appear only after systemd starts the service.
+# endpoints/im_web/ but forgotten here would ship a channel that cannot import
+# it, and the failure would appear only after systemd starts the service.
 package-im-web:
 	@echo "[package-im-web] checking the allowlist covers every module"
 	@missing="$$(comm -23 \
-		<(ls im_web/*.py | sort) \
+		<(ls endpoints/im_web/*.py | sort) \
 		<(printf '%s\n' $(PAYLOAD_IM_WEB) | sort))"; \
 	if [ -n "$$missing" ]; then \
 		echo "[package-im-web] FAIL: these modules are not in PAYLOAD_IM_WEB:" >&2; \
@@ -349,7 +352,7 @@ verify-im-web-package: deb-im-web
 	@dpkg-deb -x "$(IM_WEB_DEB_FILE)" "$(TMP_DIR)/verify-im-web"
 	@/usr/bin/python3 -S -c "import sys; \
 		root = sys.argv[1]; \
-		sys.path.insert(0, root + '/im_web'); \
+		sys.path.insert(0, root + '/endpoints/im_web'); \
 		sys.path.insert(0, root + '/plugin_weixin'); \
 		import im_web_config, im_web_bridge, im_web_page, im_web_server; \
 		print('[verify-im-web] ok: the channel imports with the system interpreter')" \

@@ -46,7 +46,7 @@ the byte limit. The split is byte-aware: it grows a chunk character by
 character until the next character would push the encoded size over the limit,
 so a multibyte character is never cut in half and the chunks stay in order.
 
-The split lives in `listener/weixin_adapter.py`:
+The split lives in `endpoints/weixin/weixin_adapter.py`:
 
 - `MAX_TEXT_BYTES = 4000` is the per-chunk byte budget, leaving margin under
   the platform limit.
