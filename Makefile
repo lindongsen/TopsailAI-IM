@@ -71,6 +71,7 @@ PAYLOAD_LISTENER := \
 	listener/confirmations.py \
 	listener/context_store.py \
 	listener/destructive_commands.py \
+	listener/endpoints.py \
 	listener/hint_messages.py \
 	listener/host_identity.py \
 	listener/host_load.py \

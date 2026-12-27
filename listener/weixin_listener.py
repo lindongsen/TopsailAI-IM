@@ -50,7 +50,15 @@ from inbound_validation import (
     reply_for_reason,
 )
 from instance_lock import InstanceLock
-from im_bridge import SOURCE_HOOK, SOURCE_USER_WECHAT
+from endpoints import AgentEndpoint, QueueFull, UserWechatEndpoint
+from im_bridge import (
+    DESTINATION_AGENT,
+    DIRECTION_IN,
+    SOURCE_HOOK,
+    SOURCE_USER_WECHAT,
+    BridgeMessage,
+    ImBridge,
+)
 from message_index import MessageIndex
 from progress import ProgressReporter, format_stage
 from reply_cache import (
@@ -280,6 +288,14 @@ class Listener:
         self._queue_max = config.queue_max
         self._worker = None
         self._delivering_user = ""
+        # The message bus: the core that owns where a message came from and
+        # where it goes. The listener registers the two endpoints it owns — the
+        # agent, which receives every inbound message into the delivery queue,
+        # and the external WeChat user, which receives a reply over the
+        # conversation — so routing reaches them without editing the bus.
+        self._bridge_bus = ImBridge(log=log.write)
+        self._bridge_bus.register(AgentEndpoint(self._enqueue_agent_message))
+        self._bridge_bus.register(UserWechatEndpoint(self._send_text))
 
     async def _status_text(self) -> str:
         """Render the state of the agent this listener itself launched.
@@ -860,22 +876,50 @@ class Listener:
             )
         )
 
+        # The message is handed to the bus rather than appended to the queue
+        # here: the bus owns the routing decision, and the agent endpoint owns
+        # the queue. A message that names no destination goes to the agent,
+        # which is the default and keeps every existing caller working.
+        await self._bridge_bus.dispatch(
+            BridgeMessage(
+                source=message.source or SOURCE_USER_WECHAT,
+                text=message.text,
+                user_id=message.user_id,
+                kind=message.kind,
+                timestamp_ms=message.timestamp_ms,
+                destination=DESTINATION_AGENT,
+                direction=DIRECTION_IN,
+            )
+        )
+
+    def _enqueue_agent_message(self, user_id: str, text: str) -> None:
+        """Queue one message for the agent, refusing when the queue is full.
+
+        The agent endpoint calls this, so the queue stays owned by the listener
+        while the bus owns the routing decision.
+
+        Args:
+            user_id (str): The WeChat user the message is attributed to.
+            text (str): The message text.
+
+        Raises:
+            QueueFull: When the delivery queue is already at its bound.
+        """
         if len(self._pending) >= self._queue_max:
             self._state.set_error("delivery queue full; message dropped")
             self._log.write(
                 f"delivery queue full ({self._queue_max}); "
-                f"message from {message.user_id} dropped"
+                f"message from {user_id} dropped"
             )
-            self._progress.notify(message.user_id, format_stage("queue_full"))
-            return
-
-        self._pending.append((message.user_id, message.text))
+            self._progress.notify(user_id, format_stage("queue_full"))
+            raise QueueFull(f"delivery queue full ({self._queue_max})")
+        self._pending.append((user_id, text))
         self._pending_event.set()
-        self._state.mark_pending_reply(message.user_id)
+        self._state.mark_pending_reply(user_id)
         self._log.write(
-            f"queued message from {message.user_id}; {len(self._pending)} pending"
+            f"queued message from {user_id}; {len(self._pending)} pending"
         )
-        self._progress.notify(message.user_id, format_stage("received"))
+        self._progress.notify(user_id, format_stage("received"))
 
     async def _flush_cached_replies(self, user_id: str) -> None:
         """Retry the failed-reply cache without sending a reply of its own.
