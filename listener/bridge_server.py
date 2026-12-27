@@ -19,8 +19,9 @@ import os
 import socket
 from pathlib import Path
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Protocol
 
+from im_bridge import normalize_source
 from reply_cache import DIRECTION_WECHAT, deliver_or_cache
 from state import ListenerState
 
@@ -55,8 +56,18 @@ SendMedia = Callable[[str, str, str, bool], Awaitable[None]]
 # Feeds one synthetic inbound message through the listener's own intake, so an
 # injected message passes the same allowlist, command dispatch, short-message
 # guard and queue as a message that arrived from WeChat. The listener supplies
-# this callback; the bridge never reimplements those gates.
-InjectInbound = Callable[[str, str, str], Awaitable[None]]
+# this callback; the bridge never reimplements those gates. The optional
+# keyword-only `source` names the endpoint that produced the message; the bridge
+# passes it only when the request named one, so a three-argument callback keeps
+# working.
+
+class InjectInbound(Protocol):
+    """The listener's synthetic inbound intake."""
+
+    async def __call__(
+        self, user_id: str, text: str, kind: str, *, source: str = ...
+    ) -> None:
+        """Feed one synthetic message through the listener's intake."""
 
 # Feeds one message into the running agent's injection queue through the
 # standard `runtime btw` CLI path, without ever launching a process. The
@@ -774,6 +785,12 @@ class BridgeServer:
         The message is deliberately marked as injected in the log, so an operator
         reading the log can tell a synthetic message from one the human typed.
 
+        The request may name the endpoint that produced the message in an
+        optional `source` field. A value outside the closed vocabulary is
+        refused before the intake runs, because an unattributed message cannot
+        be routed or diagnosed; a request that names none leaves the source to
+        the intake, which attributes it to the delivering endpoint.
+
         Args:
             request (dict[str, Any]): The decoded request.
 
@@ -789,6 +806,7 @@ class BridgeServer:
         user_id = request.get("user_id")
         text = request.get("text")
         kind = request.get("kind") or "text"
+        source = request.get("source")
 
         if not isinstance(user_id, str) or not user_id.strip():
             return {"ok": False, "error": "parameter 'user_id' must be a non-empty string"}
@@ -802,11 +820,23 @@ class BridgeServer:
                 "error": f"text is longer than {MAX_TEXT_CHARS} characters",
             }
 
+        named_source = ""
+        if source is not None:
+            try:
+                named_source = normalize_source(source)
+            except ValueError as error:
+                return {"ok": False, "error": f"parameter 'source' is invalid: {error}"}
+
         user_id = user_id.strip()
         kind = kind.strip()
 
         try:
-            await self._inject_inbound(user_id, text, kind)
+            if named_source:
+                await self._inject_inbound(
+                    user_id, text, kind, source=named_source
+                )
+            else:
+                await self._inject_inbound(user_id, text, kind)
         except Exception as error:
             self._state.set_error(
                 f"inbound injection failed: {type(error).__name__}: {error}"

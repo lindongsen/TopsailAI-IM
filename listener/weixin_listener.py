@@ -50,6 +50,7 @@ from inbound_validation import (
     reply_for_reason,
 )
 from instance_lock import InstanceLock
+from im_bridge import SOURCE_HOOK, SOURCE_USER_WECHAT
 from message_index import MessageIndex
 from progress import ProgressReporter, format_stage
 from reply_cache import (
@@ -624,7 +625,9 @@ class Listener:
         )
         await self._sleep(RETRY_MAX_S)
 
-    async def _inject_inbound(self, user_id: str, text: str, kind: str) -> None:
+    async def _inject_inbound(
+        self, user_id: str, text: str, kind: str, source: str = ""
+    ) -> None:
         """Feed one synthetic message through the normal inbound intake.
 
         A local producer such as a scheduled task needs to reach the agent the
@@ -642,6 +645,9 @@ class Listener:
             user_id (str): The WeChat user id the message is attributed to.
             text (str): The message text.
             kind (str): The message kind, for example "text".
+            source (str): The endpoint that produced the message. Empty means
+                the caller named none, so the record is attributed to the
+                delivering endpoint (`hook`).
         """
         message = InboundMessage(
             user_id=user_id,
@@ -649,6 +655,7 @@ class Listener:
             kind=kind,
             timestamp_ms=_now_ms(),
             context_token="",
+            source=source or SOURCE_HOOK,
         )
         self._log.write(f"injecting synthetic inbound message from {user_id}")
         await self._handle_inbound(message)
@@ -849,6 +856,7 @@ class Listener:
                 text=message.text,
                 kind=message.kind,
                 timestamp_ms=message.timestamp_ms,
+                source=message.source or SOURCE_USER_WECHAT,
             )
         )
 
@@ -922,6 +930,7 @@ class Listener:
                 text=message.text,
                 kind=message.kind,
                 timestamp_ms=message.timestamp_ms,
+                source=message.source or SOURCE_USER_WECHAT,
             )
         )
         self._log.write(

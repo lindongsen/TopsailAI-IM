@@ -786,3 +786,47 @@ def test_injected_message_does_not_overwrite_the_cached_context_token(tmp_path):
     asyncio.run(listener._inject_inbound(SENDER, "pipeline 123 failed", "text"))
 
     assert listener._state.context_token_for(SENDER) == "ctx-real"
+
+
+def test_real_inbound_message_is_attributed_to_the_wechat_user(tmp_path):
+    """A message that arrived from WeChat must name the WeChat user endpoint."""
+    listener = _listener(tmp_path)
+
+    asyncio.run(listener._handle_inbound(_inbound("hello agent")))
+
+    messages = listener._state.recent(10, include_meta=True)
+    assert messages[-1]["source"] == "user_wechat"
+
+
+def test_injected_message_keeps_the_source_its_caller_named(tmp_path):
+    """A synthetic message must record the endpoint that produced it."""
+    listener = _listener(tmp_path)
+
+    asyncio.run(
+        listener._inject_inbound(
+            SENDER, "pipeline 123 failed", "text", source="scheduler"
+        )
+    )
+
+    messages = listener._state.recent(10, include_meta=True)
+    assert messages[-1]["source"] == "scheduler"
+
+
+def test_injected_message_without_a_source_is_attributed_to_the_hook(tmp_path):
+    """A caller that names no source must not leave the record unattributed."""
+    listener = _listener(tmp_path)
+
+    asyncio.run(listener._inject_inbound(SENDER, "pipeline 123 failed", "text"))
+
+    messages = listener._state.recent(10, include_meta=True)
+    assert messages[-1]["source"] == "hook"
+
+
+def test_command_reply_is_attributed_to_the_wechat_user(tmp_path):
+    """A handled command must carry the same provenance as a queued message."""
+    listener = _listener(tmp_path)
+
+    asyncio.run(listener._handle_inbound(_inbound("/list")))
+
+    messages = listener._state.recent(10, include_meta=True)
+    assert messages[-1]["source"] == "user_wechat"

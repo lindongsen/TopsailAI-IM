@@ -754,6 +754,18 @@ class InjectRecorder:
             raise RuntimeError("intake closed")
 
 
+class SourceRecorder:
+    """Capture the synthetic inbound messages together with their source."""
+
+    def __init__(self) -> None:
+        self.calls = []
+
+    async def __call__(
+        self, user_id: str, text: str, kind: str, *, source: str = ""
+    ) -> None:
+        self.calls.append((user_id, text, kind, source))
+
+
 def test_inject_inbound_forwards_to_the_listener_intake(tmp_path):
     """The bridge must hand the message to the listener, not queue it itself."""
     socket_path = str(tmp_path / "bridge.sock")
@@ -813,6 +825,67 @@ def test_inject_inbound_defaults_the_kind_to_text(tmp_path):
     reply = _run(scenario())
     assert reply["ok"] is True
     assert intake.calls == [("operator@im.wechat", "pipeline 123 failed", "text")]
+
+
+def test_inject_inbound_forwards_a_named_source_to_the_intake(tmp_path):
+    """A caller that names its endpoint must have that source reach the intake."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    intake = SourceRecorder()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), inject_inbound=intake
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "inject_inbound",
+                    "user_id": "operator@im.wechat",
+                    "text": "pipeline 123 failed",
+                    "source": "scheduler",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is True
+    assert intake.calls == [
+        ("operator@im.wechat", "pipeline 123 failed", "text", "scheduler")
+    ]
+
+
+def test_inject_inbound_refuses_an_unknown_source(tmp_path):
+    """A source outside the vocabulary must be refused before the intake runs."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    intake = SourceRecorder()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), inject_inbound=intake
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "inject_inbound",
+                    "user_id": "operator@im.wechat",
+                    "text": "pipeline 123 failed",
+                    "source": "carrier-pigeon",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is False
+    assert "parameter 'source' is invalid" in reply["error"]
+    assert intake.calls == []
 
 
 def test_inject_inbound_refuses_an_empty_user_id(tmp_path):
