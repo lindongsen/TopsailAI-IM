@@ -237,9 +237,10 @@ markup. The page mirrors both directions, so it reads `recent` with the opt-in
 from WeChat with the ones it sent to it, in arrival order, each labelled with
 its direction. The outbound
 records live in a second bounded buffer on `ListenerState`, written by the
-listener's `_send_text` and `_send_media` only after the adapter accepted the
-message, so a refused or failed send never appears on the page; the default
-`recent` read stays inbound-only and keeps its reply shape. A message typed on
+listener's `_send_text` and `_send_media` before the adapter is asked to send
+and marked with the delivery outcome afterwards, so a refused or failed WeChat
+send still appears on the page labelled with the channel that failed; the
+default `recent` read stays inbound-only and keeps its reply shape. A message typed on
 the page enters the listener's own inbound intake through `inject_inbound` and
 is mirrored to the configured WeChat conversation through `send`; the injection
 runs first, so a message the listener refuses is never mirrored.
