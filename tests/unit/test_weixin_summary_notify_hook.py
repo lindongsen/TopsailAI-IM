@@ -50,6 +50,7 @@ def isolate_env(monkeypatch):
     for name in (
         "TOPSAILAI_SESSION_ID",
         "TOPSAILAI_AGENT_NAME",
+        "TOPSAILAI_TASK_ID",
         "TOPSAILAI_WEIXIN_ALLOWED_USERS",
         "TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT",
         "TOPSAILAI_WEIXIN_STATE_DIR",
@@ -354,6 +355,52 @@ def test_message_carries_no_summary_body(hook, monkeypatch):
     text = hook.build_notice(payload)
     assert "summary body" not in text
     assert len(text) < 200
+
+
+def test_is_member_agent_reads_the_task_id(hook, monkeypatch):
+    """A member is recognised by TOPSAILAI_TASK_ID, the same discriminator."""
+    monkeypatch.setenv("TOPSAILAI_TASK_ID", "20261211195828-33")
+    assert hook.is_member_agent() is True
+
+    monkeypatch.delenv("TOPSAILAI_TASK_ID", raising=False)
+    assert hook.is_member_agent() is False
+
+
+def test_main_does_not_send_a_member_summary(hook, monkeypatch, capsys):
+    """A member's summary notice must never reach the user's WeChat."""
+    called = []
+
+    def fake_call(payload, socket_path, timeout_s):
+        called.append(payload)
+        return {"ok": True}
+
+    monkeypatch.setattr(hook, "call_bridge", fake_call)
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_TASK_ID", "20261211195828-33")
+
+    result = hook.main(hook_context=_context(_before("user2agent")))
+    assert result["sent"] is False
+    assert called == []
+    assert "member agent summary is not sent" in capsys.readouterr().err
+
+
+def test_main_still_sends_a_manager_summary(hook, monkeypatch):
+    """Control test: the Manager's summary notice is still delivered."""
+    sent = {}
+
+    def fake_call(payload, socket_path, timeout_s):
+        sent.update(payload)
+        return {"ok": True}
+
+    monkeypatch.setattr(hook, "call_bridge", fake_call)
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "TopsailAI")
+
+    result = hook.main(hook_context=_context(_before("user2agent")))
+    assert result["sent"] is True
+    assert sent["action"] == "send"
 
 
 def test_control_feature_is_wired_into_the_package_allowlist():

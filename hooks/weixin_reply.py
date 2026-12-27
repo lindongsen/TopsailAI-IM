@@ -16,6 +16,14 @@ reply, and the bridge reads that marker without consuming it, so the manager and
 every member can each deliver their own answer instead of competing for one
 recipient. When nothing is pending the bridge addresses the configured operator.
 
+A member agent's final answer is never sent to the user's WeChat. The operator
+asked for that on 2026-12-27: one conversation carries the Manager and every
+member, and a member's answer is an intermediate result the Manager already
+reports, so forwarding it only floods the chat. The member is recognised by
+TOPSAILAI_TASK_ID, which TopsailAI sets for a member and leaves absent for the
+Manager; the hook returns before it calls the bridge, so nothing is sent and the
+pending marker stays untouched for the Manager's own answer.
+
 This script is stdlib-only and does not import the listener package: it runs in a
 separate process with a restricted environment, and the bridge socket is the only
 contract between them.
@@ -23,7 +31,8 @@ contract between them.
 Environment:
     TOPSAILAI_FINAL_ANSWER: The answer text, or a JSON message object.
     TOPSAILAI_TASK_ID: Set for a member, absent for the manager; identifies the
-        sender so two agents do not overwrite each other's delivery.
+        sender so two agents do not overwrite each other's delivery, and marks
+        the answer as a member's, which is never sent to WeChat.
     TOPSAILAI_WEIXIN_STATE_DIR: Optional state directory override.
     TOPSAILAI_WEIXIN_BRIDGE_SOCKET: Optional socket path override.
     TOPSAILAI_WEIXIN_TIMEOUT_MS: Optional bridge timeout override.
@@ -215,6 +224,20 @@ def resolve_agent_id() -> str:
     return name or "manager"
 
 
+def is_member_agent() -> bool:
+    """Return whether this hook runs for a member agent rather than the Manager.
+
+    ``TOPSAILAI_TASK_ID`` is the discriminator: TopsailAI sets it for a member
+    and leaves it absent for the Manager, and ``hook_tool.build_cmd_parameters``
+    forwards it to every hook child by default. ``TOPSAILAI_AGENT_ROLE`` is
+    deliberately not used because it is empty for both roles.
+
+    Returns:
+        bool: True when a task id is present, meaning a member agent.
+    """
+    return bool(os.environ.get("TOPSAILAI_TASK_ID", "").strip())
+
+
 def _ancestor_agent_name() -> str:
     """Read the agent name from the nearest ancestor process that carries it.
 
@@ -267,10 +290,18 @@ def _read_env_value(pid: int, key: str) -> str:
 def main() -> int:
     """Send the final answer to the pending WeChat conversation.
 
+    A member agent's answer is never sent: the operator asked for that, and the
+    member is recognised by TOPSAILAI_TASK_ID. The hook returns before it calls
+    the bridge, so the pending marker stays untouched for the Manager's answer.
+
     Returns:
         int: Always 0. A hook failure must never fail the agent turn, so every
             problem is reported on stderr and swallowed.
     """
+    if is_member_agent():
+        sys.stderr.write("[weixin-reply] skipped: member agent answer is not sent\n")
+        return 0
+
     text = extract_text(os.environ.get("TOPSAILAI_FINAL_ANSWER", ""))
     if not text:
         return 0

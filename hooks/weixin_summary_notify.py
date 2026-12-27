@@ -35,9 +35,15 @@ Two rules keep this safe:
 This Module is stdlib-only and does not import the listener package: the bridge
 socket is the only contract between them.
 
+A member agent's summary notice is never sent to WeChat: the operator follows
+the Manager, and a member's progress belongs in the Manager's report. The
+member is identified by TOPSAILAI_TASK_ID, the same discriminator the
+final-answer hook uses.
+
 Environment:
     TOPSAILAI_SESSION_ID: The agent's session id, used to read its identity.
     TOPSAILAI_AGENT_NAME: Fallback identity when the session metadata is absent.
+    TOPSAILAI_TASK_ID: Present for a member agent; suppresses the notice.
     TOPSAILAI_WEIXIN_ALLOWED_USERS: The operator is its first entry.
     TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT: Optional explicit recipient override.
     TOPSAILAI_WEIXIN_STATE_DIR: Optional state directory override.
@@ -142,20 +148,8 @@ def resolve_identity_label() -> str:
     Returns:
         str: "manager", "member:<name>", or "unknown".
     """
-    session_id = (os.environ.get("TOPSAILAI_SESSION_ID") or "").strip()
-    if session_id:
-        meta_path = os.path.join(
-            os.path.expanduser("~"),
-            ".topsailai",
-            "workspace",
-            "task",
-            f"{session_id}.{os.getpid()}.session.meta",
-        )
-        try:
-            with open(meta_path, "r", encoding="utf-8") as handle:
-                meta = json.load(handle)
-        except (OSError, ValueError):
-            meta = {}
+    meta = _session_meta()
+    if meta:
         role = meta.get("agent_role")
         if role == "manager":
             return "manager"
@@ -168,6 +162,51 @@ def resolve_identity_label() -> str:
     if name:
         return name.replace("AIMember.", "")
     return UNKNOWN_LABEL
+
+
+def _session_meta() -> dict:
+    """Return this process's session metadata, or an empty dict when absent.
+
+    The Module runs in the agent process, so the metadata file is named with
+    this process id. A missing or unreadable file yields an empty dict rather
+    than an error, because an observation must never break the summary.
+
+    Returns:
+        dict: The decoded session metadata, or {} when unavailable.
+    """
+    session_id = (os.environ.get("TOPSAILAI_SESSION_ID") or "").strip()
+    if not session_id:
+        return {}
+    meta_path = os.path.join(
+        os.path.expanduser("~"),
+        ".topsailai",
+        "workspace",
+        "task",
+        f"{session_id}.{os.getpid()}.session.meta",
+    )
+    try:
+        with open(meta_path, "r", encoding="utf-8") as handle:
+            meta = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def is_member_agent() -> bool:
+    """Return whether this notice comes from a member agent, not the Manager.
+
+    ``TOPSAILAI_TASK_ID`` is the discriminator, the same one the final-answer
+    hook uses: TopsailAI sets it for a member and leaves it absent for the
+    Manager, and the session metadata records the same value. The environment is
+    read first because it is authoritative for this process; the metadata is the
+    fallback for a process whose environment was rebuilt.
+
+    Returns:
+        bool: True when a task id is present, meaning a member agent.
+    """
+    if (os.environ.get("TOPSAILAI_TASK_ID") or "").strip():
+        return True
+    return bool(str(_session_meta().get("task_id") or "").strip())
 
 
 def resolve_recipient() -> str:
@@ -349,6 +388,12 @@ def main(*, hook_context) -> dict:
         text = build_notice(payload)
         if not text:
             return {"sent": False, "reason": "not a summary point"}
+
+        if is_member_agent():
+            sys.stderr.write(
+                "[weixin-summary-notify] skipped: member agent summary is not sent\n"
+            )
+            return {"sent": False, "reason": "member agent"}
 
         recipient = resolve_recipient()
         if not recipient:
