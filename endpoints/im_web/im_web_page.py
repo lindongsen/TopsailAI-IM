@@ -8,8 +8,9 @@ The page is one self-contained document with no external asset: the channel has
 no login and no build step, so a page that fetched a script or a stylesheet from
 another origin would add a dependency and a leak for nothing.
 
-The page carries no user identity. It shows the conversation the way WeChat
-shows it, both the messages received from WeChat and the ones sent to it, plus
+The page carries no user identity. It shows the conversation with the sides
+reversed from WeChat: a message received from WeChat sits on the right and a
+message sent to it sits on the left, plus
 one text box that sends a message back and one file row that sends an image,
 video, or file. It never names a user id, because the channel has no user
 concept: the recipient is the single configured operator, resolved by the
@@ -65,8 +66,11 @@ PAGE_HTML = """<!DOCTYPE html>
     background: #8881;
     word-break: break-word;
   }
-  .message.outbound {
+  .message.inbound {
     align-self: flex-end;
+  }
+  .message.outbound {
+    align-self: flex-start;
     background: #3b82f633;
   }
   .message.undelivered {
@@ -486,7 +490,7 @@ PAGE_HTML = """<!DOCTYPE html>
       var outbound = message.direction === "out";
       var failed = message.delivery === "failed";
       var item = document.createElement("div");
-      item.className = outbound ? "message outbound" : "message";
+      item.className = outbound ? "message outbound" : "message inbound";
       if (failed) { item.className += " undelivered"; }
       var meta = document.createElement("span");
       meta.className = "meta";

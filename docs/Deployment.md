@@ -557,9 +557,10 @@ journalctl -u topsailai-weixin-im-web -f
 ```
 
 It binds `127.0.0.1:8787` by default and serves the page at `/`. The page shows
-the conversation the way WeChat shows it: the messages the bridge has received
-from WeChat and the messages the bridge sent to it, in one list ordered by
-arrival and each labelled with its direction, so a reply the agent sends to the
+the conversation with the sides reversed from WeChat: the messages the bridge
+has received from WeChat sit on the right and the messages the bridge sent to it
+sit on the left, in one list ordered by arrival and each labelled with its
+direction, so a reply the agent sends to the
 external WeChat user appears on the page too. The page also lets the operator
 type one message; that message enters the listener's own inbound intake and is
 mirrored to the configured WeChat conversation. The page renders Markdown in the

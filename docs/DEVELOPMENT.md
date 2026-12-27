@@ -236,7 +236,8 @@ through a parser that builds DOM nodes with `textContent` and never writes
 markup. The page mirrors both directions, so it reads `recent` with the opt-in
 `include_outbound` parameter: the bridge then merges the messages it received
 from WeChat with the ones it sent to it, in arrival order, each labelled with
-its direction. It also sets the second opt-in `include_meta`, so each message
+its direction. The page lays the two directions out reversed from WeChat: a
+received message sits on the right and a sent message on the left. It also sets the second opt-in `include_meta`, so each message
 carries its source, destination and delivery labels and the page can mark a
 message whose WeChat leg failed. The outbound
 records live in a second bounded buffer on `ListenerState`, written by the

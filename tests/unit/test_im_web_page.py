@@ -176,3 +176,16 @@ def test_page_marks_a_failed_wechat_delivery():
     assert 'message.delivery === "failed"' in document
     assert "WeChat delivery failed" in document
     assert "undelivered" in document
+
+
+def test_page_reverses_the_message_sides():
+    """A received message sits on the right and a sent message on the left."""
+    document = im_web_page.render_page()
+
+    inbound = re.search(r"\.message\.inbound\s*\{([^}]*)\}", document)
+    outbound = re.search(r"\.message\.outbound\s*\{([^}]*)\}", document)
+    assert inbound is not None, "the page must style the inbound side"
+    assert outbound is not None, "the page must style the outbound side"
+    assert "align-self: flex-end" in inbound.group(1)
+    assert "align-self: flex-start" in outbound.group(1)
+    assert 'outbound ? "message outbound" : "message inbound"' in document
