@@ -258,3 +258,49 @@ def test_recent_with_outbound_zero_limit_returns_nothing():
     shared.add_outbound(state.RecentMessage("user-a", "out-1", "text", 1))
 
     assert shared.recent(0, include_outbound=True) == []
+
+
+def test_recent_meta_is_opt_in_and_names_source_and_destination():
+    """The provenance labels appear only when the caller asks for them."""
+    shared = state.ListenerState()
+    shared.add_recent(
+        state.RecentMessage(
+            "user-a",
+            "in-1",
+            "text",
+            1,
+            source="user_wechat",
+            destination="agent",
+            delivery="sent",
+        )
+    )
+
+    plain = shared.recent(10)
+    assert plain == [
+        {"user_id": "user-a", "text": "in-1", "kind": "text", "timestamp_ms": 1}
+    ]
+
+    labelled = shared.recent(10, include_meta=True)
+    assert labelled == [
+        {
+            "user_id": "user-a",
+            "text": "in-1",
+            "kind": "text",
+            "timestamp_ms": 1,
+            "source": "user_wechat",
+            "destination": "agent",
+            "delivery": "sent",
+        }
+    ]
+
+
+def test_recent_meta_defaults_describe_an_agent_bound_message():
+    """A message built without provenance still names the agent as target."""
+    shared = state.ListenerState()
+    shared.add_recent(state.RecentMessage("user-a", "in-1", "text", 1))
+
+    labelled = shared.recent(10, include_meta=True)
+
+    assert labelled[0]["source"] == ""
+    assert labelled[0]["destination"] == "agent"
+    assert labelled[0]["delivery"] == "sent"

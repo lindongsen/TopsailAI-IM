@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from reply_cache import DIRECTION_WECHAT, ReplyCache, ReplyCacheSet
+from im_bridge import DELIVERY_SENT, DESTINATION_AGENT
 
 MAX_RECENT_MESSAGES = 200
 MAX_CONTEXT_TOKENS = 200
@@ -48,16 +49,27 @@ class RecentMessage:
     # two directions carry timestamps from different clocks, so this counter is
     # what orders the merged view.
     seq: int = 0
+    # Provenance and destination of the message, as the im_bridge bus records
+    # them. They sit after `seq` so every existing positional construction keeps
+    # its meaning, and they are opt-in on the read for the same reason the
+    # direction is: the documented inbound-only shape must not grow a key.
+    source: str = ""
+    destination: str = DESTINATION_AGENT
+    delivery: str = DELIVERY_SENT
 
-    def as_dict(self, with_direction: bool = False) -> dict[str, Any]:
+    def as_dict(
+        self, with_direction: bool = False, with_meta: bool = False
+    ) -> dict[str, Any]:
         """Return the JSON-ready form consumed by the tool.
 
         The direction is opt-in: the inbound-only read keeps its documented
         shape, so a caller that never asked for the outbound half sees no new
-        key.
+        key. The provenance fields are opt-in for the same reason.
 
         Args:
             with_direction (bool): Whether to include the direction label.
+            with_meta (bool): Whether to include the source, destination and
+                delivery labels.
 
         Returns:
             dict[str, Any]: The message fields expected by the tool module.
@@ -70,6 +82,10 @@ class RecentMessage:
         }
         if with_direction:
             payload["direction"] = self.direction
+        if with_meta:
+            payload["source"] = self.source
+            payload["destination"] = self.destination
+            payload["delivery"] = self.delivery
         return payload
 
 
@@ -319,7 +335,10 @@ class ListenerState:
             self._outbound.append(message)
 
     def recent(
-        self, limit: int, include_outbound: bool = False
+        self,
+        limit: int,
+        include_outbound: bool = False,
+        include_meta: bool = False,
     ) -> list[dict[str, Any]]:
         """Return the newest messages, oldest first.
 
@@ -327,6 +346,8 @@ class ListenerState:
             limit (int): Maximum number of messages to return.
             include_outbound (bool): Whether to merge the outbound buffer into
                 the result and label each message with its direction.
+            include_meta (bool): Whether to label each message with its source,
+                destination and delivery outcome.
 
         Returns:
             list[dict[str, Any]]: The selected messages in JSON-ready form.
@@ -341,7 +362,9 @@ class ListenerState:
             else:
                 selected = list(self._recent)[-limit:]
         return [
-            message.as_dict(with_direction=include_outbound)
+            message.as_dict(
+                with_direction=include_outbound, with_meta=include_meta
+            )
             for message in selected
         ]
 

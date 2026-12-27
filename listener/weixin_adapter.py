@@ -118,6 +118,10 @@ class InboundMessage:
     kind: str
     timestamp_ms: int
     context_token: str
+    # The endpoint that produced this message. Empty means the real WeChat
+    # transport, which the listener attributes to `user_wechat`; a synthetic
+    # message names its own source so the record can tell them apart.
+    source: str = ""
 
 
 @dataclass
