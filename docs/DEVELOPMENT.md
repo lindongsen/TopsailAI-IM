@@ -217,6 +217,22 @@ whole process group, so a wrapper's real work cannot survive as an orphan.
 The allowlist is checked before dispatch. If it ran after, any stranger who
 found the bot could run a destructive command against a live session.
 
+### A destination is a registered endpoint name, not a fixed value set
+
+`im_bridge` routes a message by the name of a registered endpoint
+(`im_bridge/im_bridge.py:204` `resolve`). The destination is not a closed list:
+`resolve` splits the value on commas, trims each name, defaults an empty value
+to `agent`, and looks each name up in the endpoint registry; an unregistered
+name raises `UnknownDestination` and nothing is delivered. Several names are
+delivered in the named order, and there is no collective name that expands to
+several endpoints. The listener registers two endpoints — `agent`
+(`endpoints/agent/agent_endpoint.py:21`) and `user_wechat`
+(`endpoints/weixin/user_wechat_endpoint.py:17`) — at
+`listener/weixin_listener.py:319-320`. The local im_web page is not a registered
+destination endpoint: it reads the conversation through `recent` with
+`include_outbound` instead of receiving a bus delivery, and `im_web` appears in
+the source as a message source (`endpoints/im_web/im_web_bridge.py:41`).
+
 ### The im_web channel is a bridge client, not a second listener
 
 The im_web channel lives in `endpoints/im_web/` and runs as its own process beside the listener.

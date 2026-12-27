@@ -41,6 +41,21 @@ A request is `{"action": "<name>", ...}`. A reply is `{"ok": true, ...}` or
 `listener/bridge_server.py:246-269`; an unknown action answers
 `unknown action: '<name>'`.
 
+## The im_bridge destination vocabulary
+
+`im_bridge` is the message bus behind the socket actions. A message carries a
+`source` (who produced it) and a `destination` (which endpoint it is addressed
+to). The source vocabulary is closed: `user_wechat`, `im_web`, `scheduler`,
+`hook`, `agent`. The destination is not a fixed list — it is the name of a
+registered endpoint (`im_bridge/im_bridge.py:204` `resolve`), and several names
+may be given separated by commas, delivered in the named order. An empty
+destination defaults to `agent`; an unregistered name is refused with
+`UnknownDestination`. There is no collective name that expands to several
+endpoints. The listener registers two endpoints, `agent` and `user_wechat`
+(`listener/weixin_listener.py:319-320`); the local im_web page is not a
+registered destination endpoint, because it reads the conversation through
+`recent` with `include_outbound` instead of receiving a bus delivery.
+
 ## The three delivery paths
 
 These are the three actions that move a message rather than report state. They

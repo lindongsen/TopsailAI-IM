@@ -413,11 +413,17 @@ record, so a reader of the conversation can tell where each message came from.
 
 Routing: a message names a destination, or names none. A message that names no
 destination goes to the agent, which is the default and keeps every existing
-caller working unchanged. A message that names a destination goes to that
-destination, which may be the agent or one or more endpoints. A destination that
-is not registered is refused and nothing is delivered, because a message
-delivered to a guessed destination is worse than a refused one. Routing is by
-endpoint identity, never by a substring of the message text.
+caller working unchanged. A destination is the name of a registered endpoint, or
+several registered names separated by commas, and the message is delivered to
+each named endpoint in the named order. The vocabulary is therefore the endpoint
+registry rather than a fixed list, and there is no collective name that expands
+to several endpoints: a caller that wants more than one names each one. The
+listener registers two endpoints, `agent` and `user_wechat`; the local im_web
+page is not a registered destination endpoint, because it reads the conversation
+through `recent` with `include_outbound` instead of receiving a bus delivery. A
+destination that is not registered is refused and nothing is delivered, because
+a message delivered to a guessed destination is worse than a refused one.
+Routing is by endpoint identity, never by a substring of the message text.
 
 Delivery channels are independent: sending to the external WeChat user and
 sending to the im_web page are two separate delivery channels, not one channel
@@ -433,8 +439,9 @@ the store is not tied to one database. SQLite is the default and needs no setup;
 PostgreSQL and any other database the ORM supports are reached by changing the
 store URL, which is configuration. The schema is portable — no dialect-specific
 column type — and it makes provenance and destination unambiguous: `source` names
-the endpoint that produced the message, `destination` names the endpoint the
-message was addressed to, and `delivery` names the outcome of the delivery
+the endpoint that produced the message, `destination` names the registered
+endpoint or comma-separated endpoints the message was addressed to, and
+`delivery` names the outcome of the delivery
 (`sent` or `failed`). A message is persisted before delivery is attempted, so a
 failed delivery is still attributable and still visible. Retention is
 configurable: a message older than the configured retention period is pruned, and

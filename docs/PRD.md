@@ -290,7 +290,7 @@ Must have.
 - Given the marker is present, then the listener never attempts a WeChat login, because a second QR login would evict the session held by the primary host.
 - Given a message arrives from any endpoint, then the recorded message carries the source identifier of the endpoint that produced it, so a reader can tell a message from the user's WeChat, the im_web page, a scheduled task, a script-triggered hook, or the agent's own hook.
 - Given a message names no destination, then the bridge routes it to the agent, so every existing caller keeps working unchanged.
-- Given a message names an endpoint destination, then the bridge delivers it to that endpoint, and a message may name the agent or one or more endpoints.
+- Given a message names a destination, then the bridge delivers it to the registered endpoint of that name, and a message that names several endpoints separated by commas is delivered to each of them in the named order; there is no collective name that expands to several endpoints, and the listener registers `agent` and `user_wechat` while the local im_web page reads the conversation through `recent` rather than receiving a bus delivery.
 - Given a message names a destination that is not registered, then the bridge refuses it and delivers nothing, because a message delivered to a guessed destination is worse than a refused one.
 - Given a new endpoint type is added, then it is registered with the bridge and routing reaches it without a change to the routing core.
 - Given an endpoint type is added or changed, then its code lives in its own folder and the change needs no edit to another endpoint's folder or to the routing core, because shared code and shared scripts are reused rather than copied.
