@@ -67,6 +67,7 @@ One marker file decides whether the listener connects to external WeChat at star
 - Let the bridge deliver a resident state-change notification channel that survives restarts and does not depend on a terminal session, replacing the interactive `agent-cluster-cli watch -t` command which cannot run unattended.
 - Let an operator at the machine see the WeChat conversation, send a message, and send an image, video, or file from a local im_web page, with no user identity and no second intake path into the agent, and read the message content as rendered Markdown.
 - Let one marker file decide whether the listener connects to external WeChat at startup, so the same unit can run as an agent-only service without a second systemd unit, while the failover component keeps deciding which host runs the unit.
+- Let `im_bridge` act as the message bus between endpoints and the agent: every message carries the source endpoint that produced it, and the bridge routes a message to the agent or to one or more endpoints, so a new endpoint type is a registration rather than a change to the core.
 
 ## Non-goals
 
@@ -96,6 +97,7 @@ As the WeChat bot owner, I want accepted messages to operate one headless Topsai
 | PRD-M06 | Resident cluster state watcher for WeChat notifications | In progress | listener |
 | PRD-M07 | Local im_web channel mirroring the WeChat conversation | In progress | im_web |
 | PRD-M08 | Connect marker gate for the WeChat connection | In progress | listener |
+| PRD-M09 | im_bridge message bus: endpoints, message source, and routing | In progress | listener |
 
 ## Priority
 
@@ -285,4 +287,14 @@ Must have.
 - Given the connect marker is unreadable, then the listener logs the problem and connects anyway, because the gate fails open.
 - Given `TOPSAILAI_WEIXIN_CONNECT_MARKER=0`, then the marker file is ignored entirely and the listener always connects.
 - Given the marker is present, then the listener never attempts a WeChat login, because a second QR login would evict the session held by the primary host.
-- Contract impact: S-01 defines latest-session exclusivity, inbound content translation and quote diagnostics; S-02 defines the mid-turn reply boundary; S-03 defines the Agent Cluster CLI argv command boundary; S-04 defines the persistent interactive REPL boundary that `/ac` uses; S-09 defines the local im_web channel boundary; S-10 defines the connect marker boundary.
+- Given a message arrives from any endpoint, then the recorded message carries the source identifier of the endpoint that produced it, so a reader can tell a message from the user's WeChat, the im_web page, a scheduled task, a script-triggered hook, or the agent's own hook.
+- Given a message names no destination, then the bridge routes it to the agent, so every existing caller keeps working unchanged.
+- Given a message names an endpoint destination, then the bridge delivers it to that endpoint, and a message may name the agent or one or more endpoints.
+- Given a message names a destination that is not registered, then the bridge refuses it and delivers nothing, because a message delivered to a guessed destination is worse than a refused one.
+- Given a new endpoint type is added, then it is registered with the bridge and routing reaches it without a change to the routing core.
+- Given the agent sends a message through its hook, then the message carries source `agent`, because the agent is itself an endpoint.
+- Given a message names no source, then the bridge attributes it to the endpoint that delivered it and never leaves it unattributed.
+- Given the WeChat leg of a reply fails while im_web is connected, then the message still reaches im_web, because sending to the external WeChat user and sending to the im_web page are two independent delivery channels.
+- Given a message is accepted by the bridge, then it is persisted through an ORM store that works with SQLite by default and with PostgreSQL or another database by changing the store URL, and the stored record names both the source endpoint and the destination endpoint.
+- Given a stored message is older than the configured retention period, then it is pruned, and a non-positive retention falls back to the default so the store cannot grow without bound.
+- Contract impact: S-01 defines latest-session exclusivity, inbound content translation and quote diagnostics; S-02 defines the mid-turn reply boundary; S-03 defines the Agent Cluster CLI argv command boundary; S-04 defines the persistent interactive REPL boundary that `/ac` uses; S-09 defines the local im_web channel boundary; S-10 defines the connect marker boundary; S-11 defines the im_bridge message bus boundary, the source vocabulary, and the routing rule.

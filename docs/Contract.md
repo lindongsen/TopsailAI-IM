@@ -28,6 +28,7 @@ This document defines the boundary between the WeChat iLink bridge and TopsailAI
 | S-08 | WeChat iLink bridge | Local machine kernel counters | Bridge to local host | WeChat bridge |
 | S-09 | Local im_web channel | WeChat iLink bridge | im_web channel to bridge | WeChat bridge |
 | S-10 | Operator or failover component | WeChat iLink bridge | Marker file to listener | WeChat bridge |
+| S-11 | Any endpoint | im_bridge message bus | Endpoint to bridge, bridge to destination | im_bridge |
 
 ## S-01 TopsailAI CLI boundary
 
@@ -382,6 +383,88 @@ Exchanged semantics: file present means do not connect — the listener skips lo
 Ownership: the operator or the failover component owns the marker file. The listener owns reading it, enforcing the gate before any WeChat login, and reporting the marker path in its startup log.
 
 Forbidden crossings: the listener MUST NOT write or delete the marker, and a marker-closed listener MUST NOT attempt a WeChat login, because a second QR login would evict the session held by the primary host.
+
+## S-11 im_bridge message bus boundary
+
+The repository is no longer only a WeChat bridge. `im_bridge` is the core module
+that links an **endpoint** to the agent, and it is a message bus: it receives a
+message, decides where the message goes, and delivers it. An endpoint is any
+party that can send or receive a message — an external user's WeChat, the local
+im_web page, a scheduled task, a script-triggered hook, or the agent's own hook.
+The agent is itself an endpoint: it sends messages through its hook.
+
+Direction: endpoint to bridge, then bridge to the destination. The bridge is the
+only router; an endpoint never addresses another endpoint directly.
+
+Transport class: the existing JSON-line protocol over the bridge Unix socket,
+through the shared client in `plugin_weixin/weixin_bridge.py`. The bus adds no
+bridge action: the dispatch table stays at eleven actions, because it is pinned
+by the skill document guard, and the bus is a routing layer behind the existing
+actions rather than a new surface.
+
+Exchanged semantics: every message carries a **source identifier** naming the
+endpoint that produced it. The vocabulary is closed and small — `user_wechat`
+(a message from the external user's WeChat), `im_web` (the local page),
+`scheduler` (a scheduled task), `hook` (a script-triggered hook), and `agent`
+(the agent's own hook). A message that names no source is attributed to the
+endpoint that delivered it, never left unattributed, because an unattributed
+message cannot be routed or diagnosed. The source is carried on the message
+record, so a reader of the conversation can tell where each message came from.
+
+Routing: a message names a destination, or names none. A message that names no
+destination goes to the agent, which is the default and keeps every existing
+caller working unchanged. A message that names a destination goes to that
+destination, which may be the agent or one or more endpoints. A destination that
+is not registered is refused and nothing is delivered, because a message
+delivered to a guessed destination is worse than a refused one. Routing is by
+endpoint identity, never by a substring of the message text.
+
+Delivery channels are independent: sending to the external WeChat user and
+sending to the im_web page are two separate delivery channels, not one channel
+with two recipients. A failure on one channel MUST NOT suppress the other: when
+the WeChat leg fails, a message still reaches im_web as long as im_web is
+connected, and the record states which channel received the message and which
+channel failed. Each channel owns its own retry queue, its own bound and its own
+dedupe record, so a failure on one never evicts, replays or dedupes a message of
+the other.
+
+Persistence: the bridge persists every message it accepts through an **ORM**, so
+the store is not tied to one database. SQLite is the default and needs no setup;
+PostgreSQL and any other database the ORM supports are reached by changing the
+store URL, which is configuration. The schema is portable — no dialect-specific
+column type — and it makes provenance and destination unambiguous: `source` names
+the endpoint that produced the message, `destination` names the endpoint the
+message was addressed to, and `delivery` names the outcome of the delivery
+(`sent` or `failed`). A message is persisted before delivery is attempted, so a
+failed delivery is still attributable and still visible. Retention is
+configurable: a message older than the configured retention period is pruned, and
+a non-positive retention falls back to the default so the table can never grow
+without bound. A store that cannot be opened is logged and treated as absent
+rather than as a reason to stop the listener or to claim a successful send,
+because persistence is an observation of the conversation, not a delivery
+guarantee.
+
+Extensibility: adding an endpoint type is registering one endpoint, not editing
+the core. The core owns the source vocabulary, the endpoint registry, the
+routing decision, and the delivery call; an endpoint owns its own transport and
+its own translation. A new endpoint therefore adds a module and a registration
+and changes no routing code, which is the whole point of the refactor.
+
+Error behavior: an unregistered destination, a missing source, or a failed
+delivery is reported to the caller and never reported as success. A delivery
+failure leaves the message with its source intact, so a retry is attributable.
+
+Ownership: the bridge owns the source vocabulary, the endpoint registry, the
+routing decision, the delivery call, and the message store. An endpoint owns its
+transport, its identity, and its translation between its own wire format and a
+bridge message. The agent owns its turn lifecycle, as S-01 already states.
+
+Forbidden crossings: an endpoint MUST NOT address another endpoint directly, MUST
+NOT route by message text, and MUST NOT invent a source identifier outside the
+vocabulary. The bus MUST NOT deliver to an unregistered destination, and MUST NOT
+let a new endpoint type require a change to the routing core. A channel MUST NOT
+suppress another channel's delivery, and the store MUST NOT be read or written
+by an endpoint directly.
 
 ## Ownership and invariants
 
