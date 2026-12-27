@@ -146,3 +146,58 @@ def test_bridge_message_defaults():
     assert message.direction == im_bridge.DIRECTION_IN
     assert message.delivery == im_bridge.DELIVERY_SENT
     assert message.kind == "text"
+
+
+class RecordingStore:
+    """A store double that records what the bus persisted."""
+
+    def __init__(self):
+        self.rows = []
+        self.updates = []
+
+    def record_id(self, message, now_ms=None):
+        self.rows.append(message)
+        return len(self.rows)
+
+    def mark_delivery(self, row_id, delivery):
+        self.updates.append((row_id, delivery))
+        return True
+
+
+def test_record_returns_none_without_a_store():
+    bus = im_bridge.ImBridge()
+    message = im_bridge.BridgeMessage(source="hook", text="hi")
+    assert bus.record(message) is None
+    bus.mark_delivery(None, im_bridge.DELIVERY_SENT)
+
+
+def test_record_persists_the_message_with_the_named_delivery():
+    store = RecordingStore()
+    bus = im_bridge.ImBridge(store=store)
+    message = im_bridge.BridgeMessage(source="hook", text="hi")
+    row_id = bus.record(message, delivery=im_bridge.DELIVERY_PENDING)
+    assert row_id == 1
+    assert store.rows[0].delivery == im_bridge.DELIVERY_PENDING
+    assert store.rows[0].text == "hi"
+
+
+def test_dispatch_persists_before_delivery_and_marks_the_outcome():
+    store = RecordingStore()
+    bus = im_bridge.ImBridge(store=store)
+    agent = RecordingEndpoint("agent")
+    bus.register(agent)
+    message = im_bridge.BridgeMessage(source="user_wechat", text="hello")
+    result = asyncio.run(bus.dispatch(message))
+    assert result.ok
+    assert store.rows[0].delivery == im_bridge.DELIVERY_PENDING
+    assert store.updates == [(1, im_bridge.DELIVERY_SENT)]
+
+
+def test_dispatch_marks_a_failed_delivery_on_the_same_row():
+    store = RecordingStore()
+    bus = im_bridge.ImBridge(store=store)
+    bus.register(RecordingEndpoint("agent", fail=True))
+    message = im_bridge.BridgeMessage(source="user_wechat", text="hello")
+    result = asyncio.run(bus.dispatch(message))
+    assert not result.ok
+    assert store.updates == [(1, im_bridge.DELIVERY_FAILED)]

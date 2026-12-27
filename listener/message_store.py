@@ -188,29 +188,69 @@ class MessageStore:
         Returns:
             bool: True when the row was written.
         """
+        return self.record_id(message, now_ms=now_ms) is not None
+
+    def record_id(self, message: BridgeMessage, now_ms: int | None = None) -> int | None:
+        """Persist one message and return its row id.
+
+        The id lets the caller write the delivery outcome on the same row after
+        the delivery is attempted, so a message is persisted before delivery and
+        still names its outcome afterwards.
+
+        Args:
+            message (BridgeMessage): The message to persist.
+            now_ms (int | None): The current time in milliseconds, or None.
+
+        Returns:
+            int | None: The new row id, or None when the row was not written.
+        """
         if self._session_factory is None:
-            return False
+            return None
         moment = self._now_ms() if now_ms is None else now_ms
         try:
             with self._session_factory() as session:
-                session.add(
-                    BridgeMessageRow(
-                        source=message.source,
-                        destination=message.destination,
-                        user_id=message.user_id,
-                        text=message.text,
-                        kind=message.kind,
-                        timestamp_ms=message.timestamp_ms,
-                        direction=message.direction,
-                        delivery=message.delivery,
-                        created_at_ms=moment,
-                    )
+                row = BridgeMessageRow(
+                    source=message.source,
+                    destination=message.destination,
+                    user_id=message.user_id,
+                    text=message.text,
+                    kind=message.kind,
+                    timestamp_ms=message.timestamp_ms,
+                    direction=message.direction,
+                    delivery=message.delivery,
+                    created_at_ms=moment,
                 )
+                session.add(row)
                 session.commit()
+                row_id = int(row.id)
         except Exception as error:
             self._log(f"message store write failed: {type(error).__name__}: {error}")
-            return False
+            return None
         self.prune(now_ms=moment)
+        return row_id
+
+    def mark_delivery(self, row_id: int, delivery: str) -> bool:
+        """Record the delivery outcome of one persisted message.
+
+        Args:
+            row_id (int): The row id returned by `record_id`.
+            delivery (str): The outcome label, `sent` or `failed`.
+
+        Returns:
+            bool: True when the row was updated.
+        """
+        if self._session_factory is None:
+            return False
+        try:
+            with self._session_factory() as session:
+                row = session.get(BridgeMessageRow, row_id)
+                if row is None:
+                    return False
+                row.delivery = delivery
+                session.commit()
+        except Exception as error:
+            self._log(f"message store update failed: {type(error).__name__}: {error}")
+            return False
         return True
 
     def prune(self, now_ms: int | None = None) -> int:

@@ -52,14 +52,19 @@ from inbound_validation import (
 from instance_lock import InstanceLock
 from endpoints import AgentEndpoint, QueueFull, UserWechatEndpoint
 from im_bridge import (
+    DELIVERY_FAILED,
+    DELIVERY_SENT,
     DESTINATION_AGENT,
     DIRECTION_IN,
+    DIRECTION_OUT,
+    SOURCE_AGENT,
     SOURCE_HOOK,
     SOURCE_USER_WECHAT,
     BridgeMessage,
     ImBridge,
 )
 from message_index import MessageIndex
+from message_store import MessageStore, default_store_url
 from progress import ProgressReporter, format_stage
 from reply_cache import (
     DIRECTION_WECHAT,
@@ -288,12 +293,22 @@ class Listener:
         self._queue_max = config.queue_max
         self._worker = None
         self._delivering_user = ""
+        # The ORM message store: the bus persists every message it carries so an
+        # operator can answer, after the fact, where a message came from and
+        # where it went. The store is an observation, never a delivery
+        # guarantee, so a store that cannot be opened is logged and treated as
+        # absent instead of stopping the listener.
+        self._message_store = MessageStore(
+            url=config.message_store_url or default_store_url(config.state_dir),
+            log=log.write,
+            retention_days=config.message_retention_days,
+        )
         # The message bus: the core that owns where a message came from and
         # where it goes. The listener registers the two endpoints it owns — the
         # agent, which receives every inbound message into the delivery queue,
         # and the external WeChat user, which receives a reply over the
         # conversation — so routing reaches them without editing the bus.
-        self._bridge_bus = ImBridge(log=log.write)
+        self._bridge_bus = ImBridge(log=log.write, store=self._message_store)
         self._bridge_bus.register(AgentEndpoint(self._enqueue_agent_message))
         self._bridge_bus.register(UserWechatEndpoint(self._send_text))
 
@@ -458,6 +473,9 @@ class Listener:
                 await self._progress.stop()
                 await self._bridge.stop()
                 self._release_agent()
+                store = getattr(self, "_message_store", None)
+                if store is not None:
+                    store.close()
         finally:
             lock.release()
             self._log.write("listener stopped")
@@ -977,6 +995,7 @@ class Listener:
                 source=message.source or SOURCE_USER_WECHAT,
             )
         )
+        self._record_inbound(message)
         self._log.write(
             f"answered command from {message.user_id}: {message.text.split()[0]}"
         )
@@ -1088,6 +1107,7 @@ class Listener:
                 timestamp_ms=_now_ms(),
             )
         )
+        self._record_outbound(user_id, text, "text")
 
     def _require_wechat_connection(self) -> None:
         """Refuse an outbound send while the connect marker is present.
@@ -1164,6 +1184,61 @@ class Listener:
                 text=f"[{kind} message]",
                 kind=kind,
                 timestamp_ms=_now_ms(),
+            )
+        )
+        self._record_outbound(user_id, f"[{kind} message]", kind)
+
+    def _record_inbound(self, message: InboundMessage) -> None:
+        """Persist one inbound message that never reached the bus.
+
+        A handled command is answered without an agent turn, so it never passes
+        through `dispatch`; it is recorded here so the store still answers where
+        the message came from. A listener built without a bus records nothing.
+
+        Args:
+            message (InboundMessage): The inbound message that was handled.
+        """
+        bus = getattr(self, "_bridge_bus", None)
+        if bus is None:
+            return
+        bus.record(
+            BridgeMessage(
+                source=message.source or SOURCE_USER_WECHAT,
+                text=message.text,
+                user_id=message.user_id,
+                kind=message.kind,
+                timestamp_ms=message.timestamp_ms,
+                destination=DESTINATION_AGENT,
+                direction=DIRECTION_IN,
+                delivery=DELIVERY_SENT,
+            )
+        )
+
+    def _record_outbound(self, user_id: str, text: str, kind: str) -> None:
+        """Persist one outbound message the listener sent to WeChat.
+
+        The bus owns the store, so the listener asks the bus to record the
+        message rather than writing the store directly. A listener built without
+        a bus records nothing, which keeps the test doubles working.
+
+        Args:
+            user_id (str): The WeChat user the message was sent to.
+            text (str): The message text.
+            kind (str): The message kind.
+        """
+        bus = getattr(self, "_bridge_bus", None)
+        if bus is None:
+            return
+        bus.record(
+            BridgeMessage(
+                source=SOURCE_AGENT,
+                text=text,
+                user_id=user_id,
+                kind=kind,
+                timestamp_ms=_now_ms(),
+                destination=SOURCE_USER_WECHAT,
+                direction=DIRECTION_OUT,
+                delivery=DELIVERY_SENT,
             )
         )
 

@@ -28,7 +28,7 @@ is connected. `dispatch` therefore attempts every resolved endpoint and reports
 the outcome per endpoint instead of stopping at the first failure.
 '''
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 # The closed source vocabulary. A message names the endpoint that produced it,
@@ -162,14 +162,19 @@ class UnknownDestination(Exception):
 class ImBridge:
     """The message bus: an endpoint registry plus the routing decision."""
 
-    def __init__(self, log=None) -> None:
+    def __init__(self, log=None, store=None) -> None:
         """Create an empty bus.
 
         Args:
             log: Callable sink receiving one diagnostic line, or None.
+            store: The message store that persists every message the bus
+                carries, or None when persistence is unavailable. The store is
+                an observation, never a delivery guarantee, so a missing store
+                never blocks a delivery.
         """
         self._endpoints: dict[str, Endpoint] = {}
         self._log = log or (lambda message: None)
+        self._store = store
 
     def register(self, endpoint: Endpoint) -> None:
         """Register one endpoint under its own name.
@@ -225,11 +230,43 @@ class ImBridge:
             )
         return [self._endpoints[name] for name in names]
 
+    def record(self, message: BridgeMessage, delivery: str | None = None) -> int | None:
+        """Persist one message the bus carried.
+
+        The store is an observation, never a delivery guarantee, so a missing or
+        failing store returns None and never raises.
+
+        Args:
+            message (BridgeMessage): The message to persist.
+            delivery (str | None): The outcome label to store, or None to keep
+                the label the message already carries.
+
+        Returns:
+            int | None: The row id, or None when the message was not persisted.
+        """
+        if self._store is None:
+            return None
+        stored = message if delivery is None else replace(message, delivery=delivery)
+        return self._store.record_id(stored)
+
+    def mark_delivery(self, row_id: int | None, delivery: str) -> None:
+        """Write the delivery outcome of one persisted message.
+
+        Args:
+            row_id (int | None): The row id returned by `record`, or None.
+            delivery (str): The outcome label, `sent` or `failed`.
+        """
+        if row_id is None or self._store is None:
+            return
+        self._store.mark_delivery(row_id, delivery)
+
     async def dispatch(self, message: BridgeMessage) -> DispatchResult:
         """Deliver one message to every endpoint its destination names.
 
         Every resolved endpoint is attempted even when an earlier one fails, so
-        one channel's failure never suppresses another.
+        one channel's failure never suppresses another. The message is persisted
+        before delivery is attempted, so a failed delivery is still attributable
+        and still visible, and the outcome is written on the same row afterwards.
 
         Args:
             message (BridgeMessage): The message to deliver.
@@ -243,6 +280,7 @@ class ImBridge:
                 nothing is delivered.
         """
         endpoints = self.resolve(message.destination)
+        row_id = self.record(message, delivery=DELIVERY_PENDING)
         delivered: list[str] = []
         failed: dict[str, str] = {}
         for endpoint in endpoints:
@@ -254,4 +292,5 @@ class ImBridge:
                 self._log(f"delivery to {endpoint.name} failed: {reason}")
                 continue
             delivered.append(endpoint.name)
+        self.mark_delivery(row_id, DELIVERY_FAILED if failed else DELIVERY_SENT)
         return DispatchResult(delivered=tuple(delivered), failed=failed)

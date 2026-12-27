@@ -125,3 +125,39 @@ def test_a_write_failure_is_logged_and_does_not_raise(tmp_path):
     assert store.record(_message()) is False
     assert store.prune() == 0
     store.close()
+
+
+def test_record_id_returns_the_row_id(tmp_path):
+    store = _store(tmp_path)
+    row_id = store.record_id(_message(text="first"), now_ms=1000)
+    assert isinstance(row_id, int)
+    assert store.record_id(_message(text="second"), now_ms=1001) != row_id
+    store.close()
+
+
+def test_record_id_returns_none_when_the_store_is_unavailable(tmp_path):
+    store = message_store.MessageStore(url="sqlite:////proc/definitely/not/writable.db")
+    assert store.record_id(_message()) is None
+    store.close()
+
+
+def test_mark_delivery_writes_the_outcome_on_the_same_row(tmp_path):
+    store = _store(tmp_path)
+    row_id = store.record_id(_message(delivery=im_bridge.DELIVERY_PENDING), now_ms=1000)
+    assert store.mark_delivery(row_id, im_bridge.DELIVERY_FAILED) is True
+    rows = store.recent(limit=10)
+    assert len(rows) == 1
+    assert rows[0].delivery == im_bridge.DELIVERY_FAILED
+    store.close()
+
+
+def test_mark_delivery_returns_false_for_an_unknown_row(tmp_path):
+    store = _store(tmp_path)
+    assert store.mark_delivery(9999, im_bridge.DELIVERY_SENT) is False
+    store.close()
+
+
+def test_mark_delivery_returns_false_when_the_store_is_unavailable(tmp_path):
+    store = message_store.MessageStore(url="sqlite:////proc/definitely/not/writable.db")
+    assert store.mark_delivery(1, im_bridge.DELIVERY_SENT) is False
+    store.close()

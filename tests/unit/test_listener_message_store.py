@@ -1,0 +1,149 @@
+'''
+Author: DawsonLin
+Email: lin_dongsen@126.com
+Created: 2026-12-27
+Purpose: Unit tests for the listener recording every message in the ORM store.
+
+The store is an observation, never a delivery guarantee: a message is persisted
+before delivery is attempted, so a failed delivery is still attributable and
+still visible, and a store that cannot be opened never stops the listener.
+'''
+
+import asyncio
+
+import config as listener_config
+import im_bridge
+from rotating_log import RotatingLog
+from weixin_adapter import InboundMessage
+from weixin_listener import Listener
+
+SENDER = "human-user@im.wechat"
+NOW = 1_795_582_800_000
+
+
+class RecordingSupervisor:
+    """Stand-in agent client that records delivery instead of writing a FIFO."""
+
+    def __init__(self) -> None:
+        """Create an empty recorder."""
+        self.delivered = []
+        self.stopped = False
+        self._progress = None
+
+    def set_progress(self, progress) -> None:
+        """Accept the listener's stage reporter."""
+        self._progress = progress
+
+    async def deliver(self, text: str) -> bool:
+        """Record one delivery."""
+        self.delivered.append(text)
+        return True
+
+    def stop(self) -> None:
+        """Record that the listener released the agent."""
+        self.stopped = True
+
+    async def observe_status(self) -> tuple:
+        """Report no recorded session, so `/status` stays local."""
+        return [], "", ""
+
+    async def observe_session_detail(self, session_id: str) -> tuple:
+        """Report no stopped-session document."""
+        return None, ""
+
+
+def _listener(tmp_path, allowed_users=()) -> Listener:
+    """Build a listener that never binds a socket or polls WeChat."""
+    resolved = listener_config.ListenerConfig(
+        state_dir=str(tmp_path),
+        socket_path=str(tmp_path / "bridge.sock"),
+        token_path=str(tmp_path / "credentials.json"),
+        log_path=str(tmp_path / "listener.log"),
+        log_max_bytes=1024 * 1024,
+        log_backups=2,
+        allowed_users=allowed_users,
+        base_url="",
+    )
+    log = RotatingLog(resolved.log_path, resolved.log_max_bytes, resolved.log_backups)
+    listener = Listener(resolved, log, RecordingSupervisor())
+    listener.sent = []
+
+    async def record_send(user_id: str, context_token: str, text: str) -> None:
+        listener.sent.append((user_id, text))
+
+    listener._adapter.send_text = record_send
+    return listener
+
+
+def _inbound(text: str, user_id: str = SENDER) -> InboundMessage:
+    """Build one inbound message."""
+    return InboundMessage(
+        user_id=user_id,
+        text=text,
+        kind="text",
+        timestamp_ms=NOW,
+        context_token="ctx-1",
+    )
+
+
+def test_the_listener_builds_a_store_from_the_configured_url(tmp_path):
+    """The store must be built from the resolved configuration."""
+    listener = _listener(tmp_path)
+    assert listener._message_store.available
+    listener._message_store.close()
+
+
+def test_an_inbound_message_is_persisted_with_its_source_and_destination(tmp_path):
+    """A queued message must be persisted before delivery is attempted."""
+    listener = _listener(tmp_path)
+
+    asyncio.run(listener._handle_inbound(_inbound("hello agent")))
+
+    rows = listener._message_store.recent(limit=10)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.source == im_bridge.SOURCE_USER_WECHAT
+    assert row.destination == im_bridge.DESTINATION_AGENT
+    assert row.direction == im_bridge.DIRECTION_IN
+    assert row.delivery == im_bridge.DELIVERY_SENT
+    assert row.text == "hello agent"
+    listener._message_store.close()
+
+
+def test_a_handled_command_is_persisted_even_though_it_never_reaches_the_bus(tmp_path):
+    """A command is answered without an agent turn, so it is recorded directly."""
+    listener = _listener(tmp_path)
+
+    asyncio.run(listener._handle_inbound(_inbound("/list")))
+
+    rows = listener._message_store.recent(limit=10)
+    inbound = [row for row in rows if row.direction == im_bridge.DIRECTION_IN]
+    assert len(inbound) == 1
+    assert inbound[0].source == im_bridge.SOURCE_USER_WECHAT
+    assert inbound[0].destination == im_bridge.DESTINATION_AGENT
+    listener._message_store.close()
+
+
+def test_an_outbound_text_is_persisted_with_the_agent_as_its_source(tmp_path):
+    """A reply sent to WeChat must name the agent as its source."""
+    listener = _listener(tmp_path)
+    listener._state.remember_context(SENDER, "ctx-1")
+
+    asyncio.run(listener._send_text(SENDER, "reply text"))
+
+    rows = listener._message_store.recent(limit=10)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.source == im_bridge.SOURCE_AGENT
+    assert row.destination == im_bridge.SOURCE_USER_WECHAT
+    assert row.direction == im_bridge.DIRECTION_OUT
+    assert row.delivery == im_bridge.DELIVERY_SENT
+    assert row.text == "reply text"
+    listener._message_store.close()
+
+
+def test_a_listener_built_without_a_bus_records_nothing(tmp_path):
+    """A test double built with object.__new__ must not raise."""
+    listener = object.__new__(Listener)
+    listener._record_inbound(_inbound("hello"))
+    listener._record_outbound(SENDER, "reply", "text")
