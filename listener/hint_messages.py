@@ -4,11 +4,9 @@ Email: lin_dongsen@126.com
 Created: 2026-12-25
 Purpose: Tell a hint or notification message apart from real body content.
 
-The failed-reply cache exists to keep an answer the operator should read. A
-hint message is not that: it reports a stage, a tool call, a context summary, or
-a request for input, and replaying it after the channel recovers would only
-re-deliver stale noise. The cache therefore refuses hint messages and keeps
-only body content.
+The dormant failed-reply cache keeps only body content. A hint message reports
+a stage, a tool call, a context summary, or a request for input, so it is never
+cached; a failed outbound send is final and is not replayed.
 
 The classification reuses the convention the messages already carry, so no new
 field or marker is invented:

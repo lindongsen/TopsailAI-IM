@@ -1480,14 +1480,8 @@ def test_send_action_is_unaffected_by_the_operator_fallback(tmp_path):
     assert recorder.calls == [("user-a", "pipeline failed")]
 
 
-def test_reply_pending_restores_marker_when_the_send_fails(tmp_path):
-    """A failed send must leave the conversation waiting for the next hook.
-
-    In ai_team mode the Manager and every member share one marker and one
-    post-final-answer hook, so whichever hook finishes first claims the marker.
-    If that send fails and the claim is not restored, every later hook in the
-    same turn finds nothing and the answer is silently dropped.
-    """
+def test_reply_pending_does_not_restore_the_marker_when_the_send_fails(tmp_path):
+    """A failed send is final and does not restore the consumed marker."""
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
@@ -1509,16 +1503,11 @@ def test_reply_pending_restores_marker_when_the_send_fails(tmp_path):
     reply = _run(scenario())
     assert reply["ok"] is False
     assert "reply failed" in reply["error"]
-    assert shared.peek_pending_reply() == "user-a"
+    assert shared.peek_pending_reply() == ""
 
 
-def test_a_failed_hook_does_not_starve_the_next_hook(tmp_path):
-    """One agent's failed send must not stop another agent's send.
-
-    This is the reported defect: a member's hook claimed the marker, hit a
-    transient platform failure, and the Manager's hook then reported
-    "skipped: no pending weixin reply". The answer never reached the operator.
-    """
+def test_a_failed_hook_does_not_retry_the_failed_answer(tmp_path):
+    """A failed reply_pending is not replayed by the next hook."""
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
@@ -1558,14 +1547,9 @@ def test_a_failed_hook_does_not_starve_the_next_hook(tmp_path):
 
     second = _run(second_scenario())
     assert second["ok"] is True
-    assert second["sent"] is True
-    assert second["to"] == "user-a"
-    # The failed answer is no longer lost: it is cached and resent in order
-    # before the new answer, so the operator sees both.
-    assert succeeding.calls == [
-        ("user-a", "member answer"),
-        ("user-a", "manager answer"),
-    ]
+    assert second["sent"] is False
+    assert second["reason"] == "no pending weixin reply"
+    assert succeeding.calls == []
 
 
 def test_two_successful_hooks_deliver_exactly_one_message(tmp_path):
@@ -1846,10 +1830,11 @@ def test_reply_agent_requires_an_agent_id(tmp_path):
 
 
 def test_reply_agent_reports_a_transport_failure_without_losing_the_marker(tmp_path):
-    """A failed send must leave the recipient available for a retry.
+    """A failed send is reported and leaves the marker for the next agent.
 
-    The marker is never consumed, so a failure needs no restore and the next
-    attempt still finds the conversation.
+    The marker is never consumed, so a failure needs no restore. The failure is
+    final for this agent and text: the digest is recorded before the send, so a
+    repeated identical call is suppressed as a duplicate rather than retried.
     """
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
@@ -1876,11 +1861,12 @@ def test_reply_agent_reports_a_transport_failure_without_losing_the_marker(tmp_p
     assert shared.peek_pending_reply() == "user-a"
 
 
-def test_reply_agent_does_not_record_a_failed_delivery_as_sent(tmp_path):
-    """A failed send must not suppress the retry as a duplicate.
+def test_reply_agent_does_not_retry_a_failed_delivery(tmp_path):
+    """A failed send is final: the same agent and text is not sent again.
 
-    Recording the digest before the send would make the retry look like a
-    repeat and silently drop the answer.
+    Recording the digest before the send makes a repeated identical call a
+    duplicate, so a failed attempt is never replayed as a retry. Both calls go
+    to the same bridge server, because the digest lives in that process.
     """
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
@@ -1894,33 +1880,27 @@ def test_reply_agent_does_not_record_a_failed_delivery_as_sent(tmp_path):
     async def scenario():
         await server.start()
         try:
-            return await _request(
+            first = await _request(
                 socket_path,
                 {"action": "reply_agent", "text": "the answer", "agent_id": "manager"},
             )
+            second = await _request(
+                socket_path,
+                {"action": "reply_agent", "text": "the answer", "agent_id": "manager"},
+            )
+            return first, second
         finally:
             await server.stop()
 
-    _run(scenario())
+    first, second = _run(scenario())
+    assert first["ok"] is False
+    assert "reply failed" in first["error"]
+    assert second["ok"] is True
+    assert second["sent"] is False
+    assert "duplicate" in second["reason"]
+    assert failing.calls == [("user-a", "the answer")]
 
-    succeeding = Recorder()
-    retry_server = bridge_server.BridgeServer(
-        socket_path, shared, succeeding, channel_policy=_weixin_policy(shared)
-    )
 
-    async def retry():
-        await retry_server.start()
-        try:
-            return await _request(
-                socket_path,
-                {"action": "reply_agent", "text": "the answer", "agent_id": "manager"},
-            )
-        finally:
-            await retry_server.stop()
-
-    reply = _run(retry())
-    assert reply["sent"] is True
-    assert succeeding.calls == [("user-a", "the answer")]
 class BtwRecorder:
     """Capture the btw messages the bridge asks to inject."""
 

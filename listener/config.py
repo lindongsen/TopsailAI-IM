@@ -43,16 +43,15 @@ DEFAULT_MESSAGE_INDEX_MAX = 200
 DEFAULT_CONTEXT_TOKENS_MAX = 200
 DEFAULT_CONTEXT_TOKENS_ENABLED = True
 DEFAULT_QUEUE_MAX = 100
-# Replies that a transient send failure would otherwise lose are kept in a
-# bounded FIFO and resent once the channel answers again. The bound keeps the
-# buffer small; the oldest entry is dropped when it is exceeded.
+# The dormant failed-reply cache keeps a bounded FIFO; a failed outbound send
+# is final and is not resent. The bound keeps the buffer small; the oldest
+# entry is dropped when it is exceeded.
 DEFAULT_FAILED_REPLY_MAX = 100
-# Seconds a cached reply stays before it is dropped as stale. A reply is a
-# transport retry buffer, so an answer older than a day belongs to a
-# conversation that has moved on. The default is 24 hours.
+# Seconds a cached reply stays before it is dropped as stale. A failed
+# outbound send is final and is not resent; the cache is dormant. The
+# default is 24 hours.
 DEFAULT_FAILED_REPLY_TTL_S = 86400.0
-# Seconds during which a text a flush delivered is not sent again, so a retry
-# that arrives after the flush carried the text does not duplicate it. The
+# Seconds during which a text a flush delivered is not sent again. The
 # default is five minutes; zero disables the record.
 DEFAULT_REPLY_DEDUPE_WINDOW_S = 300.0
 DEFAULT_PROGRESS_ENABLED = True
@@ -176,21 +175,19 @@ class ListenerConfig:
     # Path of the connect marker file. Its presence means "do not connect to
     # external WeChat"; its absence means "connect".
     connect_marker_path: str = ""
-    # Bound of the failed-reply cache of the WeChat delivery direction: replies
-    # that a transient send failure would otherwise lose are kept here and
-    # resent once the channel recovers.
+    # Bound of the dormant failed-reply cache of the WeChat delivery direction.
+    # A failed outbound send is final and is not resent; the cache is retained
+    # for compatibility and `/clearcache`.
     failed_reply_max: int = DEFAULT_FAILED_REPLY_MAX
     # Bound of the failed-reply cache of the web delivery direction. Each
     # delivery direction owns its queue, so a burst on one direction cannot
     # evict a message of the other.
     web_failed_reply_max: int = DEFAULT_FAILED_REPLY_MAX
-    # Seconds a cached reply stays before it is dropped as stale. A reply is a
-    # transport retry buffer, so an answer older than a day belongs to a
-    # conversation that has moved on.
+    # Seconds a cached reply stays before it is dropped as stale. A failed
+    # outbound send is final and is not resent; the cache is dormant.
     failed_reply_ttl_s: float = DEFAULT_FAILED_REPLY_TTL_S
-    # Seconds during which a text a flush delivered is not sent again, so a
-    # retry that arrives after the flush carried the text does not duplicate
-    # it. Zero disables the record.
+    # Seconds during which a text a flush delivered is not sent again. Zero
+    # disables the record.
     reply_dedupe_window_s: float = DEFAULT_REPLY_DEDUPE_WINDOW_S
     progress_enabled: bool = DEFAULT_PROGRESS_ENABLED
     # Seconds during which a receipt already sent to a conversation is not sent

@@ -33,12 +33,10 @@ class WeixinChannelState(ListenerState):
     # present only ever observes writes: the in-memory map stays the authority
     # for a lookup, so a broken file cannot change behaviour.
     _token_store: Any = None
-    # Replies that a transient send failure would otherwise lose. It lives on
-    # the shared state because the bridge and the listener both send replies
-    # and must see the same queues: a failure recorded by the bridge is retried
-    # by whichever path next proves the channel works. Each delivery direction
-    # owns its own queue, so a failure on one direction never evicts, replays,
-    # or dedupes a message of another.
+    # The dormant failed-reply cache and duplicate-send claims. A failed
+    # outbound send is final and is not retried; each delivery direction owns
+    # its own queue, so a failure on one direction never evicts, replays, or
+    # dedupes a message of another.
     _reply_caches: ReplyCacheSet = field(default_factory=ReplyCacheSet)
 
     def remember_context(self, user_id: str, context_token: str) -> None:
@@ -146,14 +144,12 @@ class WeixinChannelState(ListenerState):
             return user_id
 
     def restore_pending_reply(self, user_id: str) -> None:
-        """Put back a claimed reply target that could not be delivered.
+        """Put back a claimed reply target.
 
         The claim is taken before the send so two concurrent hook runs cannot
-        both deliver the same answer. When the send fails the conversation is
-        still waiting, so the marker has to return: otherwise the next hook in
-        the same turn finds nothing and the answer is silently dropped. That is
-        what happens in ai_team mode, where the Manager and every member share
-        one marker and one hook, and the first hook to finish claims it.
+        both deliver the same answer. A failed send is final and no live path
+        restores the marker; this helper remains for callers that explicitly
+        need to return a claim.
 
         Restoring only into an empty slot keeps a newer inbound message
         authoritative: if the operator sent another message while the send was
@@ -188,11 +184,13 @@ class WeixinChannelState(ListenerState):
         direction: str = DIRECTION_WECHAT,
         source: str = "agent",
     ) -> int:
-        """Keep one reply that a transient send failure would otherwise lose.
+        """Keep one entry in the dormant failed-reply cache.
 
-        The queue belongs to the delivery direction, so a failure on one
-        direction never evicts a message of another. The oldest entry of that
-        direction is dropped when its bound is exceeded.
+        A failed outbound send is final and is never resent; the cache is
+        retained for compatibility and `/clearcache`. The queue belongs to the
+        delivery direction, so a failure on one direction never evicts a
+        message of another. The oldest entry of that direction is dropped when
+        its bound is exceeded.
 
         Args:
             user_id (str): The WeChat user the reply was addressed to.
@@ -210,7 +208,7 @@ class WeixinChannelState(ListenerState):
     def note_reply_delivered(
         self, user_id: str, text: str, direction: str = DIRECTION_WECHAT
     ) -> bool:
-        """Drop a cached reply whose text was just delivered by a retry.
+        """Drop a cached reply whose text was just delivered.
 
         Args:
             user_id (str): The WeChat user the reply was addressed to.

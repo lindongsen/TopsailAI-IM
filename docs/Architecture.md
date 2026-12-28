@@ -69,29 +69,29 @@ rules themselves live in `Contract.md`; this document is the map of the code.
 `listener/weixin_listener.py` — the long-running process that owns the bot. It
 is the single owner of the bot token and of the `getupdates` cursor, and it
 owns the lifecycle of the agent it launched. `class Listener`
-(`listener/weixin_listener.py:124`), entry point `main()`
-(`listener/weixin_listener.py:1436`), lifecycle `run()`
-(`listener/weixin_listener.py:442`).
+(`listener/weixin_listener.py:123`), entry point `main()`
+(`listener/weixin_listener.py:1386`), lifecycle `run()`
+(`listener/weixin_listener.py:441`).
 
 It constructs and wires everything else in the process: the context-token store
-(`listener/weixin_listener.py:148`), the shared state
-(`listener/weixin_listener.py:154`), the WeChat adapter
-(`listener/weixin_listener.py:167`), the bridge socket server
-(`listener/weixin_listener.py:188`), the progress reporter
-(`listener/weixin_listener.py:208`), the session history
-(`listener/weixin_listener.py:217`), the CLI agent client
-(`listener/weixin_listener.py:222`), the confirmation store
-(`listener/weixin_listener.py:241`), the `/ac` terminal service
-(`listener/weixin_listener.py:247`), the command dispatcher
-(`listener/weixin_listener.py:258`), the state-hook runner
-(`listener/weixin_listener.py:280`), the cluster state watcher
-(`listener/weixin_listener.py:287`), the message store
-(`listener/weixin_listener.py:308`), and the message bus with its two
-registered endpoints (`listener/weixin_listener.py:318-320`).
+(`listener/weixin_listener.py:147`), the shared state
+(`listener/weixin_listener.py:153`), the WeChat adapter
+(`listener/weixin_listener.py:166`), the bridge socket server
+(`listener/weixin_listener.py:187`), the progress reporter
+(`listener/weixin_listener.py:207`), the session history
+(`listener/weixin_listener.py:216`), the CLI agent client
+(`listener/weixin_listener.py:221`), the confirmation store
+(`listener/weixin_listener.py:240`), the `/ac` terminal service
+(`listener/weixin_listener.py:246`), the command dispatcher
+(`listener/weixin_listener.py:257`), the state-hook runner
+(`listener/weixin_listener.py:279`), the cluster state watcher
+(`listener/weixin_listener.py:286`), the message store
+(`listener/weixin_listener.py:307`), and the message bus with its two
+registered endpoints (`listener/weixin_listener.py:317-319`).
 
-Its three loops are the poll loop (`listener/weixin_listener.py:609`), the
-single delivery worker (`listener/weixin_listener.py:544`), and the bridge
-socket server started at `listener/weixin_listener.py:460`.
+Its three loops are the poll loop (`listener/weixin_listener.py:608`), the
+single delivery worker (`listener/weixin_listener.py:543`), and the bridge
+socket server started at `listener/weixin_listener.py:459`.
 
 ### bridge_server
 
@@ -99,8 +99,8 @@ socket server started at `listener/weixin_listener.py:460`.
 talks to. `class BridgeServer` (`listener/bridge_server.py:81`), bound at
 `listener/bridge_server.py:147` with mode `0600` inside a `0700` directory
 (`listener/bridge_server.py:154-161`). It is **not a separate process**: the
-listener constructs it (`listener/weixin_listener.py:188`) and starts it in the
-same event loop (`listener/weixin_listener.py:460`).
+listener constructs it (`listener/weixin_listener.py:187`) and starts it in the
+same event loop (`listener/weixin_listener.py:459`).
 
 One request is one JSON line; one reply is one JSON line
 (`listener/bridge_server.py:200-235`). The dispatch table has eleven actions
@@ -113,12 +113,12 @@ One request is one JSON line; one reply is one JSON line
 | `send_media_now` | `listener/bridge_server.py:444` | media to the waiting conversation |
 | `reply_pending` | `listener/bridge_server.py:504` | text to the waiting conversation, consuming the marker |
 | `reply_agent` | `listener/bridge_server.py:556` | one agent's final answer, marker kept |
-| `notify_pending` | `listener/bridge_server.py:648` | notice to the waiting conversation, marker kept |
-| `reply_now` | `listener/bridge_server.py:665` | mid-turn reply, marker kept |
-| `recent` | `listener/bridge_server.py:923` | read the in-memory recent buffer |
-| `inject_inbound` | `listener/bridge_server.py:774` | feed a synthetic inbound message |
-| `inject_btw` | `listener/bridge_server.py:848` | queue into a running agent, never launching |
-| `status` | `listener/bridge_server.py:965` | login state and cache counts |
+| `notify_pending` | `listener/bridge_server.py:646` | notice to the waiting conversation, marker kept |
+| `reply_now` | `listener/bridge_server.py:663` | mid-turn reply, marker kept |
+| `recent` | `listener/bridge_server.py:921` | read the in-memory recent buffer |
+| `inject_inbound` | `listener/bridge_server.py:772` | feed a synthetic inbound message |
+| `inject_btw` | `listener/bridge_server.py:846` | queue into a running agent, never launching |
+| `status` | `listener/bridge_server.py:963` | login state and cache counts |
 
 The table is pinned at eleven by `tests/unit/test_skill_document.py:68`, so a
 new capability reuses an existing action rather than adding a twelfth.
@@ -146,7 +146,7 @@ never suppresses another.
 ### The endpoints
 
 Only two endpoints are registered, both by the listener
-(`listener/weixin_listener.py:319-320`):
+(`listener/weixin_listener.py:318-319`):
 
 - `AgentEndpoint` (`endpoints/agent/agent_endpoint.py:18`, `name = "agent"`
   at `endpoints/agent/agent_endpoint.py:21`) — hands the message to the
@@ -182,10 +182,10 @@ injection queue when it is busy (`endpoints/agent/topsailai_cli_agent.py:987`).
 ### The WeChat adapter
 
 `endpoints/weixin/weixin_adapter.py` — the only code that speaks the iLink
-protocol. `class WeixinAdapter` (`endpoints/weixin/weixin_adapter.py:818`),
-long poll (`endpoints/weixin/weixin_adapter.py:1096`), text send
-(`endpoints/weixin/weixin_adapter.py:1491`), image, video, file and voice sends
-(`endpoints/weixin/weixin_adapter.py:1410`, `:1428`, `:1471`, `:1479`). Media
+protocol. `class WeixinAdapter` (`endpoints/weixin/weixin_adapter.py:817`),
+long poll (`endpoints/weixin/weixin_adapter.py:1095`), text send
+(`endpoints/weixin/weixin_adapter.py:1478`), image, video, file and voice sends
+(`endpoints/weixin/weixin_adapter.py:1397`, `:1428`, `:1471`, `:1479`). Media
 bytes are stored and encrypted by `endpoints/weixin/weixin_media.py`
 (`class MediaStore` at `endpoints/weixin/weixin_media.py:279`).
 
@@ -207,19 +207,21 @@ store that cannot be opened is logged and treated as absent.
 
 ### The reply cache
 
-`listener/reply_cache.py` — the in-memory retry buffer for replies a transient
-send failure would otherwise lose. `class ReplyCache`
-(`listener/reply_cache.py:75`), `class ReplyCacheSet`
-(`listener/reply_cache.py:371`), flush (`listener/reply_cache.py:464`), the
-send-or-cache entry point (`listener/reply_cache.py:517`).
+`listener/reply_cache.py` — the duplicate-send claim and the dormant
+failed-reply cache. `class ReplyCache` (`listener/reply_cache.py:61`),
+`class ReplyCacheSet` (`listener/reply_cache.py:350`), the send entry point
+`deliver_or_cache` (`listener/reply_cache.py:536`). A failed outbound send is
+final: `deliver_or_cache` claims the text, sends once, releases the claim, and
+re-raises the failure without caching or replaying it. The cache structures
+remain for compatibility and `/clearcache`, but no live path flushes them.
 
 It is **in memory only and never persisted**. Each delivery direction owns its
-own queue (`wechat` and `web`, `listener/reply_cache.py:72-73`), with a bound of
-100 entries (`listener/reply_cache.py:52`), a TTL of 86400 s
-(`listener/reply_cache.py:58`), a dedupe window of 300 s
-(`listener/reply_cache.py:62`), and a bounded record of flushed texts of 200
-(`listener/reply_cache.py:65`). Hint and notification messages are never cached
-(`listener/hint_messages.py:86`).
+own queue (`wechat` and `web`, `listener/reply_cache.py:58-59`), with a bound of
+100 entries (`listener/reply_cache.py:40`), a TTL of 86400 s
+(`listener/reply_cache.py:45`), a dedupe window of 300 s
+(`listener/reply_cache.py:48`), and a bounded record of flushed texts of 200
+(`listener/reply_cache.py:51`). Hint and notification messages are never cached
+(`listener/hint_messages.py:84`).
 
 ### The listener state
 
@@ -228,9 +230,9 @@ loop both read. `class ListenerState` (`listener/state.py:93`). It holds the
 two bounded recent-message buffers, 200 each (`listener/state.py:30`,
 `listener/state.py:99-100`), the per-conversation context tokens, the
 pending-reply marker, and the reply caches. Writes: `add_recent`
-(`listener/state.py:311`), `add_outbound` (`listener/state.py:322`),
-`mark_outbound_delivery` (`listener/state.py:343`). Reads: `recent`
-(`listener/state.py:357`), `snapshot` (`listener/state.py:421`).
+(`listener/state.py:309`), `add_outbound` (`listener/state.py:320`),
+`mark_outbound_delivery` (`listener/state.py:341`). Reads: `recent`
+(`listener/state.py:355`), `snapshot` (`listener/state.py:419`).
 
 The context tokens are mirrored to disk by `listener/context_store.py`
 (`class ContextStore` at `listener/context_store.py:62`) so a restart does not
@@ -269,7 +271,7 @@ registered as a tool itself.
 | `plugin_weixin/weixin_tool.py` | `weixin_tool-send`, `-recent`, `-status` | `send`, `recent`, `status` | `plugin_weixin/weixin_tool.py:62`, `:146`, `:172` |
 
 `plugin_weixin/weixin_tool.py` is disabled by default
-(`plugin_weixin/weixin_tool.py:314`), because enabling it would also expose the
+(`plugin_weixin/weixin_tool.py:312`), because enabling it would also expose the
 tools that read and answer other people's conversations.
 
 ### The scheduler entry point
@@ -299,7 +301,7 @@ The page polls `api/messages` every 2 s (`endpoints/im_web/im_web_page.py:601`,
 recent buffer through `recent` with `include_outbound` and `include_meta`. That
 buffer is the listener's own bounded deque of 200 messages per direction
 (`listener/state.py:30`), and the bridge caps one read at 50
-(`listener/bridge_server.py:943`), which is also the channel's default
+(`listener/bridge_server.py:941`), which is also the channel's default
 (`endpoints/im_web/im_web_config.py:33`). It has **no database and no cache of
 its own**: it never imports the message store, never reads the listener's state
 files, and never owns the bot token. Because it is a reader rather than a
@@ -350,7 +352,7 @@ These are helpers inside the listener process, not separate components:
 | `listener/rotating_log.py` | size-bounded log file | `listener/rotating_log.py:21` |
 | `listener/qr_render.py` | renders the login URL as a QR code | `listener/qr_render.py:53` |
 | `listener/chat_format.py` | one formatting vocabulary for replies | `listener/chat_format.py:5` |
-| `listener/config.py` | the listener's configuration boundary | `listener/config.py:147` |
+| `listener/config.py` | the listener's configuration boundary | `listener/config.py:146` |
 
 `listener/pipe_writer.py` (`listener/pipe_writer.py:168`) is imported only by
 tests today; delivery to the agent goes through the CLI, not through this
@@ -359,15 +361,15 @@ module.
 ## The inbound path
 
 Every inbound message ends in the same place: `_handle_inbound`
-(`listener/weixin_listener.py:826`). There are four entry points.
+(`listener/weixin_listener.py:825`). There are four entry points.
 
-1. **WeChat poll.** `_poll_forever` (`listener/weixin_listener.py:609`) calls
+1. **WeChat poll.** `_poll_forever` (`listener/weixin_listener.py:608`) calls
    `WeixinAdapter.poll` and hands each accepted message to `_handle_inbound`
-   (`listener/weixin_listener.py:636`).
+   (`listener/weixin_listener.py:635`).
 2. **Bridge socket `inject_inbound`.** `_action_inject_inbound`
-   (`listener/bridge_server.py:774`) calls the listener's `_inject_inbound`
-   (`listener/weixin_listener.py:669`), which builds the same `InboundMessage`
-   and calls `_handle_inbound` (`listener/weixin_listener.py:702`). The
+   (`listener/bridge_server.py:772`) calls the listener's `_inject_inbound`
+   (`listener/weixin_listener.py:668`), which builds the same `InboundMessage`
+   and calls `_handle_inbound` (`listener/weixin_listener.py:701`). The
    scheduler CLI and the im_web page both arrive this way.
 3. **Scheduler.** `endpoints/scheduler/weixin_inject.py` sends
    `inject_inbound` with source `scheduler`.
@@ -377,13 +379,13 @@ Every inbound message ends in the same place: `_handle_inbound`
 The hooks are **not** inbound entry points: they only send outbound.
 
 `_handle_inbound` runs its gates in a fixed order: allowlist
-(`listener/weixin_listener.py:840`), the single-special-character guard
-(`listener/weixin_listener.py:852`), the context-token cache
-(`listener/weixin_listener.py:868`), command dispatch
-(`listener/weixin_listener.py:873`), the short and blocked-text guard
-(`listener/weixin_listener.py:886`), the recent buffer
-(`listener/weixin_listener.py:894`), and finally the bus
-(`listener/weixin_listener.py:908`).
+(`listener/weixin_listener.py:839`), the single-special-character guard
+(`listener/weixin_listener.py:851`), the context-token cache
+(`listener/weixin_listener.py:867`), command dispatch
+(`listener/weixin_listener.py:872`), the short and blocked-text guard
+(`listener/weixin_listener.py:885`), the recent buffer
+(`listener/weixin_listener.py:888`), and finally the bus
+(`listener/weixin_listener.py:902`).
 
 The bus call is:
 
@@ -401,27 +403,27 @@ await self._bridge_bus.dispatch(
 )
 ```
 
-(`listener/weixin_listener.py:908-918`.)
+(`listener/weixin_listener.py:902-912`.)
 
 **The destination is the caller-written `destination` field, not a decision
 made from the message content.** Inbound hardcodes `agent`
-(`listener/weixin_listener.py:915`). `resolve`
+(`listener/weixin_listener.py:909`). `resolve`
 (`im_bridge/im_bridge.py:204`) splits the value on commas, defaults an empty
 value to `agent`, and looks each name up in the endpoint registry; an
 unregistered name raises `UnknownDestination` and nothing is delivered. Routing
 is by endpoint identity, never by a substring of the text.
 
 From there `AgentEndpoint.deliver` (`endpoints/agent/agent_endpoint.py:32`)
-calls `_enqueue_agent_message` (`listener/weixin_listener.py:920`), which
+calls `_enqueue_agent_message` (`listener/weixin_listener.py:914`), which
 appends to the bounded queue (default 100, `listener/config.py:45`) and marks
-the pending reply (`listener/weixin_listener.py:943`). The single delivery
-worker `_deliver_forever` (`listener/weixin_listener.py:544`) pops one message
+the pending reply (`listener/weixin_listener.py:937`). The single delivery
+worker `_deliver_forever` (`listener/weixin_listener.py:543`) pops one message
 at a time and calls `TopsailAICliAgent.deliver`
-(`listener/weixin_listener.py:568`), which reaches the agent through the CLI.
+(`listener/weixin_listener.py:567`), which reaches the agent through the CLI.
 
 `inject_btw` is the non-launching counterpart: `_action_inject_btw`
-(`listener/bridge_server.py:848`) calls `_inject_btw`
-(`listener/weixin_listener.py:704`), which delegates to
+(`listener/bridge_server.py:846`) calls `_inject_btw`
+(`listener/weixin_listener.py:703`), which delegates to
 `TopsailAICliAgent.deliver_btw` (`endpoints/agent/topsailai_cli_agent.py:818`)
 and refuses when no live process is recorded. It bypasses the inbound intake
 entirely.
@@ -429,31 +431,31 @@ entirely.
 ## The outbound path
 
 Every outbound text goes through `deliver_or_cache`
-(`listener/reply_cache.py:517`) and then `_send_text`
-(`listener/weixin_listener.py:1086`), which calls
-`WeixinAdapter.send_text` (`endpoints/weixin/weixin_adapter.py:1491`).
+(`listener/reply_cache.py:536`) and then `_send_text`
+(`listener/weixin_listener.py:1045`), which calls
+`WeixinAdapter.send_text` (`endpoints/weixin/weixin_adapter.py:1478`).
 
 The bridge actions that reach it are `send` (`listener/bridge_server.py:315`),
 `reply_pending` (`listener/bridge_server.py:540`), `reply_agent`
-(`listener/bridge_server.py:620`), and the shared `_send_to_pending` used by
-`notify_pending` and `reply_now` (`listener/bridge_server.py:761`). The
+(`listener/bridge_server.py:615`), and the shared `_send_to_pending` used by
+`notify_pending` and `reply_now` (`listener/bridge_server.py:759`). The
 listener's own command and rejection replies use the same call
-(`listener/weixin_listener.py:1010`, `listener/weixin_listener.py:1052`).
+(`listener/weixin_listener.py:998`, `listener/weixin_listener.py:1011`).
 
 `_send_text` records the outbound message **before** the send is attempted
-(`listener/weixin_listener.py:1111`) and marks its delivery outcome afterwards
-(`listener/weixin_listener.py:1125`, `listener/weixin_listener.py:1128`), so a
+(`listener/weixin_listener.py:1070`) and marks its delivery outcome afterwards
+(`listener/weixin_listener.py:1084`, `listener/weixin_listener.py:1087`), so a
 failed WeChat send still appears on the im_web page labelled with the channel
 that failed. Media follows the same shape through `_send_media`
-(`listener/weixin_listener.py:1147`).
+(`listener/weixin_listener.py:1106`).
 
-On failure, `deliver_or_cache` caches the text in the direction's queue
-(`listener/reply_cache.py:517`) and re-raises. The cache is retried oldest
-first on the next send attempt, and a delivered entry is removed.
+On failure, `deliver_or_cache` releases the claim and re-raises
+(`listener/reply_cache.py:536`). The failure is final: the text is not cached,
+queued, or retried by a later send.
 
 The message store is written through the bus, never directly: `dispatch`
 records the message (`im_bridge/im_bridge.py:263`), and the listener records
-the outbound leg with `bus.record` (`listener/weixin_listener.py:1284`). The
+the outbound leg with `bus.record` (`listener/weixin_listener.py:1242`). The
 stored row carries `source`, `destination`, `user_id`, `text`, `kind`,
 `timestamp_ms`, `direction`, `delivery` and `created_at_ms`
 (`im_bridge/message_store.py:63`).
@@ -463,10 +465,10 @@ stored row carries `source`, `destination`, `user_id`, `text`, `kind`,
 | Piece | Runs as | Evidence |
 |---|---|---|
 | `listener/weixin_listener.py` | resident systemd service `topsailai-weixin.service` | `docs/Deployment.md:27` |
-| `listener/bridge_server.py` | the same process as the listener | `listener/weixin_listener.py:188`, `:460` |
-| `im_bridge/im_bridge.py` | the same process as the listener | `listener/weixin_listener.py:318` |
-| `im_bridge/message_store.py` | the same process as the listener | `listener/weixin_listener.py:308` |
-| `endpoints/agent/agent_endpoint.py`, `endpoints/weixin/user_wechat_endpoint.py` | the same process as the listener | `listener/weixin_listener.py:319-320` |
+| `listener/bridge_server.py` | the same process as the listener | `listener/weixin_listener.py:187`, `:460` |
+| `im_bridge/im_bridge.py` | the same process as the listener | `listener/weixin_listener.py:317` |
+| `im_bridge/message_store.py` | the same process as the listener | `listener/weixin_listener.py:307` |
+| `endpoints/agent/agent_endpoint.py`, `endpoints/weixin/user_wechat_endpoint.py` | the same process as the listener | `listener/weixin_listener.py:318-319` |
 | `endpoints/im_web/im_web_server.py` | resident systemd service `topsailai-weixin-im-web.service` | `docs/Deployment.md:32` |
 | TopsailAI agent | one headless agent session, launched through the CLI | `docs/Deployment.md:33` |
 | `hooks/weixin_reply.py`, `hooks/weixin_notice.py` | short-lived hook process per event | `docs/Deployment.md:28-29` |
@@ -482,25 +484,25 @@ of the listener: it is launched through the CLI, which reparents it.
 
 | Caller | Calls | Through | Evidence |
 |---|---|---|---|
-| WeChat iLink API | `WeixinAdapter.poll` | HTTPS long poll | `endpoints/weixin/weixin_adapter.py:1096` |
-| `WeixinAdapter.poll` | `_handle_inbound` | in-process | `listener/weixin_listener.py:636` |
-| `_handle_inbound` | `ImBridge.dispatch` | in-process | `listener/weixin_listener.py:908` |
+| WeChat iLink API | `WeixinAdapter.poll` | HTTPS long poll | `endpoints/weixin/weixin_adapter.py:1095` |
+| `WeixinAdapter.poll` | `_handle_inbound` | in-process | `listener/weixin_listener.py:635` |
+| `_handle_inbound` | `ImBridge.dispatch` | in-process | `listener/weixin_listener.py:902` |
 | `ImBridge.dispatch` | `AgentEndpoint.deliver` | endpoint registry | `im_bridge/im_bridge.py:263` |
 | `AgentEndpoint.deliver` | `_enqueue_agent_message` | callback | `endpoints/agent/agent_endpoint.py:32` |
-| `_deliver_forever` | `TopsailAICliAgent.deliver` | in-process | `listener/weixin_listener.py:568` |
+| `_deliver_forever` | `TopsailAICliAgent.deliver` | in-process | `listener/weixin_listener.py:567` |
 | `TopsailAICliAgent.deliver` | the agent | `topsailai runtime send` / `runtime btw` | `endpoints/agent/topsailai_cli_agent.py:947`, `:987` |
 | `TopsailAICliAgent` | the agent | `topsailai workspace agent` | `endpoints/agent/topsailai_cli_agent.py:647` |
 | hooks | `BridgeServer` | Unix socket, JSON line | `hooks/weixin_reply.py:315` |
 | plugin tools | `BridgeServer` | Unix socket, JSON line | `plugin_weixin/weixin_bridge.py:67` |
 | `BridgeServer` | `deliver_or_cache` | in-process | `listener/bridge_server.py:315` |
-| `deliver_or_cache` | `_send_text` | callback | `listener/reply_cache.py:517` |
-| `_send_text` | `WeixinAdapter.send_text` | in-process | `listener/weixin_listener.py:1123` |
-| `_send_text` | `ImBridge.record` | in-process | `listener/weixin_listener.py:1284` |
+| `deliver_or_cache` | `_send_text` | callback | `listener/reply_cache.py:536` |
+| `_send_text` | `WeixinAdapter.send_text` | in-process | `listener/weixin_listener.py:1082` |
+| `_send_text` | `ImBridge.record` | in-process | `listener/weixin_listener.py:1242` |
 | `ImBridge.record` | `MessageStore.record_id` | in-process | `im_bridge/im_bridge.py:233` |
 | im_web page | `ImWebChannel` | HTTP, loopback | `endpoints/im_web/im_web_page.py:512` |
 | `ImWebChannel` | `BridgeServer` | Unix socket, JSON line | `endpoints/im_web/im_web_bridge.py:63` |
 | scheduler CLI | `BridgeServer` | Unix socket, JSON line | `endpoints/scheduler/weixin_inject.py:223` |
-| `ClusterStateWatcher` | `_inject_btw` | in-process | `listener/weixin_listener.py:824` |
+| `ClusterStateWatcher` | `_inject_btw` | in-process | `listener/weixin_listener.py:823` |
 
 ## What is not a component
 
@@ -509,8 +511,7 @@ of the listener: it is launched through the CLI, which reparents it.
   appears in the source vocabulary as a message source
   (`endpoints/im_web/im_web_bridge.py:41`). See `docs/Contract.md:423`.
 - **The reply cache is not durable state.** It is in memory only; a restart
-  drops it on purpose, because a reply is a transport retry buffer rather than
-  a record.
+  drops it on purpose, and no live path replays a failed send.
 - **`listener/pipe_writer.py` is not on the live path.** Only tests import it.
 - **`reply_pending` has no live caller today.** The action exists and is
   tested, but the final-answer hook uses `reply_agent` instead.

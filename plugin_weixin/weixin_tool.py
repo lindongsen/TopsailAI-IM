@@ -79,15 +79,14 @@ def send_media(
     """Send one local image, video, voice message, or file through WeChat.
 
     The source must be an absolute path inside a directory approved by the
-    listener. File fallback defaults on: voice is converted to MP3 and sent
-    as a file, while image and video retry their unchanged source as a file
-    after an observable native-send failure.
+    listener. Voice is converted to MP3 and sent as a file; image, video,
+    and file are each attempted once and a failure is final.
 
     Args:
         to (str): WeChat user id obtained from weixin_tool-recent.
         media_path (str): Absolute path to the local source file.
         kind (str): One of image, video, voice, or file.
-        fallback_as_file (bool): Enable file fallback for every media kind.
+        fallback_as_file (bool): For voice, select MP3 file representation.
             Defaults to true.
 
     Returns:
@@ -236,10 +235,9 @@ TOOLS_INFO = {
             "name": "weixin_tool-send_media",
             "description": (
                 "Send one local image, video, or file through the WeChat "
-                "bridge. File fallback defaults on: voice becomes an MP3 "
-                "file, and failed native image or video sends retry the "
-                "unchanged source as a file. The path must be absolute and "
-                "inside an approved directory."
+                "bridge. Voice becomes an MP3 file; image, video, and file "
+                "are each attempted once and a failure is final. The path "
+                "must be absolute and inside an approved directory."
             ),
             "parameters": {
                 "type": "object",
@@ -261,9 +259,9 @@ TOOLS_INFO = {
                         "type": "boolean",
                         "default": True,
                         "description": (
-                            "Enable default file fallback for all kinds. "
-                            "Voice is converted to MP3; image and video keep "
-                            "their source bytes when fallback is needed."
+                            "For voice, select MP3 file representation. "
+                            "Image, video, and file are each attempted once "
+                            "and a failure is final."
                         ),
                     },
                 },

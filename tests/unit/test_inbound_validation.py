@@ -299,13 +299,8 @@ def test_single_cjk_punctuation_is_silently_ignored(tmp_path):
     assert listener._state.peek_pending_reply() == ""
 
 
-def test_ignored_special_character_flushes_a_cached_reply(tmp_path):
-    """An ignored message still retries the failed-reply cache.
-
-    The ignored message sends nothing of its own, but it proves the
-    conversation is reachable, so a reply stranded by a transient send failure
-    is delivered instead of waiting for the next real reply attempt.
-    """
+def test_ignored_special_character_does_not_retry_a_cached_reply(tmp_path):
+    """An ignored message never replays a failed reply."""
 
     listener = _listener(tmp_path)
     listener._state.remember_context(SENDER, "ctx-1")
@@ -313,15 +308,15 @@ def test_ignored_special_character_flushes_a_cached_reply(tmp_path):
 
     _handle(listener, _inbound("、"))
 
-    assert listener.sent == [(SENDER, "lost answer")]
-    assert listener._state.reply_cache().count() == 0
+    assert listener.sent == []
+    assert listener._state.reply_cache().entries() == [(SENDER, "lost answer")]
     assert list(listener._pending) == []
     assert listener._supervisor.delivered == []
     assert listener._state.peek_pending_reply() == ""
 
 
-def test_ignored_special_character_keeps_a_cached_reply_when_the_flush_fails(tmp_path):
-    """A failed flush keeps the entry cached and never aborts the poll loop."""
+def test_ignored_special_character_does_not_retry_when_the_channel_is_down(tmp_path):
+    """A failing channel is not retried by an ignored message."""
 
     listener = _listener(tmp_path)
     listener._state.remember_context(SENDER, "ctx-1")
@@ -339,11 +334,12 @@ def test_ignored_special_character_keeps_a_cached_reply_when_the_flush_fails(tmp
     assert listener._supervisor.delivered == []
     with open(listener._config.log_path, "r", encoding="utf-8") as handle:
         logged = handle.read()
-    assert "cached replies still pending" in logged
+    assert "ignored single special character" in logged
+    assert "cached replies still pending" not in logged
 
 
 def test_ignored_special_character_does_not_cache_its_own_context_token(tmp_path):
-    """The flush uses the conversation's cached token, not the ignored message."""
+    """The ignored message never caches its own context token."""
 
     listener = _listener(tmp_path)
     listener._state.cache_failed_reply(SENDER, "lost answer")

@@ -450,11 +450,10 @@ Images, files, and voice sources are limited to 20 MiB. Video sources are
 limited to 64 MiB. Image, video, and voice kinds also require an extension that
 matches the kind. The tool always sends `fallback_as_file=true` and exposes no
 parameter for it. Voice is known not to render as a native bot item, so the
-listener converts it to MP3 and sends the MP3 as a file. Image and video first
-use their native item and retry the unchanged source as a file only when upload
-or final send reports a failure. File already uses the fallback form. The bridge
-still accepts `fallback_as_file=false` from other callers, which disables these
-retries and makes voice return unsupported.
+listener converts it to MP3 and sends the MP3 as a file. Image, video, and file
+each use their requested representation once; a failed upload or final send is
+final and is not retried. The bridge still accepts `fallback_as_file=false` from
+other callers, which makes voice return unsupported.
 
 Voice-to-MP3 fallback requires `ffmpeg` on the listener host. The Debian package
 declares `ffmpeg` as a runtime dependency; source-based installations must
