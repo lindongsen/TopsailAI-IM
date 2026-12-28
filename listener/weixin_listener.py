@@ -263,6 +263,7 @@ class Listener:
             sessions_provider=self._sessions_text,
             who_provider=self._who_text,
             load_provider=self._load_text,
+            clear_cache_provider=self._clear_cache_text,
             ttl_s=config.cluster_confirm_ttl_s,
             terminal_provider=self._ac_service.run,
         )
@@ -404,6 +405,29 @@ class Listener:
         """
         facts = collect_load(self._config.load_timeout_s)
         return render_load(facts)
+
+    async def _clear_cache_text(self) -> str:
+        """Clear the cached replies that failed to reach the user's WeChat.
+
+        Only the WeChat queue is cleared. The im_web queue is a separate
+        delivery direction and the web page reads everything at once, so its
+        queue is left untouched.
+
+        Returns:
+            str: The `/clearcache` reply text.
+        """
+        cleared = self._state.clear_failed_replies(DIRECTION_WECHAT)
+        noun = "reply" if cleared == 1 else "replies"
+        self._log.write(f"operator cleared {cleared} cached WeChat {noun}")
+        if not cleared:
+            return (
+                "No cached WeChat reply to clear. "
+                "The im_web queue was not touched."
+            )
+        return (
+            f"Cleared {cleared} cached WeChat {noun}. "
+            "The im_web queue was not touched."
+        )
 
     def _report_stage(self, event: str, detail: str = "") -> None:
         """Queue one supervisor stage for the conversation being served.

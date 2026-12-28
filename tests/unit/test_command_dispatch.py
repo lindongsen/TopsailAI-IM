@@ -145,6 +145,7 @@ def _dispatcher(
     sessions_provider=None,
     who_provider=None,
     load_provider=None,
+    clear_cache_provider=None,
 ) -> CommandDispatcher:
     """Build a dispatcher with an isolated confirmation store.
 
@@ -154,6 +155,7 @@ def _dispatcher(
         sessions_provider (callable, optional): Async `/sessions` source.
         who_provider (callable, optional): Async `/who` source.
         load_provider (callable, optional): Async `/load` source.
+        clear_cache_provider (callable, optional): Async `/clearcache` source.
 
     Returns:
         CommandDispatcher: The dispatcher under test.
@@ -166,6 +168,7 @@ def _dispatcher(
         sessions_provider=sessions_provider,
         who_provider=who_provider,
         load_provider=load_provider,
+        clear_cache_provider=clear_cache_provider,
         ttl_s=ttl_s,
     )
 
@@ -830,3 +833,100 @@ def test_command_reply_is_attributed_to_the_wechat_user(tmp_path):
 
     messages = listener._state.recent(10, include_meta=True)
     assert messages[-1]["source"] == "user_wechat"
+
+
+def test_clearcache_command_uses_the_injected_provider():
+    """`/clearcache` answers from the cache source, never from the cluster."""
+    async def provider():
+        return "Cleared 2 cached WeChat replies. The im_web queue was not touched."
+
+    dispatcher = _dispatcher(clear_cache_provider=provider)
+    reply = _handle(dispatcher, "/clearcache")
+
+    assert reply == (
+        "Cleared 2 cached WeChat replies. The im_web queue was not touched."
+    )
+
+
+def test_clearcache_command_reports_missing_provider():
+    """A bridge without a cache source says so instead of answering nothing."""
+    dispatcher = _dispatcher()
+    reply = _handle(dispatcher, "/clearcache")
+
+    assert "unavailable" in reply
+
+
+def test_clearcache_command_rejects_arguments():
+    """`/clearcache` takes no argument, so an extra word is an error."""
+    async def provider():
+        return "Cleared 0 cached WeChat replies."
+
+    dispatcher = _dispatcher(clear_cache_provider=provider)
+    reply = _handle(dispatcher, "/clearcache extra")
+
+    assert reply == "Usage: /clearcache"
+
+
+def test_clearcache_command_runs_no_cluster_subprocess(cli):
+    """`/clearcache` is local, so it must never spawn the cluster CLI."""
+    async def provider():
+        return "Cleared 0 cached WeChat replies."
+
+    dispatcher = _dispatcher(clear_cache_provider=provider)
+    _handle(dispatcher, "/clearcache")
+
+    assert cli().calls == []
+
+
+def test_clearcache_command_is_listed_in_help():
+    """The operator must be able to discover the command from `/help`."""
+    assert "/clearcache" in slash_commands.help_text()
+
+
+def test_listener_clearcache_text_clears_only_the_wechat_queue(tmp_path):
+    """The listener's `/clearcache` source clears the WeChat queue only."""
+    import reply_cache
+
+    listener = _listener(tmp_path)
+    listener._state.cache_failed_reply(
+        SENDER, "wechat lost", reply_cache.DIRECTION_WECHAT
+    )
+    listener._state.cache_failed_reply(
+        SENDER, "web lost", reply_cache.DIRECTION_WEB
+    )
+
+    reply = asyncio.run(listener._clear_cache_text())
+
+    assert "Cleared 1 cached WeChat reply." in reply
+    assert "im_web queue was not touched" in reply
+    assert listener._state.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 0
+    assert listener._state.reply_cache(reply_cache.DIRECTION_WEB).entries() == [
+        (SENDER, "web lost")
+    ]
+
+
+def test_listener_clearcache_text_pluralises_a_count_above_one(tmp_path):
+    """Two cleared replies are reported in the plural, not as `1 reply`."""
+    import reply_cache
+
+    listener = _listener(tmp_path)
+    listener._state.cache_failed_reply(
+        SENDER, "wechat lost one", reply_cache.DIRECTION_WECHAT
+    )
+    listener._state.cache_failed_reply(
+        SENDER, "wechat lost two", reply_cache.DIRECTION_WECHAT
+    )
+
+    reply = asyncio.run(listener._clear_cache_text())
+
+    assert "Cleared 2 cached WeChat replies." in reply
+
+
+def test_listener_clearcache_text_reports_an_empty_queue(tmp_path):
+    """An empty queue is reported honestly, not as a failure."""
+    listener = _listener(tmp_path)
+
+    reply = asyncio.run(listener._clear_cache_text())
+
+    assert reply.startswith("No cached WeChat reply to clear.")
+    assert "im_web queue was not touched" in reply

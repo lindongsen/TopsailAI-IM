@@ -247,3 +247,24 @@ Feature: Slash commands
     When the operator sends "/load extra"
     Then the reply is "Usage: /load"
     And the cluster was never called
+
+  Scenario: Clearcache clears the cached WeChat replies without calling the cluster
+    Given the bridge is running
+    And the bridge holds one cached WeChat reply and one cached im_web reply
+    When the operator sends "/clearcache"
+    Then the reply is "Cleared 1 cached WeChat reply. The im_web queue was not touched."
+    And the cluster was never called
+    And the agent received nothing
+    And the im_web reply cache still holds one entry
+
+  Scenario: Clearcache reports an empty queue honestly
+    Given the bridge is running
+    When the operator sends "/clearcache"
+    Then the reply is "No cached WeChat reply to clear. The im_web queue was not touched."
+    And the cluster was never called
+
+  Scenario: Clearcache rejects an argument
+    Given the bridge is running
+    When the operator sends "/clearcache extra"
+    Then the reply is "Usage: /clearcache"
+    And the cluster was never called

@@ -723,3 +723,99 @@ def test_weixin_env_template_declares_the_web_bound():
     assert (
         'TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX="${TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX:-100}"'
     ) in env_file
+
+
+def test_clear_drops_every_cached_reply_and_reports_the_count():
+    """Clearing the queue reports how many replies were dropped."""
+    cache = reply_cache.ReplyCache()
+    cache.add("user-a", "first")
+    cache.add("user-a", "second")
+
+    assert cache.clear() == 2
+    assert cache.entries() == []
+    assert cache.count() == 0
+
+
+def test_clear_logs_the_count_and_never_the_text():
+    """The cleanup is observable, and the log never quotes the cached text."""
+    lines = []
+    cache = reply_cache.ReplyCache(log=lines.append)
+    cache.add("user-a", "secret answer")
+
+    cache.clear()
+
+    assert len(lines) == 1
+    assert "1 cached" in lines[0]
+    assert "secret answer" not in lines[0]
+
+
+def test_clear_keeps_the_flushed_record():
+    """Clearing the queue does not make an already delivered text sendable."""
+    cache = reply_cache.ReplyCache()
+    cache.add("user-a", "delivered")
+    cache.note_flushed("user-a", "delivered")
+
+    cache.clear()
+
+    assert cache.was_flushed("user-a", "delivered") is True
+    assert cache.claim("user-a", "delivered") is False
+
+
+def test_clear_keeps_an_in_flight_claim():
+    """A text being sent right now stays claimed after the queue is cleared."""
+    cache = reply_cache.ReplyCache()
+    cache.add("user-a", "in flight")
+    assert cache.claim("user-a", "in flight") is True
+
+    cache.clear()
+
+    assert cache.claim("user-a", "in flight") is False
+
+
+def test_clearing_the_wechat_queue_leaves_the_web_queue_untouched():
+    """The two directions are separate channels, so one clear never drops both."""
+    shared = state.ListenerState()
+    shared.cache_failed_reply("user-a", "wechat lost", reply_cache.DIRECTION_WECHAT)
+    shared.cache_failed_reply("user-a", "web lost", reply_cache.DIRECTION_WEB)
+
+    cleared = shared.clear_failed_replies(reply_cache.DIRECTION_WECHAT)
+
+    assert cleared == 1
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == []
+    assert shared.reply_cache(reply_cache.DIRECTION_WEB).entries() == [
+        ("user-a", "web lost")
+    ]
+    assert shared.snapshot()["failed_replies_by_direction"] == {
+        reply_cache.DIRECTION_WECHAT: 0,
+        reply_cache.DIRECTION_WEB: 1,
+    }
+
+
+def test_clearing_an_empty_queue_reports_zero():
+    """Clearing an empty queue is a normal result, not an error."""
+    shared = state.ListenerState()
+    assert shared.clear_failed_replies(reply_cache.DIRECTION_WECHAT) == 0
+
+
+def test_a_cleared_reply_is_not_resent_by_the_next_flush():
+    """A cleared reply is gone, so the next flush sends only the new text."""
+    shared = state.ListenerState()
+    shared.remember_context("user-a", "ctx-1")
+    shared.cache_failed_reply("user-a", "stale answer", reply_cache.DIRECTION_WECHAT)
+    shared.clear_failed_replies(reply_cache.DIRECTION_WECHAT)
+    recorder = Recorder()
+
+    _run(
+        reply_cache.deliver_or_cache(
+            shared, recorder, "user-a", "fresh answer", reply_cache.DIRECTION_WECHAT
+        )
+    )
+
+    assert recorder.calls == [("user-a", "fresh answer")]
+
+
+def test_clearing_an_unknown_direction_is_refused():
+    """A typo must not silently clear another direction's queue."""
+    shared = state.ListenerState()
+    with pytest.raises(ValueError):
+        shared.clear_failed_replies("telegram")

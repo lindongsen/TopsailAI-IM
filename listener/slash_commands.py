@@ -419,6 +419,18 @@ REGISTRY: dict[str, CommandSpec] = {
         build_argv=None,
         kind=KIND_LOCAL,
     ),
+    "clearcache": CommandSpec(
+        name="clearcache",
+        min_args=0,
+        max_args=0,
+        usage="/clearcache",
+        description=(
+            "Clear the cached replies that failed to reach WeChat. The im_web "
+            "queue is left untouched."
+        ),
+        build_argv=None,
+        kind=KIND_LOCAL,
+    ),
     "stop": CommandSpec(
         name="stop",
         min_args=1,

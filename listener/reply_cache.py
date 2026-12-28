@@ -187,6 +187,28 @@ class ReplyCache:
             self._entries = deque(remaining)
         return removed
 
+    def clear(self) -> int:
+        """Drop every cached reply and report how many were dropped.
+
+        The operator asks for this when the cached replies are no longer worth
+        resending: the conversation has moved on, or the channel has been down
+        long enough that the queued answers are stale. The cleanup is logged
+        with the count and never the text, because the cached text is the
+        operator's own conversation.
+
+        The flushed record and the in-flight claims are kept: they stop a
+        duplicate send, and clearing the queue does not make a text that was
+        already delivered safe to send again.
+
+        Returns:
+            int: How many cached replies were dropped.
+        """
+        cleared = len(self._entries)
+        self._entries.clear()
+        if cleared:
+            self._log(f"cleared {cleared} cached replies")
+        return cleared
+
     def claim(self, user_id: str, text: str) -> bool:
         """Reserve one text for sending, or report that it is already handled.
 
@@ -459,6 +481,26 @@ class ReplyCacheSet:
             int: The sum of the per-direction expired counts.
         """
         return sum(cache.expired() for cache in self._caches.values())
+
+    def clear(self, direction: str = DIRECTION_WECHAT) -> int:
+        """Drop every cached reply of one delivery direction.
+
+        Only the named direction is cleared. The other direction keeps its
+        queue, because the two are separate channels: the operator clearing the
+        WeChat queue must not discard a message the web page has not read yet.
+
+        Args:
+            direction (str): One of `DELIVERY_DIRECTIONS`.
+
+        Returns:
+            int: How many cached replies of that direction were dropped.
+
+        Raises:
+            ValueError: When the direction is not a known delivery direction,
+                because silently clearing another queue would drop the wrong
+                messages.
+        """
+        return self.cache(direction).clear()
 
 
 async def flush_pending_replies(cache, send, has_token) -> int:

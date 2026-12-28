@@ -394,3 +394,38 @@ def failover_env_names_role(harness, role):
         "TOPSAILAI_WEIXIN_FAILOVER_SECRET=bdd-failover-secret\n",
         encoding="utf-8",
     )
+
+
+@given("the bridge holds one cached WeChat reply and one cached im_web reply")
+def bridge_holds_cached_replies(harness):
+    """Seed one failed reply in each delivery direction.
+
+    The two queues are separate channels, so a scenario that clears the WeChat
+    queue must prove the im_web queue kept its entry.
+
+    Args:
+        harness (Harness): The running harness.
+    """
+    import reply_cache
+
+    harness.listener._state.cache_failed_reply(
+        HUMAN, "wechat lost", reply_cache.DIRECTION_WECHAT
+    )
+    harness.listener._state.cache_failed_reply(
+        HUMAN, "web lost", reply_cache.DIRECTION_WEB
+    )
+
+
+@then("the im_web reply cache still holds one entry")
+def im_web_cache_still_holds_one(harness):
+    """Assert the im_web queue was not cleared by the WeChat command.
+
+    Args:
+        harness (Harness): The running harness.
+    """
+    import reply_cache
+
+    entries = harness.listener._state.reply_cache(
+        reply_cache.DIRECTION_WEB
+    ).entries()
+    assert entries == [(HUMAN, "web lost")], entries
