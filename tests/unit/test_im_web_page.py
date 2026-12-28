@@ -82,6 +82,108 @@ def _parse(text: str):
     return json.loads(_run_node(script))
 
 
+def _page_script() -> str:
+    """Return the whole page script, including the renderer and event wiring.
+
+    Returns:
+        str: The JavaScript between the script tags.
+    """
+    document = im_web_page.render_page()
+    start = document.index("<script>") + len("<script>")
+    end = document.index("</script>")
+    return document[start:end]
+
+
+_DOM_HARNESS = """
+function makeElement(tag) {
+  var el = {
+    tagName: tag,
+    className: "",
+    hidden: false,
+    scrollTop: 0,
+    scrollHeight: 1000,
+    clientHeight: 0,
+    value: "",
+    files: [],
+    children: [],
+    listeners: {},
+    appendChild: function (child) { this.children.push(child); return child; },
+    addEventListener: function (name, fn) {
+      if (!this.listeners[name]) { this.listeners[name] = []; }
+      this.listeners[name].push(fn);
+    },
+    requestSubmit: function () {},
+    dispatch: function (name, event) {
+      var list = this.listeners[name] || [];
+      list.forEach(function (fn) { fn(event || {}); });
+    }
+  };
+  var text = "";
+  Object.defineProperty(el, "textContent", {
+    get: function () { return text; },
+    set: function (value) { text = value; if (value === "") { el.children = []; } }
+  });
+  return el;
+}
+var elements = {};
+["messages", "state", "notice", "send-form", "text", "media-form", "file", "scroll-hint"].forEach(function (id) {
+  elements[id] = makeElement("div");
+});
+global.document = {
+  getElementById: function (id) { return elements[id]; },
+  createElement: function (tag) { return makeElement(tag); },
+  createTextNode: function (text) { return { textContent: text }; },
+  createDocumentFragment: function () { return makeElement("fragment"); }
+};
+var payloads = [
+  { ok: true, logged_in: true, messages: [
+    { source: "user_wechat", destination: "agent", kind: "text", text: "hi", timestamp_ms: 1 },
+    { source: "agent", destination: "user_wechat", kind: "text", text: "hello", timestamp_ms: 2 },
+    { source: "im_web", destination: "agent", kind: "text", text: "typed", timestamp_ms: 3 }
+  ] },
+  { ok: true, logged_in: true, messages: [
+    { source: "user_wechat", destination: "agent", kind: "text", text: "hi", timestamp_ms: 1 },
+    { source: "agent", destination: "user_wechat", kind: "text", text: "hello", timestamp_ms: 2 },
+    { source: "im_web", destination: "agent", kind: "text", text: "typed", timestamp_ms: 3 },
+    { source: "agent", destination: "user_wechat", kind: "text", text: "new", timestamp_ms: 4 }
+  ] }
+];
+var fetchIndex = 0;
+global.fetch = function () {
+  var payload = payloads[Math.min(fetchIndex, payloads.length - 1)];
+  fetchIndex += 1;
+  return Promise.resolve({ json: function () { return Promise.resolve(payload); } });
+};
+var intervalFn = null;
+global.setInterval = function (fn) { intervalFn = fn; return 1; };
+"""
+
+_DOM_PROBE = """
+(async function () {
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var first = {
+    classes: elements.messages.children.map(function (child) { return child.className; }),
+    scrollTop: elements.messages.scrollTop,
+    hintHidden: elements["scroll-hint"].hidden
+  };
+  elements.messages.scrollTop = 0;
+  intervalFn();
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var second = {
+    classes: elements.messages.children.map(function (child) { return child.className; }),
+    scrollTop: elements.messages.scrollTop,
+    hintHidden: elements["scroll-hint"].hidden
+  };
+  elements["scroll-hint"].dispatch("click");
+  var afterClick = {
+    scrollTop: elements.messages.scrollTop,
+    hintHidden: elements["scroll-hint"].hidden
+  };
+  process.stdout.write(JSON.stringify({ first: first, second: second, afterClick: afterClick }));
+})();
+"""
+
+
 def test_heading_and_paragraph_blocks():
     """A heading and a paragraph become their own blocks."""
     blocks = _parse("# Title\n\nbody text")
@@ -178,21 +280,49 @@ def test_page_marks_a_failed_delivery():
     assert "undelivered" in document
 
 
-def test_page_uses_one_flow_with_coloured_endpoint_labels():
-    """Every message uses one flow and labels source, destination, and kind."""
+def test_user_source_messages_sit_on_the_right_and_colour_the_bubble():
+    """User-source messages align right and the bubble background names the source."""
     document = im_web_page.render_page()
 
     assert ".message.inbound" not in document
     assert ".message.outbound" not in document
-    assert "align-self: flex-end" not in document
-    assert "align-self: flex-start" not in document
-    assert 'item.className = "message"' in document
+    assert ".message.user-source { align-self: flex-end; }" in document
+    assert ".message.source-user-wechat { background:" in document
+    assert ".message.source-im-web { background:" in document
+    assert ".message.source-agent { background:" in document
+    assert ".message.source-scheduler { background:" in document
+    assert ".message.source-hook { background:" in document
+    assert ".message .label-source { color: inherit;" in document
+    assert ".message .label-destination { color: inherit;" in document
+    assert ".message .label-kind { color: inherit;" in document
     assert 'appendLabel("source", message.source, "label-source")' in document
     assert 'appendLabel("destination", message.destination, "label-destination")' in document
     assert 'appendLabel("kind", message.kind, "label-kind")' in document
-    assert ".label-source" in document
-    assert ".label-destination" in document
-    assert ".label-kind" in document
+
+
+def test_render_places_user_sources_right_and_keeps_the_reader_scroll():
+    """Rendered classes follow the source, and a scrolled-up reader keeps position."""
+    result = json.loads(
+        _run_node(_DOM_HARNESS + "\n" + _page_script() + "\n" + _DOM_PROBE)
+    )
+
+    assert result["first"]["classes"] == [
+        "message source-user-wechat user-source",
+        "message source-agent",
+        "message source-im-web user-source",
+    ]
+    assert result["first"]["scrollTop"] == 1000
+    assert result["first"]["hintHidden"] is True
+    assert result["second"]["classes"] == [
+        "message source-user-wechat user-source",
+        "message source-agent",
+        "message source-im-web user-source",
+        "message source-agent",
+    ]
+    assert result["second"]["scrollTop"] == 0
+    assert result["second"]["hintHidden"] is False
+    assert result["afterClick"]["scrollTop"] == 1000
+    assert result["afterClick"]["hintHidden"] is True
 
 
 def test_enter_sends_and_shift_enter_keeps_a_newline():
