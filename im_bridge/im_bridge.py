@@ -136,12 +136,14 @@ class Endpoint(Protocol):
 
 @dataclass
 class DispatchResult:
-    """The per-endpoint outcome of one dispatch.
+    """The persistence and per-endpoint outcome of one dispatch.
 
     A failure on one endpoint never suppresses another, so the result names both
-    the endpoints that received the message and the ones that failed.
+    the endpoints that received the message and the ones that failed. `row_id`
+    identifies the local record written before any endpoint was attempted.
     """
 
+    row_id: int | None = None
     delivered: tuple[str, ...] = ()
     failed: dict[str, str] = field(default_factory=dict)
 
@@ -153,6 +155,15 @@ class DispatchResult:
             bool: True when nothing failed.
         """
         return not self.failed
+
+    @property
+    def accepted(self) -> bool:
+        """Return whether the message was persisted before delivery.
+
+        Returns:
+            bool: True when the store returned a positive local row id.
+        """
+        return isinstance(self.row_id, int) and self.row_id > 0
 
 
 class UnknownDestination(Exception):
@@ -260,7 +271,9 @@ class ImBridge:
             return
         self._store.mark_delivery(row_id, delivery)
 
-    async def dispatch(self, message: BridgeMessage) -> DispatchResult:
+    async def dispatch(
+        self, message: BridgeMessage, require_persistence: bool = False
+    ) -> DispatchResult:
         """Deliver one message to every endpoint its destination names.
 
         Every resolved endpoint is attempted even when an earlier one fails, so
@@ -270,10 +283,13 @@ class ImBridge:
 
         Args:
             message (BridgeMessage): The message to deliver.
+            require_persistence (bool): Refuse delivery when the store cannot
+                write the message. Most observation-only paths keep the legacy
+                best-effort behavior; acceptance-sensitive callers set this.
 
         Returns:
-            DispatchResult: The endpoints that received it and the ones that
-                failed, with the failure reason.
+            DispatchResult: The local row id plus endpoints that received the
+                message and endpoints that failed, with each failure reason.
 
         Raises:
             UnknownDestination: When the destination is not registered, so
@@ -281,6 +297,9 @@ class ImBridge:
         """
         endpoints = self.resolve(message.destination)
         row_id = self.record(message, delivery=DELIVERY_PENDING)
+        if require_persistence and row_id is None:
+            return DispatchResult()
+
         delivered: list[str] = []
         failed: dict[str, str] = {}
         for endpoint in endpoints:
@@ -289,8 +308,10 @@ class ImBridge:
             except Exception as error:
                 reason = f"{type(error).__name__}: {error}"
                 failed[endpoint.name] = reason
-                self._log(f"delivery to {endpoint.name} failed: {reason}")
+                self._log(
+                    f"message {row_id} delivery to {endpoint.name} failed: {reason}"
+                )
                 continue
             delivered.append(endpoint.name)
         self.mark_delivery(row_id, DELIVERY_FAILED if failed else DELIVERY_SENT)
-        return DispatchResult(delivered=tuple(delivered), failed=failed)
+        return DispatchResult(row_id=row_id, delivered=tuple(delivered), failed=failed)

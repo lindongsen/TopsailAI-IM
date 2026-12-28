@@ -17,6 +17,7 @@ import stat
 import bridge_server
 import pytest
 import state
+import im_bridge
 
 
 class Recorder:
@@ -30,6 +31,25 @@ class Recorder:
         self.calls.append((user_id, text))
         if self._fail:
             raise RuntimeError("transport down")
+
+
+class RecordingStore:
+    """Persist bridge messages or simulate a failed local write."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.rows = []
+        self.updates = []
+
+    def record_id(self, message, now_ms=None):
+        if self.fail:
+            return None
+        self.rows.append(message)
+        return len(self.rows)
+
+    def mark_delivery(self, row_id, delivery):
+        self.updates.append((row_id, delivery))
+        return True
 
 
 async def _request(socket_path: str, payload: dict) -> dict:
@@ -707,6 +727,87 @@ def test_reply_now_reports_transport_failure(tmp_path):
     assert reply["ok"] is False
     assert "reply failed" in reply["error"]
     assert shared.peek_pending_reply() == "user-a"
+
+
+def test_reply_now_accepts_persisted_message_when_wechat_delivery_fails(tmp_path):
+    """A WeChat prepare failure must not undo im_bridge acceptance."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    shared.mark_pending_reply("user-a")
+    sender = Recorder(fail=True)
+    store = RecordingStore()
+    logs = []
+    bus = im_bridge.ImBridge(log=logs.append, store=store)
+    bus.register(im_bridge_endpoint("user_wechat", sender))
+    server = bridge_server.BridgeServer(
+        socket_path, shared, sender, message_bus=bus
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path, {"action": "reply_now", "text": "still working"}
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply == {
+        "ok": True,
+        "accepted": True,
+        "sent": False,
+        "message_id": 1,
+        "to": "user-a",
+        "reason": "RuntimeError: transport down",
+    }
+    assert store.updates == [(1, im_bridge.DELIVERY_FAILED)]
+    assert logs == [
+        "message 1 delivery to user_wechat failed: RuntimeError: transport down"
+    ]
+    assert shared.peek_pending_reply() == "user-a"
+
+
+def test_reply_now_refuses_delivery_when_im_bridge_persistence_fails(tmp_path):
+    """A failed local write must remain an error and must prevent delivery."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    shared.mark_pending_reply("user-a")
+    sender = Recorder()
+    bus = im_bridge.ImBridge(store=RecordingStore(fail=True))
+    bus.register(im_bridge_endpoint("user_wechat", sender))
+    server = bridge_server.BridgeServer(
+        socket_path, shared, sender, message_bus=bus
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path, {"action": "reply_now", "text": "still working"}
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is False
+    assert reply["accepted"] is False
+    assert "persistence failed" in reply["error"]
+    assert sender.calls == []
+
+
+def im_bridge_endpoint(name, sender):
+    """Build one endpoint double around a send recorder."""
+
+    class Endpoint:
+        """Forward bridge messages to the supplied recorder."""
+
+        async def deliver(self, message):
+            await sender(message.user_id, message.text)
+
+    endpoint = Endpoint()
+    endpoint.name = name
+    return endpoint
 
 
 async def _request_raw(socket_path: str, raw: bytes) -> dict:

@@ -21,7 +21,15 @@ from pathlib import Path
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
-from im_bridge import normalize_source
+from im_bridge import (
+    DELIVERY_PENDING,
+    DIRECTION_OUT,
+    SOURCE_AGENT,
+    SOURCE_USER_WECHAT,
+    BridgeMessage,
+    ImBridge,
+    normalize_source,
+)
 from reply_cache import DIRECTION_WECHAT, deliver_or_cache
 from state import ListenerState
 
@@ -94,6 +102,7 @@ class BridgeServer:
         inject_btw: InjectBtw | None = None,
         operator_user: str = "",
         exclude_session_ids: tuple[str, ...] = (),
+        message_bus: ImBridge | None = None,
     ) -> None:
         """Store the socket location, shared state and callbacks.
 
@@ -123,6 +132,9 @@ class BridgeServer:
                 request instead of delivering it, so a producer that loops
                 back into its own session is stopped at the bridge instead of
                 relying on the producer's own guard.
+            message_bus (ImBridge | None): The listener-owned message bus used
+                to persist and dispatch accepted mid-turn replies. None keeps
+                the legacy direct-send path for isolated test servers.
         """
         self._socket_path = socket_path
         self._state = state
@@ -138,6 +150,7 @@ class BridgeServer:
         self._inject_btw = inject_btw
         self._operator_user = operator_user
         self._exclude_session_ids = frozenset(exclude_session_ids)
+        self._message_bus = message_bus
         self._server: asyncio.AbstractServer | None = None
         # Last delivered answer digest per agent, oldest first. It exists so one
         # agent cannot deliver the identical answer twice; it is not a rate
@@ -663,41 +676,69 @@ class BridgeServer:
         return await self._send_to_pending(request, "notice")
 
     async def _action_reply_now(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Send text to the waiting conversation mid-turn, keeping the marker.
+        """Persist a mid-turn reply, then attempt WeChat delivery.
 
-        The agent calls this through the weixin_chat-reply tool when the operator
-        asks something while a task is still running. The reply has to reach the
-        conversation immediately and the turn has to continue afterwards, so the
-        marker is peeked rather than consumed: the final answer still needs a
-        recipient, and consuming it here would drop that answer.
-
-        This is the one action allowed to fall back to the configured operator
-        when no conversation is waiting. The reason is that the operator can
-        drive the agent from a channel that never reaches WeChat — the ai_team
-        input path, a cluster delivery, a scheduler task — and in that case no
-        inbound message exists, so no marker is ever set and the reply would be
-        refused forever. The fallback is deliberately narrow:
-
-        - it applies only here, never to the automatic hooks, because a hook
-          runs on every turn and would message the operator about turns that
-          have nothing to do with him;
-        - it addresses the configured operator, never "whoever last messaged
-          the bot", so it is a configured recipient rather than a guess;
-        - it is disabled when no operator is configured, so an empty allowlist
-          keeps the original refuse-when-nothing-is-pending behaviour.
-
-        The reply is prefixed so the operator can tell an interim answer from the
-        final result, which arrives unprefixed when the turn ends.
+        The tool's success boundary is the durable im_bridge row. A downstream
+        WeChat failure is returned as delivery metadata and logged by the bus,
+        but does not turn an accepted tool call into an error.
 
         Args:
             request (dict[str, Any]): The decoded request.
 
         Returns:
-            dict[str, Any]: Whether the reply was sent, and to whom.
+            dict[str, Any]: Acceptance and independent WeChat delivery status.
         """
-        return await self._send_to_pending(
-            request, "reply", REPLY_PREFIX, allow_operator_fallback=True
+        text = request.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return {"ok": False, "error": "parameter 'text' must be a non-empty string"}
+        if len(text) > MAX_TEXT_CHARS:
+            return {
+                "ok": False,
+                "error": f"text is longer than {MAX_TEXT_CHARS} characters",
+            }
+
+        user_id = self._state.peek_pending_reply() or self._operator_user
+        if not user_id:
+            return {"ok": True, "sent": False, "reason": "no pending weixin reply"}
+        if self._message_bus is None:
+            return await self._send_to_pending(
+                request, "reply", REPLY_PREFIX, allow_operator_fallback=True
+            )
+
+        message = BridgeMessage(
+            source=SOURCE_AGENT,
+            text=f"{REPLY_PREFIX}{text}",
+            user_id=user_id,
+            destination=SOURCE_USER_WECHAT,
+            direction=DIRECTION_OUT,
+            delivery=DELIVERY_PENDING,
         )
+        result = await self._message_bus.dispatch(message, require_persistence=True)
+        if not result.accepted:
+            self._state.set_error("reply failed: im_bridge persistence failed")
+            return {
+                "ok": False,
+                "accepted": False,
+                "error": "reply failed: im_bridge persistence failed",
+                "to": user_id,
+            }
+
+        sent = SOURCE_USER_WECHAT in result.delivered
+        response = {
+            "ok": True,
+            "accepted": True,
+            "sent": sent,
+            "message_id": result.row_id,
+            "to": user_id,
+        }
+        if not sent:
+            reason = result.failed.get(SOURCE_USER_WECHAT, "delivery failed")
+            self._state.set_error(
+                f"reply delivery failed: message_id={result.row_id} "
+                f"to={user_id} reason={reason}"
+            )
+            response["reason"] = reason
+        return response
 
     async def _send_to_pending(
         self,

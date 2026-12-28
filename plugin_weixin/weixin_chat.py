@@ -41,12 +41,11 @@ MAX_TEXT_CHARS = 8000
 
 
 def reply(text: str) -> str:
-    """Send a message to the waiting WeChat conversation without ending the turn.
+    """Submit a mid-turn reply to im_bridge without ending the turn.
 
-    Use this when the operator asks a question while a task is still running and
-    the answer should not wait for the final result. The message is delivered
-    immediately and the task continues afterwards. The final answer is still
-    sent separately when the turn ends.
+    The tool reports success once im_bridge has durably accepted the message.
+    Delivery to the user's WeChat is a later outcome: its failure is diagnosed
+    by the listener and does not change an accepted tool result.
 
     Only the conversation that is currently waiting can be reached, or the
     configured operator when this turn was started from a channel that never
@@ -55,13 +54,12 @@ def reply(text: str) -> str:
     must not be able to message anyone else.
 
     Args:
-        text (str): The message text to send now. Keep it short: this is an
+        text (str): The message text to submit. Keep it short: this is an
             interim answer, not the final report.
 
     Returns:
-        str: "ok" when the message was accepted, "not sent: <reason>" when no
-            conversation is waiting and no operator is configured, otherwise
-            "error: <reason>".
+        str: "ok" when im_bridge accepted the message, "not sent: <reason>"
+            when there is no recipient to accept it, otherwise "error: <reason>".
     """
     if not isinstance(text, str) or not text.strip():
         return "error: parameter 'text' must be a non-empty string"
@@ -79,11 +77,11 @@ def reply(text: str) -> str:
     if not reply_body.get("ok"):
         reason = reply_body.get("error") or "unknown bridge error"
         return f"error: {reason}"
-
+    if reply_body.get("accepted"):
+        return "ok"
     if not reply_body.get("sent"):
         reason = reply_body.get("reason") or "no waiting conversation"
         return f"not sent: {reason}"
-
     return "ok"
 
 

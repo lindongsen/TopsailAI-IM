@@ -185,6 +185,28 @@ class Listener:
             ),
             log=log.write,
         )
+        # The ORM message store: the bus persists every message it carries so an
+        # operator can answer, after the fact, where a message came from and
+        # where it went. Most paths treat the store as observation, while the
+        # mid-turn reply tool explicitly requires a successful write.
+        self._message_store = MessageStore(
+            url=config.message_store_url or default_store_url(config.state_dir),
+            log=log.write,
+            retention_days=config.message_retention_days,
+        )
+        self._bridge_bus = ImBridge(log=log.write, store=self._message_store)
+        self._bridge_bus.register(AgentEndpoint(self._enqueue_agent_message))
+        self._bridge_bus.register(
+            UserWechatEndpoint(
+                lambda user_id, text: deliver_or_cache(
+                    self._state,
+                    self._send_bridge_text,
+                    user_id,
+                    text,
+                    DIRECTION_WECHAT,
+                )
+            )
+        )
         self._bridge = BridgeServer(
             socket_path=config.socket_path,
             state=self._state,
@@ -197,6 +219,7 @@ class Listener:
             inject_btw=self._inject_btw,
             operator_user=config.operator_user,
             exclude_session_ids=config.bridge_exclude_session_ids,
+            message_bus=self._bridge_bus,
         )
         self._stopped = asyncio.Event()
         # Set only when the exit is an explicit stop. A restart leaves it False
@@ -301,24 +324,6 @@ class Listener:
         self._queue_max = config.queue_max
         self._worker = None
         self._delivering_user = ""
-        # The ORM message store: the bus persists every message it carries so an
-        # operator can answer, after the fact, where a message came from and
-        # where it went. The store is an observation, never a delivery
-        # guarantee, so a store that cannot be opened is logged and treated as
-        # absent instead of stopping the listener.
-        self._message_store = MessageStore(
-            url=config.message_store_url or default_store_url(config.state_dir),
-            log=log.write,
-            retention_days=config.message_retention_days,
-        )
-        # The message bus: the core that owns where a message came from and
-        # where it goes. The listener registers the two endpoints it owns — the
-        # agent, which receives every inbound message into the delivery queue,
-        # and the external WeChat user, which receives a reply over the
-        # conversation — so routing reaches them without editing the bus.
-        self._bridge_bus = ImBridge(log=log.write, store=self._message_store)
-        self._bridge_bus.register(AgentEndpoint(self._enqueue_agent_message))
-        self._bridge_bus.register(UserWechatEndpoint(self._send_text))
 
     async def _status_text(self) -> str:
         """Render the state of the agent this listener itself launched.
@@ -1151,6 +1156,40 @@ class Listener:
             raise
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
         self._record_outbound(user_id, text, "text")
+
+    async def _send_bridge_text(self, user_id: str, text: str) -> None:
+        """Send text already persisted by the bridge without writing it twice.
+
+        Args:
+            user_id (str): The WeChat user id.
+            text (str): The persisted message text.
+
+        Raises:
+            RuntimeError: When WeChat delivery is unavailable.
+        """
+        self._require_wechat_connection()
+        context_token = self._state.context_token_for(user_id)
+        if not context_token:
+            raise RuntimeError(
+                f"no context token for {user_id}; that user must message the bot first"
+            )
+        record = self._state.add_outbound(
+            RecentMessage(
+                user_id=user_id,
+                text=text,
+                kind="text",
+                timestamp_ms=_now_ms(),
+                source=SOURCE_AGENT,
+                destination=SOURCE_USER_WECHAT,
+                delivery=DELIVERY_PENDING,
+            )
+        )
+        try:
+            await self._adapter.send_text(user_id, context_token, text)
+        except Exception:
+            self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
+            raise
+        self._state.mark_outbound_delivery(record, DELIVERY_SENT)
 
     def _require_wechat_connection(self) -> None:
         """Refuse an outbound send while the connect marker is present.
