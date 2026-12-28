@@ -826,11 +826,13 @@ def test_a_cached_command_reply_keeps_its_source_after_a_flush():
 
 
 def test_deliver_or_cache_keeps_the_source_of_a_failed_command_reply():
-    """A failed command reply must be cached with its own source, not agent."""
+    """A failed command reply is final and still carries its own source."""
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
+    calls = []
 
     async def failing_send(user_id: str, text: str, source: str = "agent") -> None:
+        calls.append((user_id, text, source))
         raise RuntimeError("prepare failed")
 
     with pytest.raises(RuntimeError):
@@ -845,5 +847,6 @@ def test_deliver_or_cache_keeps_the_source_of_a_failed_command_reply():
             )
         )
 
+    assert calls == [("user-a", "listed 3 tasks", "command")]
     entries = shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries_with_source()
-    assert entries == [("user-a", "listed 3 tasks", "command")]
+    assert entries == []
