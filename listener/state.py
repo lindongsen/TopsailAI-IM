@@ -308,6 +308,23 @@ class ListenerState:
         """
         return self._reply_caches.cache(direction)
 
+    def clear_failed_replies(self, direction: str = DIRECTION_WECHAT) -> int:
+        """Drop every cached reply of one delivery direction.
+
+        The operator asks for this when the queued replies are no longer worth
+        resending. Only the named direction is cleared: the two directions are
+        separate channels, so clearing the WeChat queue must not discard a
+        message the web page has not read yet.
+
+        Args:
+            direction (str): The delivery direction whose queue is cleared.
+
+        Returns:
+            int: How many cached replies of that direction were dropped.
+        """
+        with self._lock:
+            return self._reply_caches.clear(direction)
+
     def add_recent(self, message: RecentMessage) -> None:
         """Append one inbound message, dropping the oldest when full.
 

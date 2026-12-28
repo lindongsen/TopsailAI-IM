@@ -207,6 +207,18 @@ pressure is optional: a kernel without `/proc/pressure/memory` simply omits
 that line. Only aggregate counters are read, so no process command line, host
 secret, address, or credential can appear in the reply.
 
+### Clearing the failed-reply cache is a local command
+
+`/clearcache` drops the cached replies that failed to reach the user's WeChat and
+reports how many it dropped. It is a local command, so it runs no subprocess and
+never reaches the agent.
+
+Only the WeChat queue is cleared. The im_web queue is a separate delivery
+direction and the web page reads everything at once, so the reply states that the
+im_web queue was not touched. The flushed record and the in-flight claims survive
+the clear, because clearing the queue must not make a text that was already
+delivered sendable again.
+
 ### Commands are executed as data, never as a shell
 
 The cluster CLI is invoked with an argv array and no shell, so shell
