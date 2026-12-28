@@ -1,0 +1,268 @@
+'''
+Author: DawsonLin
+Email: lin_dongsen@126.com
+Created: 2026-12-29
+Purpose: Stdlib access to the im_bridge message store when the listener is down.
+
+The listener owns the message store and writes it through an ORM. When the
+listener process is not running, the bridge socket does not exist, so an agent
+answer has nowhere to go: the hook only logs the missing socket and the message
+is lost. This module is the one recorded exception that lets a client write an
+im_web-only record and read the bounded recent history directly from the same
+store, without the listener and without importing the listener package.
+
+It is stdlib-only on purpose. The reply hook runs in a restricted process with
+no third-party packages, and the im_web package ships this module beside the
+shared bridge client, so neither may depend on SQLAlchemy.
+
+The table it creates is the same `bridge_messages` table the ORM creates, with
+the same ten NOT NULL columns, so the listener's ORM read sees one shape no
+matter which side wrote the row. Only a SQLite URL can be opened here: a
+PostgreSQL URL is reported as unavailable rather than written somewhere else.
+
+Nothing here performs I/O at import time.
+'''
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import time
+
+# The default store file beside the other listener state, matching the ORM
+# store's own default so both sides resolve the same database.
+DEFAULT_STORE_FILENAME = "messages.db"
+# A year of history, matching the ORM store's default retention window.
+DEFAULT_RETENTION_DAYS = 365
+MS_PER_DAY = 24 * 60 * 60 * 1000
+
+# The closed vocabulary values this module writes. They are repeated here
+# rather than imported, because the listener package is not importable from the
+# hook process and the im_web package must not import the listener.
+SOURCE_AGENT = "agent"
+SOURCE_IM_WEB = "im_web"
+DIRECTION_OUT = "out"
+DELIVERY_SENT = "sent"
+
+# The table definition, column for column the same as the ORM model. A row
+# written here is read by the listener's ORM query, so the shape must match.
+CREATE_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS bridge_messages (
+    id INTEGER NOT NULL,
+    source VARCHAR(32) NOT NULL,
+    destination VARCHAR(64) NOT NULL,
+    user_id VARCHAR(128) NOT NULL,
+    text TEXT NOT NULL,
+    kind VARCHAR(32) NOT NULL,
+    timestamp_ms BIGINT NOT NULL,
+    direction VARCHAR(8) NOT NULL,
+    delivery VARCHAR(16) NOT NULL,
+    created_at_ms BIGINT NOT NULL,
+    PRIMARY KEY (id)
+)
+"""
+
+
+def default_store_url(state_dir: str) -> str:
+    """Return the default SQLite URL for a state directory.
+
+    Args:
+        state_dir (str): The listener state directory.
+
+    Returns:
+        str: A URL pointing at the message database in that directory.
+    """
+    return f"sqlite:///{os.path.join(state_dir, DEFAULT_STORE_FILENAME)}"
+
+
+def resolve_store_url(state_dir: str) -> str:
+    """Resolve the message store URL from the environment or the default.
+
+    The listener reads `TOPSAILAI_WEIXIN_MESSAGE_STORE_URL` at its own
+    configuration boundary. A client process that never received that variable
+    still resolves the same default file from the state directory, so the two
+    sides agree on one database without extra configuration.
+
+    Args:
+        state_dir (str): The listener state directory.
+
+    Returns:
+        str: The configured store URL, or the default SQLite URL.
+    """
+    explicit = (os.environ.get("TOPSAILAI_WEIXIN_MESSAGE_STORE_URL") or "").strip()
+    if explicit:
+        return explicit
+    return default_store_url(state_dir)
+
+
+def sqlite_path_from_url(url: str) -> str:
+    """Return the filesystem path of a SQLite URL, or an empty string.
+
+    Only a file-backed SQLite URL can be opened by the stdlib driver. A
+    PostgreSQL URL, an in-memory database, or an unreadable value returns an
+    empty string so the caller reports the store as unavailable instead of
+    writing somewhere else.
+
+    Args:
+        url (str): The configured store URL.
+
+    Returns:
+        str: The absolute database path, or an empty string when unsupported.
+    """
+    if not isinstance(url, str):
+        return ""
+    if not url.startswith("sqlite:///"):
+        return ""
+    path = url[len("sqlite:///"):]
+    if not path or path == ":memory:":
+        return ""
+    return os.path.abspath(os.path.expanduser(path))
+
+
+def _connect(path: str) -> sqlite3.Connection:
+    """Open one SQLite connection and make sure the table exists.
+
+    Args:
+        path (str): Absolute path of the database file.
+
+    Returns:
+        sqlite3.Connection: An open connection with the schema present.
+    """
+    directory = os.path.dirname(path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    connection = sqlite3.connect(path, timeout=5.0)
+    connection.execute(CREATE_TABLE_SQL)
+    return connection
+
+
+def _prune(connection: sqlite3.Connection, now_ms: int, retention_days: int) -> int:
+    """Delete rows older than the retention window.
+
+    Args:
+        connection (sqlite3.Connection): An open connection.
+        now_ms (int): The current time in milliseconds.
+        retention_days (int): Days a row is kept before it is pruned.
+
+    Returns:
+        int: The number of rows deleted.
+    """
+    cutoff = now_ms - retention_days * MS_PER_DAY
+    cursor = connection.execute(
+        "DELETE FROM bridge_messages WHERE created_at_ms < ?", (cutoff,)
+    )
+    return int(cursor.rowcount or 0)
+
+
+def record_im_web_message(
+    store_url: str,
+    text: str,
+    user_id: str = "",
+    kind: str = "text",
+    now_ms: int | None = None,
+    retention_days: int = DEFAULT_RETENTION_DAYS,
+) -> int | None:
+    """Persist one agent answer as an im_web-only record.
+
+    The row is written with source `agent`, destination `im_web`, direction
+    `out` and delivery `sent`, which is exactly what the bridge writes when the
+    listener is up but WeChat is unavailable. A caller that gets a row id back
+    may report acceptance; a caller that gets None must report a failure.
+
+    Args:
+        store_url (str): The configured message store URL.
+        text (str): The agent answer text.
+        user_id (str): The conversation the answer was addressed to.
+        kind (str): The message kind, normally `text`.
+        now_ms (int | None): The current time in milliseconds, or None.
+        retention_days (int): Days a row is kept before it is pruned.
+
+    Returns:
+        int | None: The new row id, or None when the row was not written.
+    """
+    path = sqlite_path_from_url(store_url)
+    if not path:
+        return None
+    moment = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    days = retention_days if isinstance(retention_days, int) and retention_days > 0 else DEFAULT_RETENTION_DAYS
+    try:
+        connection = _connect(path)
+    except (OSError, sqlite3.Error):
+        return None
+    try:
+        with connection:
+            cursor = connection.execute(
+                "INSERT INTO bridge_messages "
+                "(source, destination, user_id, text, kind, timestamp_ms, "
+                "direction, delivery, created_at_ms) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    SOURCE_AGENT,
+                    SOURCE_IM_WEB,
+                    user_id or "",
+                    text,
+                    kind or "text",
+                    moment,
+                    DIRECTION_OUT,
+                    DELIVERY_SENT,
+                    moment,
+                ),
+            )
+            row_id = int(cursor.lastrowid)
+            _prune(connection, moment, days)
+    except sqlite3.Error:
+        return None
+    finally:
+        connection.close()
+    return row_id
+
+
+def read_recent(store_url: str, limit: int = 50) -> list[dict]:
+    """Return the newest stored messages, oldest first.
+
+    The shape matches what the bridge's `recent` action returns with
+    `include_outbound` and `include_meta`, so the im_web page renders a durable
+    read exactly like a socket read.
+
+    Args:
+        store_url (str): The configured message store URL.
+        limit (int): Maximum number of rows to return.
+
+    Returns:
+        list[dict]: The newest messages, oldest first.
+
+    Raises:
+        OSError: When the store cannot be opened or read, so the caller reports
+            an explicit error instead of an empty success.
+    """
+    path = sqlite_path_from_url(store_url)
+    if not path:
+        raise OSError("message store URL is not a SQLite file")
+    if not os.path.exists(path):
+        raise OSError(f"message store {path} does not exist")
+    bounded = max(1, int(limit))
+    connection = sqlite3.connect(path, timeout=5.0)
+    try:
+        rows = connection.execute(
+            "SELECT user_id, text, kind, timestamp_ms, source, destination, "
+            "direction, delivery FROM bridge_messages "
+            "ORDER BY id DESC LIMIT ?",
+            (bounded,),
+        ).fetchall()
+    finally:
+        connection.close()
+    messages = [
+        {
+            "user_id": row[0],
+            "text": row[1],
+            "kind": row[2],
+            "timestamp_ms": row[3],
+            "source": row[4],
+            "destination": row[5],
+            "direction": row[6],
+            "delivery": row[7],
+        }
+        for row in rows
+    ]
+    messages.reverse()
+    return messages

@@ -35,6 +35,10 @@ class CustomChannelPolicy:
         self.pending = "custom-user"
         self.deliveries = []
 
+    def available(self) -> bool:
+        """Report the custom channel as reachable."""
+        return True
+
     def recipient_refusal(self, recipient: str, *, explicit: bool) -> str:
         """Accept only the custom channel's known recipient."""
         if recipient == "custom-user":

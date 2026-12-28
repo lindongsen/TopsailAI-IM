@@ -70,8 +70,15 @@ def _run(coro):
     return asyncio.run(coro)
 
 
-def _weixin_policy(shared, operator_user=""):
-    """Build the WeChat channel policy for one test server."""
+def _weixin_policy(shared, operator_user="", connected=True):
+    """Build the WeChat channel policy for one test server.
+
+    Most tests exercise the WeChat delivery path, so the state is marked
+    connected by default. A test that covers the unavailable channel passes
+    `connected=False` and leaves the state logged out.
+    """
+    if connected:
+        shared.set_logged_in("bot-1")
     return weixin_channel_policy.WeixinChannelPolicy(shared, operator_user)
 
 
@@ -834,6 +841,7 @@ def test_reply_now_accepts_persisted_message_when_wechat_delivery_fails(tmp_path
         "sent": False,
         "message_id": 1,
         "to": "user-a",
+        "destination": "user_wechat",
         "reason": "RuntimeError: transport down",
     }
     assert store.updates == [(1, im_bridge.DELIVERY_FAILED)]

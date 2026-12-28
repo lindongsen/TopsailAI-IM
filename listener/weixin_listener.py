@@ -66,6 +66,7 @@ from im_bridge import (
     DIRECTION_OUT,
     SOURCE_AGENT,
     SOURCE_HOOK,
+    SOURCE_IM_WEB,
     SOURCE_USER_WECHAT,
     BridgeMessage,
     ImBridge,
@@ -83,7 +84,7 @@ from reply_cache import (
 from rotating_log import RotatingLog
 from session_history import SessionHistory
 from slash_commands import run_cluster_command
-from state import RecentMessage
+from state import MAX_RECENT_MESSAGES, RecentMessage
 from weixin_channel_state import WeixinChannelState
 from weixin_channel_policy import WeixinChannelPolicy
 from state_hooks import StateHookRunner
@@ -197,6 +198,7 @@ class Listener:
             retention_days=config.message_retention_days,
         )
         self._bridge_bus = ImBridge(log=log.write, store=self._message_store)
+        self._seed_outbound_from_store()
         self._bridge_bus.register(AgentEndpoint(self._enqueue_agent_message))
         self._bridge_bus.register(
             UserWechatEndpoint(
@@ -220,7 +222,10 @@ class Listener:
             inject_inbound=self._inject_inbound,
             inject_btw=self._inject_btw,
             channel_policy=WeixinChannelPolicy(
-                self._state, config.operator_user
+                self._state,
+                config.operator_user,
+                connect_enabled=self.connect_enabled,
+                configured=self.wechat_configured,
             ),
             exclude_session_ids=config.bridge_exclude_session_ids,
             message_bus=self._bridge_bus,
@@ -547,6 +552,30 @@ class Listener:
             )
             return True
         return False
+
+    def wechat_configured(self) -> bool:
+        """Report whether WeChat credentials exist for this deployment.
+
+        A deployment with no credentials file has never been configured for
+        WeChat, so the bridge must not attempt a WeChat delivery. A file that
+        exists but cannot be read is reported and treated as configured: a
+        broken file must not silently disable the bot, and the operator can
+        see the reason in the log.
+
+        Returns:
+            bool: True when a credentials file is present.
+        """
+        path = self._config.token_path
+        try:
+            os.stat(path)
+        except FileNotFoundError:
+            return False
+        except OSError as error:
+            self._log.write(
+                f"could not read credentials file {path}: {error}; treating WeChat as configured"
+            )
+            return True
+        return True
 
     async def _stay_disconnected(self) -> None:
         """Serve the agent-facing half while the WeChat connection stays closed.
@@ -1360,6 +1389,41 @@ class Listener:
                 delivery=delivery,
             )
         )
+
+    def _seed_outbound_from_store(self) -> None:
+        """Seed the outbound buffer with im_web-only records from the store.
+
+        A message written while the listener was down lives only in the durable
+        store, so the in-memory buffer would not show it after a restart. Only
+        `agent -> im_web` rows are seeded: those are the records the listener
+        itself never saw live. A store that cannot be read seeds nothing, so a
+        broken store never stops the listener from starting.
+
+        Returns:
+            None: The seeded count is logged, not returned.
+        """
+        store = getattr(self, "_message_store", None)
+        if store is None:
+            return
+        rows = store.recent(limit=MAX_RECENT_MESSAGES)
+        seeded = [
+            RecentMessage(
+                user_id=row.user_id,
+                text=row.text,
+                kind=row.kind,
+                timestamp_ms=row.timestamp_ms,
+                source=row.source,
+                destination=row.destination,
+                delivery=row.delivery,
+            )
+            for row in reversed(rows)
+            if row.source == SOURCE_AGENT and row.destination == SOURCE_IM_WEB
+        ]
+        if not seeded:
+            return
+        added = self._state.seed_outbound(seeded)
+        if added:
+            self._log.write(f"seeded {added} im_web-only outbound record(s) from the store")
 
     async def _sleep(self, seconds: float) -> None:
         """Sleep, but wake immediately when a stop is requested.

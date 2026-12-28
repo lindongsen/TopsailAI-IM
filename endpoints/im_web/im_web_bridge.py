@@ -29,6 +29,7 @@ if TOOLS_DIR not in sys.path:
     sys.path.insert(0, TOOLS_DIR)
 
 import weixin_bridge  # noqa: E402  (path is prepared above)
+import weixin_direct_store  # noqa: E402  (path is prepared above)
 
 # The bridge refuses text above this limit rather than truncating it, so the
 # channel checks it first and the operator gets a usable message.
@@ -52,11 +53,12 @@ def _bridge_config(config):
         config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
 
     Returns:
-        weixin_bridge.BridgeConfig: The socket location and timeout.
+        weixin_bridge.BridgeConfig: The socket location, timeout and store URL.
     """
     return weixin_bridge.BridgeConfig(
         socket_path=config.bridge_socket,
         timeout_s=config.bridge_timeout_s,
+        store_url=getattr(config, "message_store_url", ""),
     )
 
 
@@ -140,6 +142,33 @@ def recent(config, limit, include_outbound=True, include_meta=True):
     if not isinstance(messages, list):
         return []
     return [message for message in messages if isinstance(message, dict)]
+
+
+def durable_recent(config, limit):
+    """Read the newest messages from the durable store, oldest first.
+
+    This is the one recorded exception to the channel's socket-only rule: when
+    the bridge socket is unreachable the listener is not running, so the page
+    reads the same message store the listener writes. The reader is the shared
+    stdlib module the reply hook uses, so both sides agree on one schema.
+
+    Args:
+        config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
+        limit (int): How many messages to ask for, 1 to 50.
+
+    Returns:
+        list[dict]: The newest messages, oldest first.
+
+    Raises:
+        BridgeError: When the store cannot be read, so the caller reports an
+            explicit error instead of an empty success.
+    """
+    bounded = max(1, min(int(limit), MAX_RECENT_LIMIT))
+    store_url = getattr(config, "message_store_url", "")
+    try:
+        return weixin_direct_store.read_recent(store_url, bounded)
+    except (OSError, ValueError) as error:
+        raise BridgeError(f"error: durable message store unavailable: {error}") from error
 
 
 def inject_inbound(config, user_id, text, kind="text"):

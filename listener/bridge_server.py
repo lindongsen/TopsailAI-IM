@@ -26,8 +26,10 @@ from bridge_state import BridgeState
 from channel_policy import ChannelPolicy, NoOpChannelPolicy
 from im_bridge import (
     DELIVERY_PENDING,
+    DELIVERY_SENT,
     DIRECTION_OUT,
     SOURCE_AGENT,
+    SOURCE_IM_WEB,
     BridgeMessage,
     ImBridge,
     normalize_source,
@@ -596,6 +598,9 @@ class BridgeServer:
                 "reason": f"duplicate answer from {agent_id}",
             }
 
+        if not self._channel.available():
+            return self._record_im_web_only(text, user_id, agent_id, digest)
+
         try:
             await self._channel.deliver(self._send_text, user_id, text)
         except Exception as error:
@@ -606,6 +611,57 @@ class BridgeServer:
 
         self._remember_agent_digest(agent_id, digest)
         return {"ok": True, "sent": True, "to": user_id, "agent_id": agent_id}
+
+    def _record_im_web_only(
+        self, text: str, user_id: str, agent_id: str, digest: str
+    ) -> dict[str, Any]:
+        """Persist one agent answer for im_web only when WeChat is unavailable.
+
+        The WeChat transport is never called. The answer is written as an
+        `agent -> im_web` record with delivery `sent`, so the im_web page can
+        observe it and the caller learns the message was accepted for im_web.
+
+        Args:
+            text (str): The agent answer.
+            user_id (str): The conversation the answer was addressed to.
+            agent_id (str): The agent that produced the answer.
+            digest (str): Digest of the answer, recorded on success.
+
+        Returns:
+            dict[str, Any]: Acceptance and the im_web destination, or an error
+                when the record could not be persisted.
+        """
+        message = BridgeMessage(
+            source=SOURCE_AGENT,
+            text=text,
+            user_id=user_id,
+            destination=SOURCE_IM_WEB,
+            direction=DIRECTION_OUT,
+            delivery=DELIVERY_SENT,
+        )
+        row_id = (
+            self._message_bus.record(message, delivery=DELIVERY_SENT)
+            if self._message_bus is not None
+            else None
+        )
+        if row_id is None:
+            self._state.set_error("reply failed: im_bridge persistence failed")
+            return {
+                "ok": False,
+                "accepted": False,
+                "error": "reply failed: im_bridge persistence failed",
+                "to": user_id,
+            }
+        self._remember_agent_digest(agent_id, digest)
+        return {
+            "ok": True,
+            "accepted": True,
+            "sent": True,
+            "message_id": row_id,
+            "destination": SOURCE_IM_WEB,
+            "to": user_id,
+            "agent_id": agent_id,
+        }
 
     def _remember_agent_digest(self, agent_id: str, digest: str) -> None:
         """Record the last delivered answer digest for one agent.
@@ -642,11 +698,11 @@ class BridgeServer:
         return await self._send_to_pending(request, "notice")
 
     async def _action_reply_now(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Persist a mid-turn reply, then attempt channel delivery.
+        """Persist a mid-turn reply and route it by channel availability.
 
-        The tool's success boundary is the durable im_bridge row. A downstream
-        channel failure is returned as delivery metadata and logged by the bus,
-        but does not turn an accepted tool call into an error.
+        The tool's success boundary is the durable im_bridge row. An available
+        channel is dispatched normally. An unavailable channel is never called;
+        the same message is persisted as an im_web-only record instead.
 
         Args:
             request (dict[str, Any]): The decoded request.
@@ -672,11 +728,6 @@ class BridgeServer:
             }
         destination = self._channel.destination
         if self._message_bus is None or not destination:
-            # A channel with no registered bus destination cannot be dispatched
-            # through the bus, so it takes the direct send path. An empty
-            # destination must never reach `resolve`, because an empty name
-            # resolves to the agent endpoint and would route the reply back to
-            # the agent.
             return await self._send_to_pending(
                 request, "reply", decorate=True, allow_operator_fallback=True
             )
@@ -689,6 +740,25 @@ class BridgeServer:
             direction=DIRECTION_OUT,
             delivery=DELIVERY_PENDING,
         )
+        if not self._channel.available():
+            message.destination = SOURCE_IM_WEB
+            row_id = self._message_bus.record(message, delivery=DELIVERY_SENT)
+            if row_id is None:
+                self._state.set_error("reply failed: im_bridge persistence failed")
+                return {
+                    "ok": False,
+                    "accepted": False,
+                    "error": "reply failed: im_bridge persistence failed",
+                    "to": user_id,
+                }
+            return {
+                "ok": True,
+                "accepted": True,
+                "sent": True,
+                "message_id": row_id,
+                "destination": SOURCE_IM_WEB,
+            }
+
         result = await self._message_bus.dispatch(message, require_persistence=True)
         if not result.accepted:
             self._state.set_error("reply failed: im_bridge persistence failed")
@@ -706,6 +776,7 @@ class BridgeServer:
             "sent": sent,
             "message_id": result.row_id,
             "to": user_id,
+            "destination": destination,
         }
         if not sent:
             reason = result.failed.get(destination, "delivery failed")
@@ -766,10 +837,16 @@ class BridgeServer:
                 "sent": False,
                 "reason": self._channel.missing_pending_reason(),
             }
-
         refusal = self._channel.recipient_refusal(user_id, explicit=False)
         if refusal:
             return {"ok": True, "sent": False, "reason": refusal}
+
+        if not self._channel.available():
+            # A stage notice or a reply with no bus to persist to must fail
+            # closed: the channel is unavailable, so the transport is never
+            # called and no im_web-only record is invented here.
+            self._state.set_error(f"{label} failed: channel unavailable")
+            return {"ok": False, "error": f"{label} failed: channel unavailable"}
 
         delivered_text = self._channel.decorate_reply(text) if decorate else text
         try:

@@ -23,7 +23,13 @@ class WeixinChannelPolicy:
     direction_label = DIRECTION_WECHAT
     destination = SOURCE_USER_WECHAT
 
-    def __init__(self, state, operator_user: str = "") -> None:
+    def __init__(
+        self,
+        state,
+        operator_user: str = "",
+        connect_enabled=None,
+        configured=None,
+    ) -> None:
         """Store the WeChat state owner and optional operator fallback.
 
         Args:
@@ -31,9 +37,29 @@ class WeixinChannelPolicy:
                 caches.
             operator_user (str): Only recipient allowed as a fallback when no
                 WeChat conversation is pending; empty disables the fallback.
+            connect_enabled: Callable reporting whether the connect marker
+                allows talking to WeChat, or None when the marker is not used.
+            configured: Callable reporting whether WeChat credentials exist, or
+                None when the channel is always considered configured.
         """
         self._state = state
         self._operator_user = operator_user
+        self._connect_enabled = connect_enabled or (lambda: True)
+        self._configured = configured or (lambda: True)
+
+    def available(self) -> bool:
+        """Return whether WeChat may receive a delivery now.
+
+        WeChat is unavailable when the connect marker closed the connection,
+        when no credentials are configured, or when the listener is not logged
+        in. The bridge must not call the transport in any of those cases.
+        """
+        if not self._connect_enabled():
+            return False
+        if not self._configured():
+            return False
+        snapshot = self._state.snapshot()
+        return bool(snapshot.get("logged_in") and snapshot.get("account_id"))
 
     def recipient_refusal(self, recipient: str, *, explicit: bool) -> str:
         """Refuse recipients that have no cached WeChat context token."""

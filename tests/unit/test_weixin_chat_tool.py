@@ -193,11 +193,23 @@ def test_reply_rejects_oversized_text(bridge_factory):
     assert bridge.requests == []
 
 
-def test_reply_missing_bridge_is_actionable(monkeypatch, socket_dir):
-    """A missing listener must produce a hint that names the next step."""
+def test_reply_missing_bridge_stores_for_im_web(monkeypatch, socket_dir):
+    """A missing listener must not lose the answer: it is stored for im_web."""
     monkeypatch.setenv(
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
     )
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", socket_dir)
+    result = weixin_chat.reply("hello")
+    assert result == "ok"
+    assert os.path.exists(os.path.join(socket_dir, "messages.db"))
+
+
+def test_reply_missing_bridge_reports_a_store_it_cannot_write(monkeypatch, socket_dir):
+    """A store that is not a SQLite file must still be an actionable error."""
+    monkeypatch.setenv(
+        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
+    )
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_MESSAGE_STORE_URL", "postgresql://host/db")
     result = weixin_chat.reply("hello")
     assert result.startswith("error:")
     assert "listener" in result
@@ -219,6 +231,7 @@ def test_reply_does_not_consume_the_pending_marker(tmp_path):
 
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
+    shared.set_logged_in("account-1")
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
 

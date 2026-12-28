@@ -20,10 +20,17 @@ plugin folder before it checks whether the module is enabled, so an import-time
 connection would open even when the operator never opted in.
 '''
 
+from __future__ import annotations
+
 import json
 import os
 import socket
 from dataclasses import dataclass
+
+try:
+    from . import weixin_direct_store
+except ImportError:  # Loaded as a top-level module, as the unit tests do.
+    import weixin_direct_store
 
 DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".topsailai-weixin")
 DEFAULT_TIMEOUT_MS = 15000
@@ -35,6 +42,10 @@ class BridgeConfig:
 
     socket_path: str
     timeout_s: float
+    # The message store URL, used only when the listener is not running and the
+    # socket does not exist. Empty keeps the default derived from the state
+    # directory, so an existing construction keeps working unchanged.
+    store_url: str = ""
 
 
 def load_config() -> BridgeConfig:
@@ -45,7 +56,7 @@ def load_config() -> BridgeConfig:
     of each module never touches process-wide state.
 
     Returns:
-        BridgeConfig: The resolved socket path and timeout.
+        BridgeConfig: The resolved socket path, timeout and store URL.
     """
     state_dir = os.environ.get("TOPSAILAI_WEIXIN_STATE_DIR") or DEFAULT_STATE_DIR
     socket_path = (
@@ -61,18 +72,29 @@ def load_config() -> BridgeConfig:
     if timeout_ms <= 0:
         timeout_ms = DEFAULT_TIMEOUT_MS
 
-    return BridgeConfig(socket_path=socket_path, timeout_s=timeout_ms / 1000.0)
+    return BridgeConfig(
+        socket_path=socket_path,
+        timeout_s=timeout_ms / 1000.0,
+        store_url=weixin_direct_store.resolve_store_url(state_dir),
+    )
 
 
 def call_bridge(payload: dict, config: BridgeConfig) -> dict:
     """Send one JSON request to the local bridge and return its JSON reply.
+
+    A `reply_now` request whose socket does not exist means the listener is not
+    running. The answer is then written directly to the configured message store
+    as an im_web-only record, so the message is not lost and im_web can read it
+    once either process is back. Every other action still fails with the socket
+    error, because only an agent answer has an im_web-only destination.
 
     Args:
         payload (dict): The request body, including an "action" key.
         config (BridgeConfig): The resolved bridge location and timeout.
 
     Returns:
-        dict: The decoded reply from the bridge.
+        dict: The decoded reply from the bridge, or the im_web-only acceptance
+            reply when the listener is down.
 
     Raises:
         OSError: When the bridge socket is missing or unreachable.
@@ -80,24 +102,61 @@ def call_bridge(payload: dict, config: BridgeConfig) -> dict:
     """
     request = json.dumps(payload, ensure_ascii=False).encode("utf-8") + b"\n"
 
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(config.timeout_s)
-        sock.connect(config.socket_path)
-        sock.sendall(request)
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(config.timeout_s)
+            sock.connect(config.socket_path)
+            sock.sendall(request)
 
-        chunks = []
-        while True:
-            chunk = sock.recv(65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-            if b"\n" in chunk:
-                break
+            chunks = []
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                if b"\n" in chunk:
+                    break
+    except FileNotFoundError:
+        fallback = _reply_now_without_listener(payload, config)
+        if fallback is not None:
+            return fallback
+        raise
 
     raw = b"".join(chunks).split(b"\n", 1)[0]
     if not raw:
         raise ValueError("bridge returned an empty reply")
     return json.loads(raw.decode("utf-8"))
+
+
+def _reply_now_without_listener(payload: dict, config: BridgeConfig) -> dict | None:
+    """Persist one mid-turn reply for im_web when the listener is not running.
+
+    Args:
+        payload (dict): The request body that failed to reach the bridge.
+        config (BridgeConfig): The resolved bridge location and store URL.
+
+    Returns:
+        dict | None: The im_web-only acceptance reply, or None when this request
+            is not eligible or the record could not be written.
+    """
+    if payload.get("action") != "reply_now":
+        return None
+    text = payload.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    store_url = config.store_url or weixin_direct_store.resolve_store_url(
+        DEFAULT_STATE_DIR
+    )
+    row_id = weixin_direct_store.record_im_web_message(store_url, text)
+    if row_id is None:
+        return None
+    return {
+        "ok": True,
+        "accepted": True,
+        "sent": True,
+        "message_id": row_id,
+        "destination": weixin_direct_store.SOURCE_IM_WEB,
+    }
 
 
 def send_media(

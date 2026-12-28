@@ -190,30 +190,31 @@ def test_weixin_env_keeps_complete_hook_bindings():
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
 
-    expected_keys = (
+    notice_keys = (
         "TOPSAILAI_WEIXIN_STATE_DIR,"
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET,"
         "TOPSAILAI_WEIXIN_TIMEOUT_MS"
     )
+    reply_keys = notice_keys + ",TOPSAILAI_WEIXIN_MESSAGE_STORE_URL"
     assert (
         'TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER="${TOPSAILAI_HOOK_SCRIPTS_'
         'POST_FINAL_ANSWER:-${_weixin_project_dir}/hooks/weixin_reply.py '
-        f'timeout=20 env_keys={expected_keys}}}"'
+        f'timeout=20 env_keys={reply_keys}}}"'
     ) in env_file
     assert (
         'TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_MESSAGE="${TOPSAILAI_HOOK_SCRIPTS_'
         'BEFORE_INPUT_MESSAGE:-${_weixin_project_dir}/hooks/weixin_notice.py '
-        f'timeout=10 env_keys={expected_keys}}}"'
+        f'timeout=10 env_keys={notice_keys}}}"'
     ) in env_file
     assert (
         'TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_YES="${TOPSAILAI_HOOK_SCRIPTS_'
         'BEFORE_INPUT_YES:-${_weixin_project_dir}/hooks/weixin_notice.py '
-        f'timeout=10 env_keys={expected_keys}}}"'
+        f'timeout=10 env_keys={notice_keys}}}"'
     ) in env_file
     assert (
         'TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_DECISION="${TOPSAILAI_HOOK_SCRIPTS_'
         'BEFORE_INPUT_DECISION:-${_weixin_project_dir}/hooks/weixin_notice.py '
-        f'timeout=10 env_keys={expected_keys}}}"'
+        f'timeout=10 env_keys={notice_keys}}}"'
     ) in env_file
 
 

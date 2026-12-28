@@ -581,7 +581,11 @@ PAGE_HTML = """<!DOCTYPE html>
           stateBox.textContent = payload.error || "bridge unavailable";
           return;
         }
-        stateBox.textContent = payload.logged_in ? "connected" : "bridge not logged in";
+        if (payload.durable) {
+          stateBox.textContent = "listener down — showing stored history";
+        } else {
+          stateBox.textContent = payload.logged_in ? "connected" : "bridge not logged in";
+        }
         render(payload.messages || []);
       })
       .catch(function (error) {

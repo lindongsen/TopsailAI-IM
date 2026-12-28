@@ -43,6 +43,8 @@ TOPSAILAI_TASK_ID is forwarded by default, so the sender identity needs no
 configuration change.
 '''
 
+from __future__ import annotations
+
 import json
 import os
 import socket
@@ -53,6 +55,21 @@ DEFAULT_TIMEOUT_MS = 15000
 MAX_TEXT_CHARS = 8000
 TRUNCATION_MARKER = "\n[answer truncated for WeChat]"
 
+# The shared stdlib store module lives beside this hook in the project tree. The
+# hook process has a restricted environment, so the path is derived from this
+# file rather than from PYTHONPATH.
+PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PLUGIN_DIR = os.path.join(PROJECT_DIR, "plugin_weixin")
+
+
+def resolve_state_dir() -> str:
+    """Return the listener state directory from the environment or the default.
+
+    Returns:
+        str: Absolute path of the listener state directory.
+    """
+    return os.environ.get("TOPSAILAI_WEIXIN_STATE_DIR") or DEFAULT_STATE_DIR
+
 
 def resolve_socket_path() -> str:
     """Return the bridge socket path from the environment or the default.
@@ -60,11 +77,53 @@ def resolve_socket_path() -> str:
     Returns:
         str: Absolute path of the bridge socket.
     """
-    state_dir = os.environ.get("TOPSAILAI_WEIXIN_STATE_DIR") or DEFAULT_STATE_DIR
+    state_dir = resolve_state_dir()
     return (
         os.environ.get("TOPSAILAI_WEIXIN_BRIDGE_SOCKET")
         or os.path.join(state_dir, "bridge.sock")
     )
+
+
+def _load_direct_store():
+    """Import the shared stdlib message-store module.
+
+    The hook is stdlib-only and must not import the listener package, so the
+    one module that knows the store's table shape is loaded from the project's
+    plugin folder by path.
+
+    Returns:
+        module: The imported `weixin_direct_store` module, or None when the
+            module cannot be imported.
+    """
+    if PLUGIN_DIR not in sys.path:
+        sys.path.insert(0, PLUGIN_DIR)
+    try:
+        import weixin_direct_store
+    except ImportError:
+        return None
+    return weixin_direct_store
+
+
+def record_im_web_only(text: str) -> int | None:
+    """Persist one answer for im_web when the listener is not running.
+
+    The listener owns the bridge socket and the message store. When the socket
+    does not exist the listener is down, so the answer is written directly to
+    the same store as an `agent -> im_web` record, which is what the bridge
+    writes when WeChat is unavailable. A caller that gets a row id back may
+    report acceptance; None means nothing was written.
+
+    Args:
+        text (str): The answer text.
+
+    Returns:
+        int | None: The new row id, or None when the record was not written.
+    """
+    store = _load_direct_store()
+    if store is None:
+        return None
+    store_url = store.resolve_store_url(resolve_state_dir())
+    return store.record_im_web_message(store_url, text)
 
 
 def resolve_timeout_s() -> float:
@@ -324,6 +383,16 @@ def main() -> int:
             f"[weixin-reply] bridge socket {socket_path} does not exist; "
             "the weixin listener is not running\n"
         )
+        row_id = record_im_web_only(clamp_text(text))
+        if row_id is None:
+            sys.stderr.write(
+                "[weixin-reply] im_web-only record was not written; "
+                "the answer is not stored\n"
+            )
+        else:
+            sys.stderr.write(
+                f"[weixin-reply] stored for im_web only: message_id={row_id}\n"
+            )
         return 0
     except Exception as error:
         sys.stderr.write(
@@ -336,7 +405,8 @@ def main() -> int:
         return 0
 
     if reply.get("sent"):
-        sys.stderr.write(f"[weixin-reply] sent to {reply.get('to')}\n")
+        destination = reply.get("destination") or reply.get("to")
+        sys.stderr.write(f"[weixin-reply] sent to {destination}\n")
     else:
         sys.stderr.write(f"[weixin-reply] skipped: {reply.get('reason')}\n")
     return 0

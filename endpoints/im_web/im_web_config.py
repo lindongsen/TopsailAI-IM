@@ -67,6 +67,10 @@ class ImWebConfig:
     # inside one of the listener's approved outbound-media roots, or the bridge
     # refuses the send. Empty disables uploads instead of guessing a directory.
     upload_dir: str = ""
+    # The im_bridge message store URL, read only when the bridge socket is
+    # unreachable so the page can show the durable recent history. Empty keeps
+    # the default derived from the state directory.
+    message_store_url: str = ""
 
 
 def _read_env(name: str, legacy_name: str) -> str:
@@ -219,6 +223,26 @@ def _read_upload_dir(state_dir: str) -> str:
     return os.path.join(base, "im-web-uploads")
 
 
+def _read_message_store_url(state_dir: str) -> str:
+    """Read the im_bridge message store URL for the durable read fallback.
+
+    The listener owns this variable and the channel reads the same one, so both
+    sides resolve one database. An unset value falls back to the default SQLite
+    file beside the other listener state, which is the same default the listener
+    uses.
+
+    Args:
+        state_dir (str): The resolved listener state directory.
+
+    Returns:
+        str: The configured store URL, or the default SQLite URL.
+    """
+    explicit = (os.environ.get("TOPSAILAI_WEIXIN_MESSAGE_STORE_URL") or "").strip()
+    if explicit:
+        return explicit
+    return f"sqlite:///{os.path.join(state_dir, 'messages.db')}"
+
+
 def load_config() -> ImWebConfig:
     """Build the im_web channel configuration from the environment.
 
@@ -247,4 +271,5 @@ def load_config() -> ImWebConfig:
         operator_user=_read_operator_user(),
         allowed_hosts=_read_allowed_hosts(),
         upload_dir=_read_upload_dir(state_dir),
+        message_store_url=_read_message_store_url(state_dir),
     )

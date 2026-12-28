@@ -23,6 +23,9 @@ class ChannelPolicy(Protocol):
     direction_label: str
     destination: str
 
+    def available(self) -> bool:
+        """Return whether this channel may receive a delivery now."""
+
     def recipient_refusal(self, recipient: str, *, explicit: bool) -> str:
         """Return a channel refusal for a recipient, or an empty string."""
 
@@ -60,6 +63,10 @@ class NoOpChannelPolicy:
 
     direction_label = "direct"
     destination = ""
+
+    def available(self) -> bool:
+        """Return true because the no-op policy has no external connection."""
+        return True
 
     def recipient_refusal(self, recipient: str, *, explicit: bool) -> str:
         """Accept every explicit recipient."""

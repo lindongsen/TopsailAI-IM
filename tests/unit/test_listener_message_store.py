@@ -147,3 +147,62 @@ def test_a_listener_built_without_a_bus_records_nothing(tmp_path):
     listener = object.__new__(Listener)
     listener._record_inbound(_inbound("hello"))
     listener._record_outbound(SENDER, "reply", "text")
+
+
+def test_an_im_web_only_record_written_while_down_is_seeded_after_restart(tmp_path):
+    """A row written while the listener was down must appear in `recent`."""
+    import weixin_direct_store
+
+    store_url = weixin_direct_store.default_store_url(str(tmp_path))
+    row_id = weixin_direct_store.record_im_web_message(
+        store_url, "answer while down", user_id=SENDER
+    )
+    assert row_id is not None
+
+    listener = _listener(tmp_path)
+    messages = listener._state.recent(10, include_outbound=True, include_meta=True)
+    assert len(messages) == 1
+    assert messages[0]["text"] == "answer while down"
+    assert messages[0]["direction"] == im_bridge.DIRECTION_OUT
+    assert messages[0]["source"] == im_bridge.SOURCE_AGENT
+    assert messages[0]["destination"] == im_bridge.SOURCE_IM_WEB
+    assert messages[0]["delivery"] == im_bridge.DELIVERY_SENT
+    listener._message_store.close()
+
+
+def test_seeding_twice_does_not_duplicate_a_record(tmp_path):
+    """Seeding the same store twice must not duplicate an outbound record."""
+    import weixin_direct_store
+
+    store_url = weixin_direct_store.default_store_url(str(tmp_path))
+    assert weixin_direct_store.record_im_web_message(store_url, "answer") is not None
+
+    listener = _listener(tmp_path)
+    listener._seed_outbound_from_store()
+    messages = listener._state.recent(10, include_outbound=True, include_meta=True)
+    assert [message["text"] for message in messages] == ["answer"]
+    listener._message_store.close()
+
+
+def test_a_wechat_outbound_row_is_not_seeded_into_the_outbound_buffer(tmp_path):
+    """Only im_web-only rows are seeded; a WeChat row is not a live record."""
+    listener = _listener(tmp_path)
+    listener._state.remember_context(SENDER, "ctx-1")
+    asyncio.run(listener._send_text(SENDER, "reply text"))
+    listener._message_store.close()
+
+    restarted = _listener(tmp_path)
+    messages = restarted._state.recent(10, include_outbound=True, include_meta=True)
+    assert messages == []
+    restarted._message_store.close()
+
+
+def test_a_store_that_cannot_be_read_seeds_nothing(tmp_path):
+    """A broken store must never stop the listener from starting."""
+    listener = _listener(tmp_path)
+    listener._message_store.close()
+    listener._message_store = None
+
+    listener._seed_outbound_from_store()
+
+    assert listener._state.recent(10, include_outbound=True) == []

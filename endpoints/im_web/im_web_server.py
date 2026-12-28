@@ -104,18 +104,50 @@ class ImWebChannel:
     def messages(self):
         """Read the newest messages in both directions and the login state.
 
+        When the bridge socket is unreachable the listener is not running, so
+        the read falls back to the durable message store and reports that the
+        listener is down. A store that cannot be read is still an explicit
+        error, never an empty success.
+
         Returns:
-            dict: `ok`, `messages`, `logged_in`, and `error` when the bridge
-                could not be reached.
+            dict: `ok`, `messages`, `logged_in`, `durable`, and `error` when
+                neither the bridge nor the durable store could be read.
         """
         try:
             state = im_web_bridge.status(self._config)
             messages = im_web_bridge.recent(self._config, self._config.max_messages)
         except im_web_bridge.BridgeError as error:
-            return {"ok": False, "error": str(error), "messages": []}
+            return self._durable_messages(str(error))
         return {
             "ok": True,
             "logged_in": bool(state.get("logged_in")),
+            "messages": [_visible(message) for message in messages],
+        }
+
+    def _durable_messages(self, bridge_error):
+        """Read the durable store after the bridge socket was unreachable.
+
+        Args:
+            bridge_error (str): The bridge failure that triggered the fallback.
+
+        Returns:
+            dict: The durable read result, or the bridge error when the store
+                itself cannot be read.
+        """
+        try:
+            messages = im_web_bridge.durable_recent(
+                self._config, self._config.max_messages
+            )
+        except im_web_bridge.BridgeError as error:
+            return {
+                "ok": False,
+                "error": f"{bridge_error}; {error}",
+                "messages": [],
+            }
+        return {
+            "ok": True,
+            "logged_in": False,
+            "durable": True,
             "messages": [_visible(message) for message in messages],
         }
 

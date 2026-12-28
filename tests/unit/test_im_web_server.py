@@ -32,6 +32,7 @@ import pytest
 import im_web_bridge
 import im_web_config
 import im_web_server
+import weixin_direct_store
 
 
 class FakeBridge:
@@ -372,6 +373,80 @@ def test_messages_endpoint_reports_an_unreachable_bridge(tmp_path):
     assert "error" in result
     assert result["messages"] == []
 
+
+
+def test_messages_endpoint_reads_the_durable_store_when_the_bridge_is_down(tmp_path):
+    """A listener-down read shows the stored im_web-only message."""
+    store_url = f"sqlite:///{tmp_path / 'messages.db'}"
+    weixin_direct_store.record_im_web_message(
+        store_url, "the agent's answer", user_id="operator@im.wechat"
+    )
+    config = _config(
+        tmp_path,
+        bridge_socket=str(tmp_path / "absent.sock"),
+        message_store_url=store_url,
+    )
+    channel = im_web_server.ImWebChannel(config)
+
+    result = channel.messages()
+
+    assert result["ok"] is True
+    assert result["durable"] is True
+    assert result["logged_in"] is False
+    assert [message["text"] for message in result["messages"]] == [
+        "the agent's answer"
+    ]
+    assert result["messages"][0]["destination"] == "im_web"
+    assert result["messages"][0]["source"] == "agent"
+
+
+def test_messages_endpoint_reports_an_unreadable_durable_store(tmp_path):
+    """A store that cannot be read is an explicit error, never an empty success."""
+    config = _config(
+        tmp_path,
+        bridge_socket=str(tmp_path / "absent.sock"),
+        message_store_url=f"sqlite:///{tmp_path / 'missing.db'}",
+    )
+    channel = im_web_server.ImWebChannel(config)
+
+    result = channel.messages()
+
+    assert result["ok"] is False
+    assert "durable message store unavailable" in result["error"]
+    assert result["messages"] == []
+
+
+def test_messages_endpoint_keeps_the_bridge_path_when_the_socket_answers(channel):
+    """A reachable bridge is still the primary read path."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for(
+        "recent",
+        {
+            "ok": True,
+            "messages": [
+                {
+                    "text": "from the bridge",
+                    "kind": "text",
+                    "timestamp_ms": 1700000000000,
+                    "source": "agent",
+                    "destination": "user_wechat",
+                }
+            ],
+        },
+    )
+
+    status, body = channel.get("/api/messages")
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["logged_in"] is True
+    assert "durable" not in payload
+    assert [message["text"] for message in payload["messages"]] == [
+        "from the bridge"
+    ]
 
 def test_send_injects_to_agent_without_copying_to_wechat(channel):
     """A web message takes only the normal inbound route to the agent."""

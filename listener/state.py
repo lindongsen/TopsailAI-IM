@@ -134,6 +134,38 @@ class ListenerState:
             self._outbound.append(message)
         return message
 
+    def seed_outbound(self, messages: list[RecentMessage]) -> int:
+        """Append stored outbound records the listener did not see live.
+
+        A message written while the listener was down lives only in the durable
+        store, so the in-memory buffer would not show it after a restart. The
+        seed keeps the buffer bounded and skips a record already present, so a
+        row the listener wrote itself is never duplicated.
+
+        Args:
+            messages (list[RecentMessage]): Records to seed, oldest first.
+
+        Returns:
+            int: How many records were appended.
+        """
+        added = 0
+        with self._lock:
+            known = {
+                (message.text, message.timestamp_ms, message.destination)
+                for message in self._outbound
+            }
+            for message in messages:
+                key = (message.text, message.timestamp_ms, message.destination)
+                if key in known:
+                    continue
+                known.add(key)
+                self._recent_seq += 1
+                message.seq = self._recent_seq
+                message.direction = DIRECTION_OUT
+                self._outbound.append(message)
+                added += 1
+        return added
+
     def mark_outbound_delivery(self, message: RecentMessage, delivery: str) -> None:
         """Write the delivery outcome on one outbound record.
 
