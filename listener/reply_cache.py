@@ -123,7 +123,7 @@ class ReplyCache:
         # Texts a flush delivered, oldest first, with the time of delivery.
         self._flushed: OrderedDict = OrderedDict()
 
-    def add(self, user_id: str, text: str) -> int:
+    def add(self, user_id: str, text: str, source: str = "agent") -> int:
         """Append one failed reply, dropping the oldest entry when full.
 
         An identical (user id, text) pair already cached is not queued twice:
@@ -140,6 +140,8 @@ class ReplyCache:
         Args:
             user_id (str): The WeChat user the reply was addressed to.
             text (str): The reply text that could not be sent.
+            source (str): The provenance the reply carried when it failed, so a
+                retry records the same source instead of the default.
 
         Returns:
             int: How many oldest entries were dropped to make room; zero when
@@ -155,7 +157,7 @@ class ReplyCache:
         self._prune_expired()
         if any(entry[:2] == (user_id, text) for entry in self._entries):
             return 0
-        self._entries.append((user_id, text, self._clock()))
+        self._entries.append((user_id, text, self._clock(), source))
         dropped = 0
         while len(self._entries) > self._max_entries:
             self._entries.popleft()
@@ -356,6 +358,19 @@ class ReplyCache:
         self._prune_expired()
         return [entry[:2] for entry in self._entries]
 
+    def entries_with_source(self) -> list[tuple[str, str, str]]:
+        """Return the cached replies with their provenance, oldest first.
+
+        A flush needs the source the reply carried when it failed, so a retry
+        records the same provenance instead of the default.
+
+        Returns:
+            list[tuple[str, str, str]]: A snapshot of (user id, text, source)
+                triples, so a caller cannot mutate the cache through it.
+        """
+        self._prune_expired()
+        return [(entry[0], entry[1], entry[3]) for entry in self._entries]
+
     def count(self) -> int:
         """Return how many replies are cached.
 
@@ -517,6 +532,9 @@ async def flush_pending_replies(cache, send, has_token) -> int:
     sending the same text cannot send it a second time, and a delivered entry
     is recorded as flushed so a retry that arrives afterwards is suppressed.
 
+    Each entry carries the provenance it had when it failed, so the retry
+    records the same source instead of the default.
+
     Args:
         cache (ReplyCache): The shared failed-reply cache.
         send: Coroutine that sends one text to one user; raises on failure.
@@ -532,7 +550,7 @@ async def flush_pending_replies(cache, send, has_token) -> int:
     cache._flushing = True
     delivered = 0
     try:
-        for user_id, text in cache.entries():
+        for user_id, text, source in cache.entries_with_source():
             if not has_token(user_id):
                 continue
             # A concurrent caller may have delivered this entry and removed it
@@ -543,7 +561,7 @@ async def flush_pending_replies(cache, send, has_token) -> int:
             if not cache.claim(user_id, text):
                 continue
             try:
-                await send(user_id, text)
+                await send(user_id, text, source=source)
             except Exception:
                 cache.release(user_id, text)
                 break
@@ -562,6 +580,7 @@ async def deliver_or_cache(
     user_id: str,
     text: str,
     direction: str = DIRECTION_WECHAT,
+    source: str = "agent",
 ) -> None:
     """Send one reply, caching it on failure and retrying the cache first.
 
@@ -580,6 +599,9 @@ async def deliver_or_cache(
     claim covers a reply that arrives while a flush is sending the same text and
     two callers that send the same text at once, so only one of them sends it.
 
+    The source is carried into the send and into the cache entry, so a reply
+    that fails and is retried later records the provenance it originally had.
+
     Args:
         state (ListenerState): Shared state holding the caches and the context
             tokens.
@@ -588,6 +610,8 @@ async def deliver_or_cache(
         text (str): The reply text.
         direction (str): The delivery direction whose queue this send belongs
             to; one of `DELIVERY_DIRECTIONS`.
+        source (str): The provenance of the reply, recorded on the outbound
+            message and kept with a cached entry.
 
     Raises:
         Exception: The send failure, re-raised so the caller still reports it.
@@ -601,9 +625,9 @@ async def deliver_or_cache(
     if not cache.claim(user_id, text):
         return
     try:
-        await send(user_id, text)
+        await send(user_id, text, source=source)
     except Exception:
-        state.cache_failed_reply(user_id, text, direction)
+        state.cache_failed_reply(user_id, text, direction, source)
         cache.release(user_id, text)
         raise
     state.note_reply_delivered(user_id, text, direction)

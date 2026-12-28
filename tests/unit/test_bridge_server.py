@@ -27,7 +27,7 @@ class Recorder:
         self.calls = []
         self._fail = fail
 
-    async def __call__(self, user_id: str, text: str) -> None:
+    async def __call__(self, user_id: str, text: str, source: str = "agent") -> None:
         self.calls.append((user_id, text))
         if self._fail:
             raise RuntimeError("transport down")
@@ -2906,3 +2906,191 @@ def test_recent_rejects_a_non_boolean_include_meta(tmp_path):
     reply = _run(scenario())
     assert reply["ok"] is False
     assert "include_meta" in reply["error"]
+
+
+def _persisted_bus(tmp_path):
+    """Build a bus backed by a real SQLite store with three rows.
+
+    Args:
+        tmp_path: The pytest temporary directory.
+
+    Returns:
+        tuple: The bus and the store.
+    """
+    import message_store
+
+    store = message_store.MessageStore(
+        url=message_store.default_store_url(str(tmp_path))
+    )
+    bus = im_bridge.ImBridge(store=store)
+    for index in range(1, 4):
+        bus.record(
+            im_bridge.BridgeMessage(
+                source=im_bridge.SOURCE_USER_WECHAT,
+                text=f"message {index}",
+                user_id="user-a",
+                timestamp_ms=index,
+            )
+        )
+    return bus, store
+
+
+def test_recent_persisted_defaults_to_the_in_memory_view(tmp_path):
+    """Without the opt-in flag the in-memory view is unchanged."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    shared.add_recent(state.RecentMessage("user-a", "hi", "text", 1))
+    bus, store = _persisted_bus(tmp_path)
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder(), message_bus=bus)
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(socket_path, {"action": "recent", "limit": 5})
+        finally:
+            await server.stop()
+
+    try:
+        reply = _run(scenario())
+    finally:
+        store.close()
+    assert reply["ok"] is True
+    assert [message["text"] for message in reply["messages"]] == ["hi"]
+
+
+def test_recent_persisted_returns_the_stored_rows(tmp_path):
+    """The opt-in flag returns the persisted rows in chronological order."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    bus, store = _persisted_bus(tmp_path)
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder(), message_bus=bus)
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path, {"action": "recent", "limit": 5, "persisted": True}
+            )
+        finally:
+            await server.stop()
+
+    try:
+        reply = _run(scenario())
+    finally:
+        store.close()
+    assert reply["ok"] is True
+    assert [message["text"] for message in reply["messages"]] == [
+        "message 1",
+        "message 2",
+        "message 3",
+    ]
+    assert [message["id"] for message in reply["messages"]] == [1, 2, 3]
+
+
+def test_recent_persisted_after_id_returns_newer_rows(tmp_path):
+    """`after_id` selects rows newer than the cursor."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    bus, store = _persisted_bus(tmp_path)
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder(), message_bus=bus)
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {"action": "recent", "limit": 5, "persisted": True, "after_id": 1},
+            )
+        finally:
+            await server.stop()
+
+    try:
+        reply = _run(scenario())
+    finally:
+        store.close()
+    assert [message["id"] for message in reply["messages"]] == [2, 3]
+
+
+def test_recent_persisted_before_id_returns_older_rows(tmp_path):
+    """`before_id` selects rows older than the cursor."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    bus, store = _persisted_bus(tmp_path)
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder(), message_bus=bus)
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {"action": "recent", "limit": 5, "persisted": True, "before_id": 3},
+            )
+        finally:
+            await server.stop()
+
+    try:
+        reply = _run(scenario())
+    finally:
+        store.close()
+    assert [message["id"] for message in reply["messages"]] == [1, 2]
+
+
+def test_recent_rejects_a_non_boolean_persisted(tmp_path):
+    """A malformed flag must be refused, not read as truthy."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path, {"action": "recent", "limit": 5, "persisted": "yes"}
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is False
+    assert "persisted" in reply["error"]
+
+
+def test_recent_rejects_both_cursors(tmp_path):
+    """`after_id` and `before_id` are mutually exclusive."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {"action": "recent", "limit": 5, "after_id": 1, "before_id": 3},
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is False
+    assert "mutually exclusive" in reply["error"]
+
+
+def test_recent_rejects_a_non_positive_cursor(tmp_path):
+    """A cursor must be a positive integer."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path, {"action": "recent", "limit": 5, "after_id": 0}
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is False
+    assert "after_id" in reply["error"]

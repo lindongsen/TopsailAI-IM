@@ -107,12 +107,19 @@ function makeElement(tag) {
     files: [],
     children: [],
     listeners: {},
+    style: {},
     appendChild: function (child) { this.children.push(child); return child; },
+    removeChild: function (child) {
+      var index = this.children.indexOf(child);
+      if (index >= 0) { this.children.splice(index, 1); }
+      return child;
+    },
     addEventListener: function (name, fn) {
       if (!this.listeners[name]) { this.listeners[name] = []; }
       this.listeners[name].push(fn);
     },
     requestSubmit: function () {},
+    focus: function () {},
     dispatch: function (name, event) {
       var list = this.listeners[name] || [];
       list.forEach(function (fn) { fn(event || {}); });
@@ -126,7 +133,11 @@ function makeElement(tag) {
   return el;
 }
 var elements = {};
-["messages", "state", "notice", "send-form", "text", "media-form", "file", "scroll-hint"].forEach(function (id) {
+[
+  "messages", "state", "notice", "send-form", "text", "file", "attachments",
+  "quote-preview", "quote-text", "quote-clear", "ledger-tree", "ledger-document",
+  "scroll-hint"
+].forEach(function (id) {
   elements[id] = makeElement("div");
 });
 global.document = {
@@ -135,21 +146,42 @@ global.document = {
   createTextNode: function (text) { return { textContent: text }; },
   createDocumentFragment: function () { return makeElement("fragment"); }
 };
+var stored = {};
+global.localStorage = {
+  getItem: function (key) { return Object.prototype.hasOwnProperty.call(stored, key) ? stored[key] : null; },
+  setItem: function (key, value) { stored[key] = String(value); }
+};
 var payloads = [
   { ok: true, logged_in: true, messages: [
-    { source: "user_wechat", destination: "agent", kind: "text", text: "hi", timestamp_ms: 1 },
-    { source: "agent", destination: "user_wechat", kind: "text", text: "hello", timestamp_ms: 2 },
-    { source: "im_web", destination: "agent", kind: "text", text: "typed", timestamp_ms: 3 }
+    { id: 1, source: "user_wechat", destination: "agent", kind: "text", text: "hi", timestamp_ms: 1 },
+    { id: 2, source: "agent", destination: "user_wechat", kind: "text", text: "hello", timestamp_ms: 2 },
+    { id: 3, source: "im_web", destination: "agent", kind: "text", text: "typed", timestamp_ms: 3 }
   ] },
   { ok: true, logged_in: true, messages: [
-    { source: "user_wechat", destination: "agent", kind: "text", text: "hi", timestamp_ms: 1 },
-    { source: "agent", destination: "user_wechat", kind: "text", text: "hello", timestamp_ms: 2 },
-    { source: "im_web", destination: "agent", kind: "text", text: "typed", timestamp_ms: 3 },
-    { source: "agent", destination: "user_wechat", kind: "text", text: "new", timestamp_ms: 4 }
+    { id: 1, source: "user_wechat", destination: "agent", kind: "text", text: "hi", timestamp_ms: 1 },
+    { id: 2, source: "agent", destination: "user_wechat", kind: "text", text: "hello", timestamp_ms: 2 },
+    { id: 3, source: "im_web", destination: "agent", kind: "text", text: "typed", timestamp_ms: 3 },
+    { id: 4, source: "agent", destination: "user_wechat", kind: "text", text: "new", timestamp_ms: 4 }
   ] }
 ];
 var fetchIndex = 0;
-global.fetch = function () {
+var fetchUrls = [];
+var ledgerPayloads = {
+  "api/ledger/tree?path=.": { ok: true, path: ".", entries: [
+    { name: "2026", folder: true },
+    { name: "ledger.md", folder: false }
+  ] },
+  "api/ledger/tree?path=2026": { ok: true, path: "2026", entries: [
+    { name: "done", folder: true }
+  ] },
+  "api/ledger/file?path=ledger.md": { ok: true, path: "ledger.md", content: "# Ledger", truncated: false }
+};
+global.fetch = function (url) {
+  fetchUrls.push(url);
+  if (Object.prototype.hasOwnProperty.call(ledgerPayloads, url)) {
+    var ledgerPayload = ledgerPayloads[url];
+    return Promise.resolve({ json: function () { return Promise.resolve(ledgerPayload); } });
+  }
   var payload = payloads[Math.min(fetchIndex, payloads.length - 1)];
   fetchIndex += 1;
   return Promise.resolve({ json: function () { return Promise.resolve(payload); } });
@@ -265,7 +297,8 @@ def test_page_offers_the_upload_row():
     """The page must carry the file input and the upload call."""
     document = im_web_page.render_page()
 
-    assert 'id="media-form"' in document
+    assert 'id="attachments"' in document
+    assert 'id="media-form"' not in document
     assert 'type="file"' in document
     assert "api/media?name=" in document
     assert "application/octet-stream" in document

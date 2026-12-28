@@ -31,7 +31,7 @@ class Recorder:
         self.calls = []
         self._failures = failures
 
-    async def __call__(self, user_id: str, text: str) -> None:
+    async def __call__(self, user_id: str, text: str, source: str = "agent") -> None:
         self.calls.append((user_id, text))
         if self._failures > 0:
             self._failures -= 1
@@ -343,7 +343,7 @@ def test_a_reply_arriving_while_the_flush_sends_the_same_text_is_not_sent_again(
     calls = []
     gate = asyncio.Event()
 
-    async def slow_send(user_id: str, text: str) -> None:
+    async def slow_send(user_id: str, text: str, source: str = "agent") -> None:
         calls.append((user_id, text))
         await gate.wait()
 
@@ -379,7 +379,7 @@ def test_two_concurrent_callers_send_the_same_text_once():
     calls = []
     gate = asyncio.Event()
 
-    async def slow_send(user_id: str, text: str) -> None:
+    async def slow_send(user_id: str, text: str, source: str = "agent") -> None:
         calls.append((user_id, text))
         await gate.wait()
 
@@ -414,7 +414,7 @@ def test_a_flush_does_not_resend_an_entry_a_concurrent_caller_delivered():
     calls = []
     gate = asyncio.Event()
 
-    async def slow_send(user_id: str, text: str) -> None:
+    async def slow_send(user_id: str, text: str, source: str = "agent") -> None:
         calls.append((user_id, text))
         if text == "T1":
             await gate.wait()
@@ -819,3 +819,44 @@ def test_clearing_an_unknown_direction_is_refused():
     shared = state.ListenerState()
     with pytest.raises(ValueError):
         shared.clear_failed_replies("telegram")
+
+
+def test_a_cached_command_reply_keeps_its_source_after_a_flush():
+    """A command reply that failed must still be recorded as command on retry."""
+    cache = reply_cache.ReplyCache(max_entries=5)
+    cache.add("user-a", "listed 3 tasks", source="command")
+    calls = []
+
+    async def send(user_id: str, text: str, source: str = "agent") -> None:
+        calls.append((user_id, text, source))
+
+    delivered = _run(
+        reply_cache.flush_pending_replies(cache, send, lambda user_id: True)
+    )
+
+    assert delivered == 1
+    assert calls == [("user-a", "listed 3 tasks", "command")]
+
+
+def test_deliver_or_cache_keeps_the_source_of_a_failed_command_reply():
+    """A failed command reply must be cached with its own source, not agent."""
+    shared = state.ListenerState()
+    shared.remember_context("user-a", "ctx-1")
+
+    async def failing_send(user_id: str, text: str, source: str = "agent") -> None:
+        raise RuntimeError("prepare failed")
+
+    with pytest.raises(RuntimeError):
+        _run(
+            reply_cache.deliver_or_cache(
+                shared,
+                failing_send,
+                "user-a",
+                "listed 3 tasks",
+                reply_cache.DIRECTION_WECHAT,
+                source="command",
+            )
+        )
+
+    entries = shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries_with_source()
+    assert entries == [("user-a", "listed 3 tasks", "command")]

@@ -45,6 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import im_web_bridge  # noqa: E402  (path is prepared above)
 import im_web_media  # noqa: E402  (path is prepared above)
+import im_web_ledger  # noqa: E402  (path is prepared above)
 from im_web_config import ImWebConfig, load_config  # noqa: E402
 from im_web_page import render_page  # noqa: E402
 
@@ -68,7 +69,7 @@ SEND_HEADER_VALUE = "topsailai-weixin-im-web"
 # Source, destination and kind are the page's primary labels. Direction and
 # delivery are secondary labels retained when the bridge reported them.
 VISIBLE_FIELDS = ("text", "kind", "timestamp_ms", "source", "destination")
-OPTIONAL_VISIBLE_FIELDS = ("direction", "delivery")
+OPTIONAL_VISIBLE_FIELDS = ("id", "direction", "delivery")
 
 
 def _visible(message):
@@ -100,8 +101,9 @@ class ImWebChannel:
         """
         self._config = config
         self._uploads = im_web_media.UploadStore(config.upload_dir, log=log_sink)
+        self._ledger = im_web_ledger.LedgerReader(config.ledger_object)
 
-    def messages(self):
+    def messages(self, after_id=None, before_id=None):
         """Read the newest messages in both directions and the login state.
 
         Returns:
@@ -110,7 +112,9 @@ class ImWebChannel:
         """
         try:
             state = im_web_bridge.status(self._config)
-            messages = im_web_bridge.recent(self._config, self._config.max_messages)
+            messages = im_web_bridge.recent(
+                self._config, self._config.max_messages, after_id=after_id, before_id=before_id
+            )
         except im_web_bridge.BridgeError as error:
             return {"ok": False, "error": str(error), "messages": []}
         return {
@@ -118,6 +122,22 @@ class ImWebChannel:
             "logged_in": bool(state.get("logged_in")),
             "messages": [_visible(message) for message in messages],
         }
+
+    def ledger_folder(self, path="."):
+        """List one configured ledger folder through topsailai-data."""
+        try:
+            listing = self._ledger.list_folder(path)
+        except im_web_ledger.LedgerError as error:
+            return {"ok": False, "error": str(error)}
+        return {"ok": True, **listing}
+
+    def ledger_file(self, path):
+        """Read one configured ledger Markdown file through topsailai-data."""
+        try:
+            document = self._ledger.read_file(path)
+        except im_web_ledger.LedgerError as error:
+            return {"ok": False, "error": str(error)}
+        return {"ok": True, **document}
 
     def send(self, text):
         """Feed one im_web message through the listener's inbound intake.
@@ -311,7 +331,26 @@ class ImWebHandler(BaseHTTPRequestHandler):
             self._send_html(200, render_page())
             return
         if path == "/api/messages":
-            self._send_json(200, self.channel.messages())
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                after_raw = (query.get("after_id") or [""])[0]
+                before_raw = (query.get("before_id") or [""])[0]
+                after_id = int(after_raw) if after_raw else None
+                before_id = int(before_raw) if before_raw else None
+            except ValueError:
+                self._send_json(400, {"ok": False, "error": "message cursor must be an integer"})
+                return
+            self._send_json(200, self.channel.messages(after_id=after_id, before_id=before_id))
+            return
+        if path == "/api/ledger/tree":
+            query = parse_qs(urlsplit(self.path).query)
+            result = self.channel.ledger_folder((query.get("path") or ["."])[0])
+            self._send_json(200 if result.get("ok") else 400, result)
+            return
+        if path == "/api/ledger/file":
+            query = parse_qs(urlsplit(self.path).query)
+            result = self.channel.ledger_file((query.get("path") or [""])[0])
+            self._send_json(200 if result.get("ok") else 400, result)
             return
         self._send_json(404, {"ok": False, "error": "not found"})
 

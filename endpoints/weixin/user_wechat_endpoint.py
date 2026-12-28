@@ -20,14 +20,19 @@ class UserWechatEndpoint:
         """Store the send callback.
 
         Args:
-            send: Coroutine taking (user_id, text) that sends one text.
+            send: Coroutine taking (user_id, text, source) that sends one text.
         """
         self._send = send
 
     async def deliver(self, message: BridgeMessage) -> None:
         """Send one message to the WeChat conversation.
 
+        The message's own source is passed to the send callback, so a reply
+        that came from the agent, a command, or the system keeps its
+        provenance on the outbound record instead of being flattened to one
+        default.
+
         Args:
             message (BridgeMessage): The message to deliver.
         """
-        await self._send(message.user_id, message.text)
+        await self._send(message.user_id, message.text, source=message.source)

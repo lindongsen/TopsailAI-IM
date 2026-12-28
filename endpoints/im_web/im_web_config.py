@@ -45,6 +45,7 @@ ENV_PORT = "TOPSAILAI_WEIXIN_IM_WEB_PORT"
 ENV_MAX_MESSAGES = "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES"
 ENV_ALLOWED_HOSTS = "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS"
 ENV_UPLOAD_DIR = "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR"
+ENV_LEDGER_OBJECT = "TOPSAILAI_WEIXIN_LEDGER_OBJECT"
 LEGACY_ENV_HOST = "TOPSAILAI_WEIXIN_WEB_HOST"
 LEGACY_ENV_PORT = "TOPSAILAI_WEIXIN_WEB_PORT"
 LEGACY_ENV_MAX_MESSAGES = "TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES"
@@ -67,6 +68,8 @@ class ImWebConfig:
     # inside one of the listener's approved outbound-media roots, or the bridge
     # refuses the send. Empty disables uploads instead of guessing a directory.
     upload_dir: str = ""
+    # Empty disables ledger browsing; no deployment-specific object is guessed.
+    ledger_object: str = ""
 
 
 def _read_env(name: str, legacy_name: str) -> str:
@@ -247,4 +250,5 @@ def load_config() -> ImWebConfig:
         operator_user=_read_operator_user(),
         allowed_hosts=_read_allowed_hosts(),
         upload_dir=_read_upload_dir(state_dir),
+        ledger_object=(os.environ.get(ENV_LEDGER_OBJECT) or "").strip(),
     )

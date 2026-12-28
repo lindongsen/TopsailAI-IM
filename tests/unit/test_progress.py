@@ -443,3 +443,20 @@ def test_control_receipt_throttle_is_wired_into_the_listener():
     assert DEFAULT_RECEIPT_WINDOW_S == 300.0
     assert format_stage("received") in RECEIPT_TEXTS
     assert format_stage("delivered") in RECEIPT_TEXTS
+
+
+def test_progress_reporter_is_wired_to_the_system_send_path():
+    """Progress lines must be recorded as system, not as agent answers.
+
+    The reporter is constructed with a two-argument send callback, so the
+    listener must hand it the system-sourced wrapper rather than the agent
+    default. This pins the wiring, so reverting it fails the suite.
+    """
+    import os
+
+    project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    listener_path = os.path.join(project_dir, "listener", "weixin_listener.py")
+    with open(listener_path, "r", encoding="utf-8") as handle:
+        source = handle.read()
+
+    assert "send=self._send_system_text" in source

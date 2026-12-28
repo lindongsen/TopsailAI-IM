@@ -286,8 +286,8 @@ def build_parser():
         "--source",
         default=DEFAULT_SOURCE,
         help=(
-            "who produced this message: user_wechat, im_web, scheduler, hook or "
-            "agent (default {})".format(DEFAULT_SOURCE)
+            "who produced this message: user_wechat, im_web, scheduler, hook, "
+            "agent, system or command (default {})".format(DEFAULT_SOURCE)
         ),
     )
     parser.add_argument(

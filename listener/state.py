@@ -259,7 +259,11 @@ class ListenerState:
             return self._pending_reply
 
     def cache_failed_reply(
-        self, user_id: str, text: str, direction: str = DIRECTION_WECHAT
+        self,
+        user_id: str,
+        text: str,
+        direction: str = DIRECTION_WECHAT,
+        source: str = "agent",
     ) -> int:
         """Keep one reply that a transient send failure would otherwise lose.
 
@@ -271,12 +275,14 @@ class ListenerState:
             user_id (str): The WeChat user the reply was addressed to.
             text (str): The reply text that could not be sent.
             direction (str): The delivery direction whose queue keeps the reply.
+            source (str): The provenance the reply carried when it failed, so a
+                retry records the same source.
 
         Returns:
             int: How many oldest entries were dropped to make room.
         """
         with self._lock:
-            return self._reply_caches.cache(direction).add(user_id, text)
+            return self._reply_caches.cache(direction).add(user_id, text, source)
 
     def note_reply_delivered(
         self, user_id: str, text: str, direction: str = DIRECTION_WECHAT

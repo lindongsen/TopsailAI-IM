@@ -28,7 +28,15 @@ class RecordingEndpoint:
 
 def test_source_vocabulary_is_closed():
     assert im_bridge.SOURCES == frozenset(
-        {"user_wechat", "im_web", "scheduler", "hook", "agent"}
+        {
+            "user_wechat",
+            "im_web",
+            "scheduler",
+            "hook",
+            "agent",
+            "system",
+            "command",
+        }
     )
 
 

@@ -357,11 +357,15 @@ A local im_web channel gives an operator a page over the messages the bridge has
 
 Direction: im_web channel to bridge. The channel is the only caller; the bridge never calls back into the channel through this seam.
 
-Transport class: the same JSON-line protocol over the bridge Unix socket that every other client uses, through the shared client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of the socket call and its failure wording. The channel adds no bridge action: it uses the existing `recent`, `status`, `inject_inbound` and `send_media` actions, because the dispatch table is pinned by the skill document guard and the skill belongs to another ledger. The page reads the bridge records through `recent` with the optional `include_outbound` and `include_meta` parameters; a caller that omits them keeps the inbound-only reply shape.
+Transport class: the same JSON-line protocol over the bridge Unix socket that every other client uses, through the shared client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of the socket call and its failure wording. The channel adds no bridge action: it uses the existing `recent`, `status`, `inject_inbound` and `send_media` actions, because the dispatch table is pinned by the skill document guard and the skill belongs to another ledger. The page reads the bridge records through `recent` with the optional `include_outbound` and `include_meta` parameters; a caller that omits them keeps the inbound-only reply shape. The page also asks `recent` for the persisted message-bus history through the opt-in `persisted` parameter, and pages through it with the `after_id` and `before_id` cursors, which are mutually exclusive positive integers; a caller that omits `persisted` keeps the in-memory bounded view, so the persisted history is an im_web-only read and never changes another caller's reply shape.
 
 Exchanged semantics: the page reads one arrival-ordered list of the messages the listener has recorded in its bounded inbound and outbound views. Every visible message carries its source, destination and kind labels, with direction and delivery retained when the bridge reported them. The page places a message whose source belongs to the user (`user_wechat` or `im_web`) on the right and every other source on the left, and names the source through the bubble background colour while the small labels stay neutral; colour is never the only distinction. A new message scrolls the view only when the reader is already at the bottom; otherwise the scroll position is preserved and a hint offers to jump to the newest message. A text message submitted by the page enters the listener's existing inbound intake through `inject_inbound`, with source `im_web`; the bridge routes the resulting message to the default `agent` destination. The channel MUST NOT call `send` to copy that text to external WeChat, because im_web and `user_wechat` are independent endpoints and only the destination selected by the bridge receives the message. The configured operator from the first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS` supplies the user context required by the existing inbound intake; an empty allowlist leaves no context and the channel refuses instead of guessing one. Enter submits the text and Shift+Enter inserts a newline. The page carries no user identity: no login, account, or user id appears in its document or API.
 
+The page also lets the operator quote one message. A quote is a reference to a message the page already shows, never a second copy of the conversation: the composer displays the quoted body, the submitted text carries the quoted body ahead of the operator's own text in the same readable form the WeChat intake uses, and the resulting bubble shows the quoted summary above the reply. A quote is cleared once the message is sent, and the page never invents quoted content it did not receive.
+
 The page also offers an explicit media-to-WeChat operation. When the operator selects an image, video, or file, the channel writes the uploaded bytes into its own upload directory, which defaults to `<state>/media/im-web-uploads` inside the listener's default outbound-media root, and asks the bridge's `send_media` action to deliver the file to `user_wechat`. This is an explicitly selected destination, not a copy of an im_web message. The channel repeats the bridge's extension sets and size caps locally because it must not import the listener, while the bridge remains authoritative. The uploaded file is deleted after the bridge answers whether delivery succeeded or failed, and a crash leftover is pruned by age. The page renders Markdown through DOM nodes built with `textContent`, never markup; only http, https and mailto links become anchors.
+
+The page also offers a read-only ledger browser in its right sidebar. The ledger is one topsailai-data object named by `TOPSAILAI_WEIXIN_LEDGER_OBJECT`, which is configuration and never a hardcoded object id; an empty value disables the browser instead of guessing one. The channel reads the object only through the topsailai-data CLI, never the filesystem, and only the object-relative paths the CLI reports: an absolute path, a traversal, or a non-Markdown file is refused before any read, and a file read is bounded so one large document cannot exhaust the channel. The browser is a read-only view: it never writes, moves, or deletes an object file, and a CLI failure is reported to the page as an explicit error rather than an empty folder.
 
 Error behavior: an unreachable bridge or a refused injection or media send is reported to the page as an explicit error and never as success. A successful text injection reports only that the bridge accepted the message for the agent; it makes no claim about WeChat delivery.
 
@@ -408,11 +412,16 @@ actions rather than a new surface.
 Exchanged semantics: every message carries a **source identifier** naming the
 endpoint that produced it. The vocabulary is closed and small — `user_wechat`
 (a message from the external user's WeChat), `im_web` (the local page),
-`scheduler` (a scheduled task), `hook` (a script-triggered hook), and `agent`
-(the agent's own hook). A message that names no source is attributed to the
-endpoint that delivered it, never left unattributed, because an unattributed
-message cannot be routed or diagnosed. The source is carried on the message
-record, so a reader of the conversation can tell where each message came from.
+`scheduler` (a scheduled task), `hook` (a script-triggered hook), `agent`
+(the agent's own hook), `system` (a listener status, progress, or rejection
+notice that reports a stage rather than an answer), and `command` (a reply the
+listener produced for a slash command). A message that names no source is
+attributed to the endpoint that delivered it, never left unattributed, because
+an unattributed message cannot be routed or diagnosed. The source is carried on
+the message record, so a reader of the conversation can tell where each message
+came from. A cached reply keeps its source across a retry, so a command reply
+that failed to reach WeChat is still attributed to `command` when the flush
+delivers it.
 
 Routing: a message names a destination, or names none. A message that names no
 destination goes to the agent, which is the default and keeps every existing
