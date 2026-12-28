@@ -130,6 +130,38 @@ def test_reply_sends_to_the_waiting_conversation(bridge_factory):
     assert "to" not in bridge.requests[0]
 
 
+def test_reply_returns_ok_when_bridge_accepts_but_wechat_delivery_fails(
+    bridge_factory,
+):
+    """A persisted message succeeds even when WeChat returns prepare failed."""
+    bridge_factory(
+        {
+            "ok": True,
+            "accepted": True,
+            "sent": False,
+            "message_id": 42,
+            "to": "user-a",
+            "reason": "RuntimeError: prepare failed",
+        }
+    )
+    assert weixin_chat.reply("hello") == "ok"
+
+
+def test_reply_surfaces_im_bridge_persistence_failure(bridge_factory):
+    """A message that never entered im_bridge must remain a tool error."""
+    bridge_factory(
+        {
+            "ok": False,
+            "accepted": False,
+            "error": "reply failed: im_bridge persistence failed",
+        }
+    )
+    assert (
+        weixin_chat.reply("hello")
+        == "error: reply failed: im_bridge persistence failed"
+    )
+
+
 def test_reply_reports_when_nothing_is_waiting(bridge_factory):
     """A terminal turn has no waiting conversation, which is not an error."""
     bridge_factory({"ok": True, "sent": False, "reason": "no pending weixin reply"})
