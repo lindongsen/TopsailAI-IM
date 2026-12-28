@@ -98,6 +98,7 @@ PAGE_HTML = """<!DOCTYPE html>
   .message .label-source { color: inherit; background: #8882; }
   .message .label-destination { color: inherit; background: #8882; }
   .message .label-kind { color: inherit; background: #8882; }
+  .message .label-id { color: inherit; background: #8882; }
   .message .label-secondary { color: inherit; background: #8882; }
   .message .time { opacity: 0.65; }
   .message .body > :first-child { margin-top: 0; }
@@ -548,6 +549,9 @@ PAGE_HTML = """<!DOCTYPE html>
       appendLabel("source", message.source, "label-source");
       appendLabel("destination", message.destination, "label-destination");
       appendLabel("kind", message.kind, "label-kind");
+      if (message.id) {
+        appendLabel("id / 编号", "#" + message.id, "label-id");
+      }
       if (message.direction) {
         appendLabel("direction", message.direction, "label-secondary");
       }

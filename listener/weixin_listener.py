@@ -198,12 +198,13 @@ class Listener:
         self._bridge_bus.register(AgentEndpoint(self._enqueue_agent_message))
         self._bridge_bus.register(
             UserWechatEndpoint(
-                lambda user_id, text: deliver_or_cache(
+                lambda user_id, text, row_id: deliver_or_cache(
                     self._state,
                     self._send_bridge_text,
                     user_id,
                     text,
                     DIRECTION_WECHAT,
+                    row_id=row_id,
                 )
             )
         )
@@ -920,7 +921,7 @@ class Listener:
                 await self._reject_message(message, reason)
                 return
 
-        self._state.add_recent(
+        record = self._state.add_recent(
             RecentMessage(
                 user_id=message.user_id,
                 text=message.text,
@@ -934,7 +935,7 @@ class Listener:
         # here: the bus owns the routing decision, and the agent endpoint owns
         # the queue. A message that names no destination goes to the agent,
         # which is the default and keeps every existing caller working.
-        await self._bridge_bus.dispatch(
+        result = await self._bridge_bus.dispatch(
             BridgeMessage(
                 source=message.source or SOURCE_USER_WECHAT,
                 text=message.text,
@@ -945,6 +946,11 @@ class Listener:
                 direction=DIRECTION_IN,
             )
         )
+        # The bus persists the message before delivery, so the record kept for
+        # the recent read names the same row once the dispatch returns. A bus
+        # without a store leaves the record with no id, which is what the read
+        # reports as an absent key rather than a zero.
+        record.id = result.row_id or 0
 
     def _enqueue_agent_message(self, user_id: str, text: str) -> None:
         """Queue one message for the agent, refusing when the queue is full.
@@ -1022,7 +1028,7 @@ class Listener:
             message (InboundMessage): The inbound message that carried the command.
             reply (str): The reply text produced by the dispatcher.
         """
-        self._state.add_recent(
+        record = self._state.add_recent(
             RecentMessage(
                 user_id=message.user_id,
                 text=message.text,
@@ -1031,7 +1037,9 @@ class Listener:
                 source=message.source or SOURCE_USER_WECHAT,
             )
         )
-        self._record_inbound(message)
+        # A command never reaches the bus, so the row is written here and the
+        # record names it, the same way the dispatched path does.
+        record.id = self._record_inbound(message) or 0
         self._log.write(
             f"answered command from {message.user_id}: {message.text.split()[0]}"
         )
@@ -1152,17 +1160,22 @@ class Listener:
             await self._adapter.send_text(user_id, context_token, text)
         except Exception:
             self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
-            self._record_outbound(user_id, text, "text", DELIVERY_FAILED)
+            record.id = self._record_outbound(
+                user_id, text, "text", DELIVERY_FAILED
+            ) or 0
             raise
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
-        self._record_outbound(user_id, text, "text")
+        record.id = self._record_outbound(user_id, text, "text") or 0
 
-    async def _send_bridge_text(self, user_id: str, text: str) -> None:
+    async def _send_bridge_text(
+        self, user_id: str, text: str, *, row_id: int | None = None
+    ) -> None:
         """Send text already persisted by the bridge without writing it twice.
 
         Args:
             user_id (str): The WeChat user id.
             text (str): The persisted message text.
+            row_id (int | None): The bridge row written before this delivery.
 
         Raises:
             RuntimeError: When WeChat delivery is unavailable.
@@ -1182,6 +1195,7 @@ class Listener:
                 source=SOURCE_AGENT,
                 destination=SOURCE_USER_WECHAT,
                 delivery=DELIVERY_PENDING,
+                id=row_id or 0,
             )
         )
         try:
@@ -1250,12 +1264,14 @@ class Listener:
             )
         except Exception:
             self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
-            self._record_outbound(
+            record.id = self._record_outbound(
                 user_id, f"[{kind} message]", kind, DELIVERY_FAILED
-            )
+            ) or 0
             raise
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
-        self._record_outbound(user_id, f"[{kind} message]", kind)
+        record.id = self._record_outbound(
+            user_id, f"[{kind} message]", kind
+        ) or 0
 
     async def _send_media_item(
         self,
@@ -1300,7 +1316,7 @@ class Listener:
                 raise
             await self._adapter.send_file(user_id, context_token, media_path)
 
-    def _record_inbound(self, message: InboundMessage) -> None:
+    def _record_inbound(self, message: InboundMessage) -> int | None:
         """Persist one inbound message that never reached the bus.
 
         A handled command is answered without an agent turn, so it never passes
@@ -1309,11 +1325,14 @@ class Listener:
 
         Args:
             message (InboundMessage): The inbound message that was handled.
+
+        Returns:
+            int | None: The persisted row id, or None when no store is available.
         """
         bus = getattr(self, "_bridge_bus", None)
         if bus is None:
-            return
-        bus.record(
+            return None
+        return bus.record(
             BridgeMessage(
                 source=message.source or SOURCE_USER_WECHAT,
                 text=message.text,
@@ -1328,7 +1347,7 @@ class Listener:
 
     def _record_outbound(
         self, user_id: str, text: str, kind: str, delivery: str = DELIVERY_SENT
-    ) -> None:
+    ) -> int | None:
         """Persist one outbound message the listener sent to WeChat.
 
         The bus owns the store, so the listener asks the bus to record the
@@ -1340,11 +1359,14 @@ class Listener:
             text (str): The message text.
             kind (str): The message kind.
             delivery (str): The delivery outcome of the WeChat leg.
+
+        Returns:
+            int | None: The persisted row id, or None when no store is available.
         """
         bus = getattr(self, "_bridge_bus", None)
         if bus is None:
-            return
-        bus.record(
+            return None
+        return bus.record(
             BridgeMessage(
                 source=SOURCE_AGENT,
                 text=text,

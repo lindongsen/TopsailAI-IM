@@ -56,6 +56,11 @@ class RecentMessage:
     source: str = ""
     destination: str = DESTINATION_AGENT
     delivery: str = DELIVERY_SENT
+    # The id of the persisted im_bridge row this record describes, or 0 when the
+    # message was never persisted. It sits after `delivery` so every existing
+    # positional construction keeps its meaning, and it is opt-in on the read
+    # for the same reason the provenance fields are.
+    id: int = 0
 
     def as_dict(
         self, with_direction: bool = False, with_meta: bool = False
@@ -64,12 +69,14 @@ class RecentMessage:
 
         The direction is opt-in: the inbound-only read keeps its documented
         shape, so a caller that never asked for the outbound half sees no new
-        key. The provenance fields are opt-in for the same reason.
+        key. The provenance fields are opt-in for the same reason, and the
+        persisted row id rides with them: a message that was never persisted
+        carries no id, so the key is absent rather than zero.
 
         Args:
             with_direction (bool): Whether to include the direction label.
             with_meta (bool): Whether to include the source, destination and
-                delivery labels.
+                delivery labels, and the persisted row id when there is one.
 
         Returns:
             dict[str, Any]: The message fields expected by the tool module.
@@ -86,6 +93,8 @@ class RecentMessage:
             payload["source"] = self.source
             payload["destination"] = self.destination
             payload["delivery"] = self.delivery
+            if self.id:
+                payload["id"] = self.id
         return payload
 
 
@@ -325,16 +334,24 @@ class ListenerState:
         with self._lock:
             return self._reply_caches.clear(direction)
 
-    def add_recent(self, message: RecentMessage) -> None:
+    def add_recent(self, message: RecentMessage) -> RecentMessage:
         """Append one inbound message, dropping the oldest when full.
+
+        The record is returned so the caller can stamp the persisted row id on
+        it after the bus writes the message, the same way `add_outbound`
+        returns the record whose delivery outcome is marked afterwards.
 
         Args:
             message (RecentMessage): The message to keep.
+
+        Returns:
+            RecentMessage: The same message, now carrying its arrival order.
         """
         with self._lock:
             self._recent_seq += 1
             message.seq = self._recent_seq
             self._recent.append(message)
+        return message
 
     def add_outbound(self, message: RecentMessage) -> RecentMessage:
         """Append one message the bridge sent to WeChat.

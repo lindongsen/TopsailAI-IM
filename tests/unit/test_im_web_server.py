@@ -790,3 +790,64 @@ def test_messages_endpoint_shows_a_failed_wechat_delivery(channel):
     ]
     assert "user_id" not in body
     assert "operator@im.wechat" not in body
+
+
+def test_messages_endpoint_reports_the_persisted_id_when_the_bridge_has_one(channel):
+    """The page API carries the id and still never carries a user id."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for(
+        "recent",
+        {
+            "ok": True,
+            "messages": [
+                {
+                    "user_id": "operator@im.wechat",
+                    "id": 42,
+                    "text": "hello from wechat",
+                    "kind": "text",
+                    "timestamp_ms": 1700000000000,
+                    "source": "user_wechat",
+                    "destination": "agent",
+                    "direction": "in",
+                }
+            ],
+        },
+    )
+
+    status, body = channel.get("/api/messages")
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["messages"][0]["id"] == 42
+    assert "user_id" not in body
+    assert "operator@im.wechat" not in body
+
+
+def test_messages_endpoint_omits_an_absent_id(channel):
+    """A message the bridge never persisted carries no id key."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for(
+        "recent",
+        {
+            "ok": True,
+            "messages": [
+                {
+                    "text": "hello from wechat",
+                    "kind": "text",
+                    "timestamp_ms": 1700000000000,
+                    "source": "user_wechat",
+                    "destination": "agent",
+                }
+            ],
+        },
+    )
+
+    status, body = channel.get("/api/messages")
+
+    payload = json.loads(body)
+    assert status == 200
+    assert "id" not in payload["messages"][0]

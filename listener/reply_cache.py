@@ -562,6 +562,7 @@ async def deliver_or_cache(
     user_id: str,
     text: str,
     direction: str = DIRECTION_WECHAT,
+    row_id: int | None = None,
 ) -> None:
     """Send one reply, caching it on failure and retrying the cache first.
 
@@ -583,11 +584,15 @@ async def deliver_or_cache(
     Args:
         state (ListenerState): Shared state holding the caches and the context
             tokens.
-        send: Coroutine that sends one text to one user; raises on failure.
+        send: Coroutine that sends one text to one user; raises on failure. When
+            `row_id` is present, the direct send receives it as a keyword.
         user_id (str): The WeChat user the reply was addressed to.
         text (str): The reply text.
         direction (str): The delivery direction whose queue this send belongs
             to; one of `DELIVERY_DIRECTIONS`.
+        row_id (int | None): Id of a row already persisted by im_bridge. It is
+            forwarded only to this direct send; a later cache retry has no row
+            ownership and records a new attempt.
 
     Raises:
         Exception: The send failure, re-raised so the caller still reports it.
@@ -601,7 +606,10 @@ async def deliver_or_cache(
     if not cache.claim(user_id, text):
         return
     try:
-        await send(user_id, text)
+        if row_id is None:
+            await send(user_id, text)
+        else:
+            await send(user_id, text, row_id=row_id)
     except Exception:
         state.cache_failed_reply(user_id, text, direction)
         cache.release(user_id, text)

@@ -819,3 +819,21 @@ def test_clearing_an_unknown_direction_is_refused():
     shared = state.ListenerState()
     with pytest.raises(ValueError):
         shared.clear_failed_replies("telegram")
+
+
+def test_deliver_or_cache_forwards_the_row_id_only_to_the_direct_send():
+    """A persisted row id reaches the immediate send, not a later retry."""
+    shared = state.ListenerState()
+    shared.remember_context("user-a", "ctx-1")
+    calls = []
+
+    async def send(user_id, text, row_id=None):
+        calls.append((user_id, text, row_id))
+
+    _run(
+        reply_cache.deliver_or_cache(
+            shared, send, "user-a", "answer", reply_cache.DIRECTION_WECHAT, row_id=7
+        )
+    )
+
+    assert calls == [("user-a", "answer", 7)]

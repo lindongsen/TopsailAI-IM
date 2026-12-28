@@ -65,10 +65,11 @@ SEND_HEADER = "X-Requested-With"
 SEND_HEADER_VALUE = "topsailai-weixin-im-web"
 # The fields the page is allowed to see. `user_id` is deliberately absent: the
 # channel has no user concept and must not disclose the transport identity.
-# Source, destination and kind are the page's primary labels. Direction and
-# delivery are secondary labels retained when the bridge reported them.
+# Source, destination and kind are the page's primary labels. The persisted id,
+# direction, and delivery are secondary labels retained when the bridge reported
+# them.
 VISIBLE_FIELDS = ("text", "kind", "timestamp_ms", "source", "destination")
-OPTIONAL_VISIBLE_FIELDS = ("direction", "delivery")
+OPTIONAL_VISIBLE_FIELDS = ("id", "direction", "delivery")
 
 
 def _visible(message):
