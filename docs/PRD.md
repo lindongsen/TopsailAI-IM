@@ -10,11 +10,46 @@ programming_language: python
 
 # Product Requirements
 
+## Product positioning
+
+This project is an im-bridge: a message bridge that connects external IM channels to a TopsailAI agent. WeChat is the first external IM channel it connects and the local im_web page is a second channel beside it, but neither defines the product; both are instances of one channel model.
+
+The bridge core, `im_bridge`, is channel-neutral. It owns the source vocabulary, the endpoint registry, the routing decision, the message record and the delivery call, and it names no IM vendor. An endpoint is any party that can send or receive a message — an external user's WeChat, the local im_web page, a scheduled task, a script-triggered hook, or the agent's own hook — and the agent is itself an endpoint. Each endpoint owns its own transport and its own translation, so one channel can be added, changed or removed without touching another channel or the routing core.
+
+A new external IM channel is therefore added as a new endpoint: its code lives in its own folder under `endpoints/`, it registers with the bridge, and routing reaches it without a change to the core. The channels implemented today are `user_wechat` in `endpoints/weixin/` and `im_web` in `endpoints/im_web/`; `scheduler`, `hook` and `agent` are the remaining sources in the vocabulary. The listener process hosts the bridge socket and the agent delivery path and registers the `agent` and `user_wechat` endpoints.
+
+## Message structure
+
+Every message the bridge carries is one record with the same fields, whether it came from an external IM channel, a local page, a scheduled task, a hook, or the agent itself. The record is what makes provenance and destination unambiguous: a reader can answer "where did this message come from" and "where did it go" after the fact.
+
+| Field | Meaning |
+|---|---|
+| `id` | Row identity of the persisted record, assigned by the store. |
+| `source` | The endpoint that produced the message, from the closed vocabulary below. |
+| `destination` | The endpoint the message is addressed to: one registered endpoint name, or several names separated by commas. Empty means the default `agent`. |
+| `user_id` | The conversation identity the message belongs to, as the producing channel knows it. |
+| `text` | The message body. A media message carries a short placeholder such as `[image message]`, because the bytes travel through the channel's own media path and never through the bus. |
+| `kind` | The message kind: `text`, `image`, `voice`, `file`, `video`, or `unknown` when the channel could not classify the item. |
+| `timestamp_ms` | The time the producing channel stamped the message, in milliseconds. |
+| `direction` | `in` for a message the bridge received, `out` for a message the bridge sent. |
+| `delivery` | The outcome of the delivery: `pending` before the attempt, then `sent` or `failed`. |
+| `created_at_ms` | The time the bridge persisted the record, in milliseconds. |
+
+The source vocabulary is closed and small: `user_wechat` (a message from the external user's WeChat), `im_web` (the local page), `scheduler` (a scheduled task), `hook` (a script-triggered hook), and `agent` (the agent's own hook). A message that names no source is attributed to the endpoint that delivered it and is never left unattributed; a value outside the vocabulary is refused rather than stored, because a wrong source is worse than a missing one.
+
+Routing is by endpoint identity, never by a substring of the message text. A message that names no destination goes to the agent, which keeps every existing caller working unchanged. A destination that is not registered is refused and nothing is delivered, because a message delivered to a guessed destination is worse than a refused one. Delivery channels are independent: a failure on one endpoint never suppresses another, and the record states which endpoint received the message and which one failed.
+
+An endpoint is a logical concept, not a transport: it is a message source and a message receiver at once, and it owns its own send and receive mechanism plus its translation between its own wire format and a bridge message. Endpoints never talk to each other directly; every message between two endpoints, and every message between an endpoint and the agent, passes through the bridge. The bridge core owns the source vocabulary, the endpoint registry, the routing decision, the message record and the delivery call, and it imports no endpoint module; an endpoint imports no other endpoint module.
+
 ## Original request
 
 The WeChat listener starts a TopsailAI agent when an accepted message arrives and delivers the message without requiring terminal interaction.
 
+The product is positioned as an im-bridge that connects to any external IM channel; the PRD must state that positioning, define the message structure (message source, destination, kind and the other fields a message carries), and express what an endpoint means.
+
 ## Approved requirement
+
+The product is an im-bridge: a message bridge that connects external IM channels to a TopsailAI agent, and it is not tied to one IM vendor. WeChat and the local im_web page are two instances of one channel model, and a new external IM channel is added as a new endpoint under `endpoints/` that registers with the channel-neutral `im_bridge` core, so adding a channel changes no routing code and no other endpoint. Every message the bridge carries has one defined structure, and routing is by endpoint identity, never by message text; the Product positioning and Message structure sections above state both.
 
 The bridge launches and operates the agent only through the public `topsailai` CLI. The launcher and agent both run without terminal interaction. The bridge accepts and durably records the latest session identifier generated by TopsailAI; a fixed session identifier is not required. That latest session remains the sole lifecycle authority until the public CLI confirms that it has no running agent process. Query failure, timeout, missing readiness, or ambiguous listing data is not confirmation of process absence and must never authorize a new session. A listener restart preserves that agent, because it holds the session the operator is talking to; only an explicit stop ends it, through `topsailai workspace kill` using the CLI-reported process generation. User-visible operational status messages are English and start with a distinctive status marker.
 
@@ -68,6 +103,7 @@ One marker file decides whether the listener connects to external WeChat at star
 - Let an operator at the machine see the WeChat conversation, send a message, and send an image, video, or file from a local im_web page, with no user identity and no second intake path into the agent, and read the message content as rendered Markdown.
 - Let one marker file decide whether the listener connects to external WeChat at startup, so the same unit can run as an agent-only service without a second systemd unit, while the failover component keeps deciding which host runs the unit.
 - Let `im_bridge` act as the message bus between endpoints and the agent: every message carries the source endpoint that produced it, and the bridge routes a message to the agent or to one or more endpoints, so a new endpoint type is a registration rather than a change to the core.
+- Position the product as an im-bridge that connects any external IM channel to the agent: WeChat and the local im_web page are instances of one channel model, a new external IM channel is added as a new endpoint, and every message carries one defined structure of source, destination, kind, direction and delivery outcome.
 
 ## Non-goals
 
@@ -85,6 +121,8 @@ One marker file decides whether the listener connects to external WeChat at star
 
 As the WeChat bot owner, I want accepted messages to operate one headless TopsailAI agent through the supported CLI, receive clearly marked English status updates, and release that agent when the bridge stops.
 
+As the owner of an agent I reach from more than one IM channel, I want one im-bridge that connects any external IM channel to the same agent, so adding a channel is a new endpoint rather than a new product.
+
 ## Volume index
 
 | Volume ID | Scope | Status | Owning module |
@@ -97,7 +135,7 @@ As the WeChat bot owner, I want accepted messages to operate one headless Topsai
 | PRD-M06 | Resident cluster state watcher for WeChat notifications | In progress | listener |
 | PRD-M07 | Local im_web channel mirroring the WeChat conversation | In progress | im_web |
 | PRD-M08 | Connect marker gate for the WeChat connection | In progress | listener |
-| PRD-M09 | im_bridge message bus: endpoints, message source, and routing | In progress | listener |
+| PRD-M09 | im_bridge message bus: endpoints, message structure, source, and routing | In progress | listener |
 
 ## Priority
 
@@ -300,4 +338,9 @@ Must have.
 - Given the WeChat leg of a reply fails while im_web is connected, then the message still reaches im_web, because sending to the external WeChat user and sending to the im_web page are two independent delivery channels.
 - Given a message is accepted by the bridge, then it is persisted through an ORM store that works with SQLite by default and with PostgreSQL or another database by changing the store URL, and the stored record names both the source endpoint and the destination endpoint.
 - Given a stored message is older than the configured retention period, then it is pruned, and a non-positive retention falls back to the default so the store cannot grow without bound.
+- Given a message is carried by the bridge, then its record names the source endpoint, the destination endpoint, the conversation identity, the text, the kind, the channel timestamp, the direction, the delivery outcome, and the time the bridge persisted it, so provenance and destination are unambiguous after the fact.
+- Given a message carries a media item, then its kind is `image`, `voice`, `file`, or `video` and its text is a short placeholder, because the bytes travel through the channel's own media path and never through the bus; a kind the channel cannot classify is recorded as `unknown` rather than guessed.
+- Given a message is persisted before its delivery is attempted, then its delivery is `pending` until the attempt finishes, and afterwards `sent` or `failed`, so a delivery that never completes is still attributable.
+- Given a message is recorded, then its direction is `in` when the bridge received it and `out` when the bridge sent it.
+- Given a new external IM channel is added, then it is a new endpoint under `endpoints/` that registers with the bridge, and it needs no edit to the routing core or to another endpoint's folder.
 - Contract impact: S-01 defines latest-session exclusivity, inbound content translation and quote diagnostics; S-02 defines the mid-turn reply boundary; S-03 defines the Agent Cluster CLI argv command boundary; S-04 defines the persistent interactive REPL boundary that `/ac` uses; S-09 defines the local im_web channel boundary; S-10 defines the connect marker boundary; S-11 defines the im_bridge message bus boundary, the source vocabulary, and the routing rule.
