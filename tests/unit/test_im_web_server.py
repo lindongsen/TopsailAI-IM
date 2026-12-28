@@ -5,14 +5,13 @@ Created: 2026-12-26
 Purpose: Unit tests for the im_web channel at its real HTTP boundary.
 
 The channel is a bridge client, so the properties worth asserting are the ones
-that decide whether a message is mirrored or silently lost, and whether a
-foreign page can reach the conversation:
+that decide whether the page exposes bridge provenance safely, whether typed
+text takes only the normal intake path, and whether a foreign page can reach it:
 
-1. The page shows the messages the bridge has received, and never a user id.
-2. A message typed on the web is injected through `inject_inbound` and mirrored
-   through `send` to the configured operator; a refused injection mirrors
-   nothing; a failed mirror is reported as a partial result.
-3. No operator configured means no send and no guessed recipient.
+1. The page shows source, destination, and kind, and never a user id.
+2. A message typed on the web uses only `inject_inbound`; no `send` call copies
+   it to WeChat, and a refused injection is reported.
+3. No operator configured means no send and no guessed intake context.
 4. A cross-origin page cannot drive the send endpoint, and a foreign Host is
    refused.
 
@@ -271,6 +270,8 @@ def test_messages_endpoint_shows_inbound_text_without_user_id(channel):
                     "text": "hello from wechat",
                     "kind": "text",
                     "timestamp_ms": 1700000000000,
+                    "source": "user_wechat",
+                    "destination": "agent",
                     "direction": "in",
                 }
             ],
@@ -288,6 +289,8 @@ def test_messages_endpoint_shows_inbound_text_without_user_id(channel):
             "text": "hello from wechat",
             "kind": "text",
             "timestamp_ms": 1700000000000,
+            "source": "user_wechat",
+            "destination": "agent",
             "direction": "in",
         }
     ]
@@ -296,7 +299,7 @@ def test_messages_endpoint_shows_inbound_text_without_user_id(channel):
 
 
 def test_messages_endpoint_asks_the_bridge_for_both_directions(channel):
-    """The channel must request the outbound half, or the page shows one side."""
+    """The page requests both record buffers for one arrival-ordered view."""
     channel.bridge.bridge.reply_for(
         "status", {"ok": True, "logged_in": True, "account_id": "bot"}
     )
@@ -314,7 +317,7 @@ def test_messages_endpoint_asks_the_bridge_for_both_directions(channel):
 
 
 def test_messages_endpoint_shows_an_outbound_reply_beside_the_inbound_one(channel):
-    """A message sent to WeChat must appear on the page, labelled as sent."""
+    """The page may display records for different endpoint destinations."""
     channel.bridge.bridge.reply_for(
         "status", {"ok": True, "logged_in": True, "account_id": "bot"}
     )
@@ -328,6 +331,8 @@ def test_messages_endpoint_shows_an_outbound_reply_beside_the_inbound_one(channe
                     "text": "hello from wechat",
                     "kind": "text",
                     "timestamp_ms": 1700000000000,
+                    "source": "user_wechat",
+                    "destination": "agent",
                     "direction": "in",
                 },
                 {
@@ -335,6 +340,8 @@ def test_messages_endpoint_shows_an_outbound_reply_beside_the_inbound_one(channe
                     "text": "the agent's answer",
                     "kind": "text",
                     "timestamp_ms": 1700000001000,
+                    "source": "agent",
+                    "destination": "user_wechat",
                     "direction": "out",
                 },
             ],
@@ -366,26 +373,25 @@ def test_messages_endpoint_reports_an_unreachable_bridge(tmp_path):
     assert result["messages"] == []
 
 
-def test_send_injects_then_mirrors_to_the_operator(channel):
-    """A web message must reach the agent and be mirrored to WeChat."""
+def test_send_injects_to_agent_without_copying_to_wechat(channel):
+    """A web message takes only the normal inbound route to the agent."""
     status, body = channel.post("/api/send", {"text": "hello agent"}, SEND_HEADERS)
 
     payload = json.loads(body)
     assert status == 200
-    assert payload == {"ok": True, "mirrored": True}
+    assert payload == {"ok": True, "injected": True}
     actions = [request["action"] for request in channel.bridge.bridge.requests]
-    assert actions == ["inject_inbound", "send"]
-    injected, mirrored = channel.bridge.bridge.requests
+    assert actions == ["inject_inbound"]
+    injected = channel.bridge.bridge.requests[0]
     assert injected["user_id"] == "operator@im.wechat"
     assert injected["text"] == "hello agent"
     assert injected["kind"] == "text"
     assert injected["source"] == "im_web"
-    assert mirrored["to"] == "operator@im.wechat"
-    assert mirrored["text"] == "hello agent"
+    assert "destination" not in injected
 
 
-def test_refused_injection_mirrors_nothing(channel):
-    """A message the listener refuses must not appear in WeChat."""
+def test_refused_injection_sends_nothing_else(channel):
+    """A refused intake does not trigger any second bridge action."""
     channel.bridge.bridge.reply_for(
         "inject_inbound", {"ok": False, "error": "listener refused"}
     )
@@ -398,21 +404,6 @@ def test_refused_injection_mirrors_nothing(channel):
     assert "listener refused" in payload["error"]
     actions = [request["action"] for request in channel.bridge.bridge.requests]
     assert actions == ["inject_inbound"]
-
-
-def test_failed_mirror_is_a_partial_result(channel):
-    """A failed mirror must not claim the message was not delivered."""
-    channel.bridge.bridge.reply_for(
-        "send", {"ok": False, "error": "no conversation with operator@im.wechat"}
-    )
-
-    status, body = channel.post("/api/send", {"text": "hello"}, SEND_HEADERS)
-
-    payload = json.loads(body)
-    assert status == 200
-    assert payload["ok"] is True
-    assert payload["mirrored"] is False
-    assert "no conversation" in payload["mirror_error"]
 
 
 def test_send_without_an_operator_is_refused(tmp_path):
@@ -741,7 +732,7 @@ def test_page_carries_the_file_row_and_no_inner_html(channel):
 
 
 def test_messages_endpoint_asks_the_bridge_for_the_provenance_labels(channel):
-    """The channel must ask for the delivery label, or a failed leg is invisible."""
+    """The channel asks for source, destination, and delivery metadata."""
     channel.bridge.bridge.reply_for(
         "status", {"ok": True, "logged_in": True, "account_id": "bot"}
     )
@@ -773,9 +764,9 @@ def test_messages_endpoint_shows_a_failed_wechat_delivery(channel):
                     "text": "the agent's answer",
                     "kind": "text",
                     "timestamp_ms": 1700000001000,
-                    "direction": "out",
                     "source": "agent",
                     "destination": "user_wechat",
+                    "direction": "out",
                     "delivery": "failed",
                 }
             ],
@@ -791,6 +782,8 @@ def test_messages_endpoint_shows_a_failed_wechat_delivery(channel):
             "text": "the agent's answer",
             "kind": "text",
             "timestamp_ms": 1700000001000,
+            "source": "agent",
+            "destination": "user_wechat",
             "direction": "out",
             "delivery": "failed",
         }

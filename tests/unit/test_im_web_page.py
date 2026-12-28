@@ -169,23 +169,37 @@ def test_page_offers_the_upload_row():
     assert "application/octet-stream" in document
 
 
-def test_page_marks_a_failed_wechat_delivery():
-    """A message whose WeChat leg failed must be marked on the page."""
+def test_page_marks_a_failed_delivery():
+    """A failed delivery remains visible as text and a border cue."""
     document = im_web_page.render_page()
 
     assert 'message.delivery === "failed"' in document
-    assert "WeChat delivery failed" in document
+    assert 'appendLabel("delivery", message.delivery' in document
     assert "undelivered" in document
 
 
-def test_page_reverses_the_message_sides():
-    """A received message sits on the right and a sent message on the left."""
+def test_page_uses_one_flow_with_coloured_endpoint_labels():
+    """Every message uses one flow and labels source, destination, and kind."""
     document = im_web_page.render_page()
 
-    inbound = re.search(r"\.message\.inbound\s*\{([^}]*)\}", document)
-    outbound = re.search(r"\.message\.outbound\s*\{([^}]*)\}", document)
-    assert inbound is not None, "the page must style the inbound side"
-    assert outbound is not None, "the page must style the outbound side"
-    assert "align-self: flex-end" in inbound.group(1)
-    assert "align-self: flex-start" in outbound.group(1)
-    assert 'outbound ? "message outbound" : "message inbound"' in document
+    assert ".message.inbound" not in document
+    assert ".message.outbound" not in document
+    assert "align-self: flex-end" not in document
+    assert "align-self: flex-start" not in document
+    assert 'item.className = "message"' in document
+    assert 'appendLabel("source", message.source, "label-source")' in document
+    assert 'appendLabel("destination", message.destination, "label-destination")' in document
+    assert 'appendLabel("kind", message.kind, "label-kind")' in document
+    assert ".label-source" in document
+    assert ".label-destination" in document
+    assert ".label-kind" in document
+
+
+def test_enter_sends_and_shift_enter_keeps_a_newline():
+    """Plain Enter submits while Shift+Enter retains textarea behaviour."""
+    document = im_web_page.render_page()
+
+    assert 'textBox.addEventListener("keydown"' in document
+    assert 'event.key !== "Enter" || event.shiftKey || event.isComposing' in document
+    assert "event.preventDefault();" in document
+    assert "form.requestSubmit();" in document

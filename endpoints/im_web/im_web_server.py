@@ -2,17 +2,15 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-26
-Purpose: Serve the local im_web channel that mirrors the WeChat conversation.
+Purpose: Serve the local im_web endpoint page and its bridge-backed actions.
 
-The channel is a bridge client, not a second listener. It reads the conversation
-through the existing `recent` action, asking for both directions so the page
-mirrors what WeChat shows: the messages received from WeChat and the ones the
-bridge sent to it. It sends a message by feeding it through the listener's own
-inbound intake (`inject_inbound`) and mirroring it to the configured WeChat
-conversation (`send`). It sends an uploaded image, video, or file by writing the
-bytes into its own upload directory and asking the bridge's `send_media` action
-to deliver them, so the bridge keeps owning the media transaction. It never owns
-the bot token, never polls WeChat, and never reads the listener's state files.
+The channel is a bridge client, not a second listener. It reads the bridge's
+bounded message view through the existing `recent` action and shows source,
+destination and kind without directional chat sides. Text from the page enters
+the listener's own inbound intake through `inject_inbound`; the bridge routes it
+to the default agent destination, and the channel does not copy it to WeChat.
+An explicitly selected upload still uses `send_media` to reach WeChat. The
+channel never owns the bot token, polls WeChat, or reads listener state files.
 
 There is no user identity: no login, no account, no user id in the page or in
 its API. The single recipient is the configured operator, resolved by the
@@ -66,16 +64,11 @@ UPLOAD_CONTENT_TYPE = "application/octet-stream"
 SEND_HEADER = "X-Requested-With"
 SEND_HEADER_VALUE = "topsailai-weixin-im-web"
 # The fields the page is allowed to see. `user_id` is deliberately absent: the
-# channel has no user concept, and the page must not disclose who is talking to
-# the bot. `direction` is what tells an inbound message from one the bridge sent
-# to WeChat, so the page can show both sides of the conversation. `delivery` is
-# the outcome of the WeChat leg: the two delivery channels are independent, so a
-# message whose WeChat send failed still appears on the page and this label is
-# what tells the reader that.
-VISIBLE_FIELDS = ("text", "kind", "timestamp_ms", "direction")
-# The delivery label is added only when the bridge reported one, so a reply that
-# never asked for the provenance labels keeps its documented shape.
-OPTIONAL_VISIBLE_FIELDS = ("delivery",)
+# channel has no user concept and must not disclose the transport identity.
+# Source, destination and kind are the page's primary labels. Direction and
+# delivery are secondary labels retained when the bridge reported them.
+VISIBLE_FIELDS = ("text", "kind", "timestamp_ms", "source", "destination")
+OPTIONAL_VISIBLE_FIELDS = ("direction", "delivery")
 
 
 def _visible(message):
@@ -127,18 +120,17 @@ class ImWebChannel:
         }
 
     def send(self, text):
-        """Feed one message to the agent and mirror it to WeChat.
+        """Feed one im_web message through the listener's inbound intake.
 
-        The injection runs first: a message the listener refuses must not be
-        mirrored, because the operator would then see it in WeChat while the
-        agent never received it. A failed mirror is reported as a partial
-        result, because the agent did receive the message.
+        The request names im_web as its source. The bridge owns the routing and
+        sends a message with no explicit destination to the default `agent`
+        endpoint. No WeChat send follows this accepted injection.
 
         Args:
             text (str): The message text.
 
         Returns:
-            dict: `ok`, `mirrored`, and `mirror_error` when the mirror failed.
+            dict: `ok` and `injected` when the bridge accepted the message.
         """
         if not isinstance(text, str) or not text.strip():
             return {"ok": False, "error": "message text must not be empty"}
@@ -155,7 +147,7 @@ class ImWebChannel:
                 "ok": False,
                 "error": (
                     "no operator is configured; set the first entry of "
-                    "TOPSAILAI_WEIXIN_ALLOWED_USERS so the channel has a recipient"
+                    "TOPSAILAI_WEIXIN_ALLOWED_USERS so the channel has intake context"
                 ),
             }
 
@@ -168,18 +160,7 @@ class ImWebChannel:
                 "ok": False,
                 "error": injected.get("error") or "the listener refused the message",
             }
-
-        try:
-            mirrored = im_web_bridge.send(self._config, operator, text)
-        except im_web_bridge.BridgeError as error:
-            return {"ok": True, "mirrored": False, "mirror_error": str(error)}
-        if not mirrored.get("ok"):
-            return {
-                "ok": True,
-                "mirrored": False,
-                "mirror_error": mirrored.get("error") or "the bridge refused the send",
-            }
-        return {"ok": True, "mirrored": True}
+        return {"ok": True, "injected": True}
 
     def media_refusal(self, name, length):
         """Report why an upload cannot be accepted, before any byte is written.

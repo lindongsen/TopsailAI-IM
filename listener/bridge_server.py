@@ -924,12 +924,10 @@ class BridgeServer:
         """Return the newest messages.
 
         The read is inbound-only by default. `include_outbound` merges the
-        messages the bridge sent to WeChat into the same time-ordered list and
-        labels every message with its direction, which is what the im_web channel
-        asks for so the page mirrors the whole conversation. `include_meta` is a
-        second opt-in that adds the source, destination and delivery labels, so
-        the page can tell a message whose WeChat leg failed from one that was
-        delivered.
+        bridge's WeChat delivery records into the same arrival-ordered list and
+        labels every message with its direction. `include_meta` is a second
+        opt-in that adds source, destination, and delivery labels. Readers such
+        as im_web observe these records without becoming delivery endpoints.
 
         Args:
             request (dict[str, Any]): The decoded request.

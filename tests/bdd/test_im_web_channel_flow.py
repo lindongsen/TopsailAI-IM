@@ -272,13 +272,11 @@ def page_shows_no_user_id(context):
         assert "user_id" not in message, f"user_id leaked: {message}"
 
 
-@then("the message is sent to the operator")
-def message_sent_to_operator(harness):
-    """Assert the typed message was mirrored to the operator's conversation."""
-    harness.wait_until(
-        lambda: "hello from the web" in harness.sent_texts(),
-        "the typed message to be mirrored to WeChat",
-    )
+@then("the text is not copied to the operator's WeChat")
+def text_not_copied_to_wechat(harness):
+    """Assert the page submission did not trigger a WeChat send."""
+    harness.run(asyncio.sleep(0.2))
+    assert "hello from the web" not in harness.sent_texts()
 
 
 @then("the im_web channel refuses the request")

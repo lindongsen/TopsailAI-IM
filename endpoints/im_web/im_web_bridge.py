@@ -10,7 +10,7 @@ speaks the same JSON-line protocol as every other client, and it reuses
 `plugin_weixin/weixin_bridge.py` for the socket call and the failure wording, so
 there is exactly one implementation of that logic in the project.
 
-Five existing actions are used: `recent`, `status`, `send`, `inject_inbound` and
+Four existing actions are used: `recent`, `status`, `inject_inbound` and
 `send_media`. No action is added for this channel, because the dispatch table is
 pinned by the skill document guard and the skill belongs to another ledger.
 '''
@@ -103,13 +103,11 @@ def status(config):
 def recent(config, limit, include_outbound=True, include_meta=True):
     """Read the newest messages the bridge has observed.
 
-    The im_web channel mirrors the whole conversation, so it asks for both
-    directions: the messages received from WeChat and the ones sent to it. The
-    bridge labels each message with its direction when the outbound half is
-    requested. The channel also asks for the provenance labels, because the
-    WeChat leg and the im_web leg are independent delivery channels: a message
-    whose WeChat send failed still appears on the page, and the delivery label
-    is what tells the reader that.
+    The page asks for both bounded record buffers so it can show one
+    arrival-ordered view of bridge activity. The bridge labels each record with
+    its direction when the outbound half is requested and adds source,
+    destination, and delivery when provenance metadata is requested. Reading
+    these records does not make im_web a delivery destination.
 
     Args:
         config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
@@ -170,22 +168,6 @@ def inject_inbound(config, user_id, text, kind="text"):
         },
     )
 
-
-def send(config, user_id, text):
-    """Send one text message to the configured WeChat conversation.
-
-    Args:
-        config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
-        user_id (str): The WeChat user id to address.
-        text (str): The message text.
-
-    Returns:
-        dict: The bridge reply.
-
-    Raises:
-        BridgeError: When the bridge is unreachable.
-    """
-    return _call(config, {"action": "send", "to": user_id, "text": text})
 
 
 def send_media(config, user_id, media_path, kind, fallback_as_file=True):

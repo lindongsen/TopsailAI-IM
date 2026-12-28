@@ -60,28 +60,34 @@ PAGE_HTML = """<!DOCTYPE html>
     gap: 0.5rem;
   }
   .message {
-    max-width: 42rem;
+    width: min(100%, 52rem);
+    box-sizing: border-box;
     padding: 0.5rem 0.75rem;
     border-radius: 0.6rem;
     background: #8881;
     word-break: break-word;
   }
-  .message.inbound {
-    align-self: flex-end;
-  }
-  .message.outbound {
-    align-self: flex-start;
-    background: #3b82f633;
-  }
   .message.undelivered {
     border: 1px dashed #b91c1c;
   }
   .message .meta {
-    display: block;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    margin-bottom: 0.3rem;
     font-size: 0.7rem;
-    opacity: 0.6;
-    margin-bottom: 0.2rem;
   }
+  .message .label {
+    padding: 0.08rem 0.35rem;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .message .label-source { color: #fff; background: #2563eb; }
+  .message .label-destination { color: #fff; background: #047857; }
+  .message .label-kind { color: #fff; background: #a21caf; }
+  .message .label-secondary { color: inherit; background: #8882; }
+  .message .time { opacity: 0.65; }
   .message .body > :first-child { margin-top: 0; }
   .message .body > :last-child { margin-bottom: 0; }
   .message .body p { margin: 0.4rem 0; }
@@ -143,7 +149,7 @@ PAGE_HTML = """<!DOCTYPE html>
 </header>
 <div id="messages"><p class="empty">No messages yet.</p></div>
 <form id="send-form">
-  <textarea id="text" placeholder="Type a message and press Send" rows="2"></textarea>
+  <textarea id="text" placeholder="Type a message; Enter sends, Shift+Enter adds a newline" rows="2"></textarea>
   <button type="submit">Send</button>
 </form>
 <form id="media-form">
@@ -487,17 +493,31 @@ PAGE_HTML = """<!DOCTYPE html>
       return;
     }
     messages.forEach(function (message) {
-      var outbound = message.direction === "out";
       var failed = message.delivery === "failed";
       var item = document.createElement("div");
-      item.className = outbound ? "message outbound" : "message inbound";
+      item.className = "message";
       if (failed) { item.className += " undelivered"; }
       var meta = document.createElement("span");
       meta.className = "meta";
-      meta.textContent = (outbound ? "sent · " : "received · ") +
-        formatTime(message.timestamp_ms) +
-        (message.kind && message.kind !== "text" ? " · " + message.kind : "") +
-        (failed ? " · WeChat delivery failed" : "");
+      function appendLabel(name, value, className) {
+        var label = document.createElement("span");
+        label.className = "label " + className;
+        label.textContent = name + ": " + (value || "unknown");
+        meta.appendChild(label);
+      }
+      appendLabel("source", message.source, "label-source");
+      appendLabel("destination", message.destination, "label-destination");
+      appendLabel("kind", message.kind, "label-kind");
+      if (message.direction) {
+        appendLabel("direction", message.direction, "label-secondary");
+      }
+      if (message.delivery) {
+        appendLabel("delivery", message.delivery, "label-secondary");
+      }
+      var time = document.createElement("span");
+      time.className = "time";
+      time.textContent = formatTime(message.timestamp_ms);
+      meta.appendChild(time);
       var body = document.createElement("div");
       body.className = "body";
       body.appendChild(renderMarkdown(message.text || ""));
@@ -524,6 +544,12 @@ PAGE_HTML = """<!DOCTYPE html>
       });
   }
 
+  textBox.addEventListener("keydown", function (event) {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) { return; }
+    event.preventDefault();
+    form.requestSubmit();
+  });
+
   form.addEventListener("submit", function (event) {
     event.preventDefault();
     var text = textBox.value;
@@ -544,10 +570,7 @@ PAGE_HTML = """<!DOCTYPE html>
           return;
         }
         textBox.value = "";
-        noticeBox.textContent = payload.mirrored
-          ? "sent"
-          : "sent to the agent, but not mirrored to WeChat: " +
-            (payload.mirror_error || "unknown reason");
+        noticeBox.textContent = "sent";
         refresh();
       })
       .catch(function (error) {

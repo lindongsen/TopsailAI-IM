@@ -550,66 +550,20 @@ bridge, so the pending marker stays untouched for the Manager's own answer.
 
 ### The local im_web channel
 
-The im_web channel is a local page that mirrors the WeChat conversation. It is a
-separate process beside the listener and a client of the bridge socket, so it
-never owns the bot token, never polls WeChat, and never reads the listener's
-state files. It ships as its own package and runs as its own systemd unit, so it
-is enabled and started by the package install rather than by hand:
+The im_web channel is a local page over the messages the bridge has carried. It is a separate process beside the listener and a client of the bridge socket, so it never owns the bot token, polls WeChat, or reads the listener's state files. It ships as its own package and runs as its own systemd unit:
 
 ```bash
 sudo systemctl status topsailai-weixin-im-web
 journalctl -u topsailai-weixin-im-web -f
 ```
 
-It binds `127.0.0.1:8787` by default and serves the page at `/`. The page shows
-the conversation with the sides reversed from WeChat: the messages the bridge
-has received from WeChat sit on the right and the messages the bridge sent to it
-sit on the left, in one list ordered by arrival and each labelled with its
-direction, so a reply the agent sends to the
-external WeChat user appears on the page too. The page also lets the operator
-type one message; that message enters the listener's own inbound intake and is
-mirrored to the configured WeChat conversation. The page renders Markdown in the
-message content it shows, through a parser that builds DOM nodes and never
-writes markup, so a message body stays text. It also sends an image, video or
-file: the uploaded bytes are written into the channel's upload directory and the
-bridge's `send_media` action delivers them, so the bridge keeps owning the
-path, kind and size policy. The uploaded file lives only for its send and is
-deleted once the bridge answers, so the directory cannot grow without limit.
-There is no login and no user identity: the single recipient is the configured
-operator, resolved from the first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS`, so
-an empty allowlist leaves no recipient and the channel refuses to send.
+It binds `127.0.0.1:8787` by default and serves the page at `/`. Messages appear in one arrival-ordered flow with compact coloured text labels for source, destination, and kind; direction and delivery appear only as secondary metadata. The page has no left/right chat sides. Text typed on the page enters the normal inbound intake as source `im_web` and is routed by the bridge to the default `agent` destination; it is not copied to external WeChat. Enter submits the text, while Shift+Enter inserts a newline. The title is `TopsailAI IM`.
 
-Access control is structural rather than a login: the server binds loopback by
-default, refuses a request whose Host header is not an allowed host name,
-requires a JSON content type and a custom request header on the send endpoint and
-an octet-stream content type plus the same custom header on the upload endpoint,
-so a cross-origin page cannot drive either, and bounds the request body. The
-outbound half is read through the same `recent` action with its opt-in
-`include_outbound` parameter, and the channel also sets the second opt-in
-`include_meta` so each message carries its source, destination and delivery
-labels; an outbound message is recorded before the
-send to WeChat is attempted and carries the delivery outcome, so a refused or
-failed WeChat send still appears on the page labelled with the channel that
-failed, because the WeChat leg and the im_web leg are two independent delivery
-channels.
+An explicitly selected image, video, or file is still sent to external WeChat through `send_media`. The upload is stored only for the duration of that request and is deleted after the bridge answers. There is no login or user identity in the page. The first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS` supplies the existing intake and media context; an empty value is refused rather than guessed.
 
-The channel adds no bridge action and reuses the existing `recent`, `status`,
-`send`, `inject_inbound` and `send_media` actions. Its settings are
-`TOPSAILAI_WEIXIN_IM_WEB_HOST`, `TOPSAILAI_WEIXIN_IM_WEB_PORT`,
-`TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES`, `TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS`
-and `TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR`, read from `config/im-web.env`; see
-`docs/Environment_Variables.md`. The upload directory must sit inside one of the
-listener's approved outbound-media roots (`TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS`),
-or the bridge refuses the send.
+Access control is structural: loopback bind by default, an allowed Host check, required content types and a custom write header, and bounded request bodies. The page reads records through `recent` with `include_outbound` and `include_meta`, so the API can display source, destination, kind, direction, and delivery without exposing a user id. This read is an observation of bridge records, not delivery to im_web and not a mirror relationship with WeChat.
 
-The listen address and the port are both configuration, never a constant in the
-unit: edit `TOPSAILAI_WEIXIN_IM_WEB_HOST` or `TOPSAILAI_WEIXIN_IM_WEB_PORT` in
-`/opt/topsailai-weixin-im-web/config/im-web.env` and restart the unit. The
-default port is `8787`; change it when another process already holds that port,
-and add the host name to `TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS` when binding a
-non-loopback address, or every request is refused by the Host check.
-
-## Routine operations
+### Routine operations
 
 | Task | Command |
 |---|---|

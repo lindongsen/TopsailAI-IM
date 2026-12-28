@@ -4,13 +4,11 @@ Email: lin_dongsen@126.com
 Created: 2026-12-26
 Purpose: Verify that the listener records an outbound message before the WeChat send is attempted.
 
-The im_web channel mirrors the whole conversation, so the listener keeps a bounded
-record of what it sent to WeChat. Sending to the external WeChat user and sending
-to the im_web page are two independent delivery channels: the record is written
-before the adapter is called and carries the delivery outcome, so a refused or
-failed WeChat send still appears on the page, labelled with the channel that
-failed. A send the connect marker refuses never reaches the adapter, so it is
-never recorded at all.
+The listener keeps a bounded record of what it sent to WeChat. The record is
+written before the adapter is called and carries the delivery outcome, so a
+failed WeChat send remains observable by readers such as im_web without becoming
+a second delivery. A send the connect marker refuses never reaches the adapter,
+so it is never recorded at all.
 '''
 
 import asyncio

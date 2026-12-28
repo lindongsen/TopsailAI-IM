@@ -235,50 +235,15 @@ the source as a message source (`endpoints/im_web/im_web_bridge.py:41`).
 
 ### The im_web channel is a bridge client, not a second listener
 
-The im_web channel lives in `endpoints/im_web/` and runs as its own process beside the listener.
-It speaks the same JSON-line protocol over the bridge socket through the shared
-client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of the
-socket call and its failure wording. It never owns the bot token, never polls
-WeChat, and never reads the listener's state files.
+The im_web channel lives in `endpoints/im_web/` and runs as its own process beside the listener. It speaks the same JSON-line protocol over the bridge socket through the shared client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of the socket call and its failure wording. It never owns the bot token, never polls WeChat, and never reads the listener's state files.
 
-It adds no bridge action: it uses the existing `recent`, `status`, `send`,
-`inject_inbound` and `send_media` actions, because the dispatch table is pinned
-by the skill document guard and the skill belongs to another ledger. The page
-posts an uploaded image, video or file to `POST /api/media` as an octet-stream
-body; the channel writes it into its upload directory and asks the bridge's
-`send_media` action to deliver it, then deletes the file whether the send
-succeeded or failed. The page renders Markdown in the message content it shows
-through a parser that builds DOM nodes with `textContent` and never writes
-markup. The page mirrors both directions, so it reads `recent` with the opt-in
-`include_outbound` parameter: the bridge then merges the messages it received
-from WeChat with the ones it sent to it, in arrival order, each labelled with
-its direction. The page lays the two directions out reversed from WeChat: a
-received message sits on the right and a sent message on the left. It also sets the second opt-in `include_meta`, so each message
-carries its source, destination and delivery labels and the page can mark a
-message whose WeChat leg failed. The outbound
-records live in a second bounded buffer on `ListenerState`, written by the
-listener's `_send_text` and `_send_media` before the adapter is asked to send
-and marked with the delivery outcome afterwards, so a refused or failed WeChat
-send still appears on the page labelled with the channel that failed; the
-default `recent` read stays inbound-only and keeps its reply shape. A message typed on
-the page enters the listener's own inbound intake through `inject_inbound` and
-is mirrored to the configured WeChat conversation through `send`; the injection
-runs first, so a message the listener refuses is never mirrored.
+It adds no bridge action: it uses the existing `recent`, `status`, `inject_inbound` and `send_media` actions. The page reads `recent` with `include_outbound` and `include_meta`, so it receives one arrival-ordered view carrying `source`, `destination`, `kind`, `direction`, and `delivery`. The server removes `user_id` before returning the page API. The page uses one flow for every message instead of directional chat sides and renders compact coloured text labels for source, destination and kind; direction and delivery remain secondary metadata. A text typed on the page enters the listener's normal inbound intake through `inject_inbound` with source `im_web`; the bridge's default destination routes it to `agent`. The channel does not call `send`, so it does not copy that text to external WeChat. Enter submits, while Shift+Enter inserts a newline.
 
-There is no user identity: no login, no account, and no user id in the page or
-its API. The single recipient is the configured operator, resolved from the
-first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS`, the same convention the listener
-and the hooks use. Access control is structural rather than a login: loopback
-bind by default, a Host header check, a JSON content type plus a custom request
-header on the send endpoint, and a bounded request body.
+The page posts an explicitly selected image, video, or file to `POST /api/media` as an octet-stream body. The channel writes it into its upload directory and asks `send_media` to deliver it to external WeChat, then deletes the file whether delivery succeeded or failed. This explicit media operation is separate from text input. Markdown is rendered through DOM nodes built with `textContent`; message content is never written as markup.
 
-The channel ships as its own Debian package, `topsailai-weixin-im-web`, with its own
-unit `topsailai-weixin-im-web.service` and its own configuration template
-`config/im-web.env`. The listener package no longer carries `endpoints/im_web/`, so the
-channel has one owner. The unit runs `/usr/bin/python3` directly rather than
-`uv`, because the channel is stdlib-only Python: no virtualenv and no network at
-service start. `make deb-im-web` builds the package and `make verify-im-web-package`
-proves its layout and that no secret ships.
+There is no user identity: no login, account, or user id appears in the page or API. The first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS` supplies the intake context needed by `inject_inbound`; an empty value is refused instead of guessed. Access control is structural: loopback bind by default, an allowed Host check, a required content type and custom header on writes, and bounded request bodies.
+
+The channel ships as its own Debian package, `topsailai-weixin-im-web`, with its own unit `topsailai-weixin-im-web.service` and configuration template `config/im-web.env`. The listener package does not carry `endpoints/im_web/`, so the channel has one owner. The unit runs `/usr/bin/python3` directly because the channel is stdlib-only Python. `make deb-im-web` builds the package and `make verify-im-web-package` proves its layout and that no secret ships.
 
 ## Related documents
 

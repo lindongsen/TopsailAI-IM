@@ -2,12 +2,11 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-26
-Purpose: Step definitions for the outbound half of the im_web page.
+Purpose: Step definitions for provenance-labelled bridge records on im_web.
 
-The scenario drives the real bridge socket and the real HTTP boundary: the
-listener sends through the bridge's own reply action, and the page reads the
-merged message list the way the browser does. The step wording is distinct from
-the other feature files so the two suites cannot shadow each other.
+The scenario drives the real bridge socket and HTTP boundary. The page reads the
+merged record list the way the browser does, without becoming a delivery target.
+The step wording is distinct so feature suites cannot shadow each other.
 '''
 
 import asyncio
@@ -25,7 +24,7 @@ from harness import HUMAN, text_message
 scenarios("outbound_mirror.feature")
 
 
-class MirrorChannel:
+class RecordViewChannel:
     """A running im_web channel bound to the harness bridge socket."""
 
     def __init__(self, harness) -> None:
@@ -90,7 +89,7 @@ class MirrorChannel:
             return response.status, response.read().decode("utf-8")
 
 
-def _channel(harness, context) -> MirrorChannel:
+def _channel(harness, context) -> RecordViewChannel:
     """Return the scenario's channel, starting it on first use.
 
     Args:
@@ -98,12 +97,12 @@ def _channel(harness, context) -> MirrorChannel:
         context (dict): The per-scenario scratch dictionary.
 
     Returns:
-        MirrorChannel: The running channel.
+        RecordViewChannel: The running channel.
     """
-    channel = context.get("mirror_channel")
+    channel = context.get("record_view_channel")
     if channel is None:
-        channel = MirrorChannel(harness)
-        context["mirror_channel"] = channel
+        channel = RecordViewChannel(harness)
+        context["record_view_channel"] = channel
     return channel
 
 
@@ -118,7 +117,7 @@ def _close_channel(context):
         None: The scenario runs between yield and teardown.
     """
     yield
-    channel = context.get("mirror_channel")
+    channel = context.get("record_view_channel")
     if channel is not None:
         channel.close()
 
@@ -192,21 +191,25 @@ def page_reads(harness, context):
     context["messages_body"] = json.loads(body)
 
 
-@then(parsers.parse('the page shows "{text}" as a sent message'))
-def page_shows_sent(harness, context, text):
-    """Assert the message list carries the text, labelled as sent.
+@then(parsers.parse('the page shows "{text}" from "{source}" to "{destination}"'))
+def page_shows_provenance(harness, context, text, source, destination):
+    """Assert the message list carries text with endpoint provenance.
 
     Args:
         harness (Harness): The running listener harness.
         context (dict): The per-scenario scratch dictionary.
         text (str): The expected message text.
+        source (str): The expected source endpoint.
+        destination (str): The expected destination endpoint.
     """
     harness.wait_until(
         lambda: any(
-            message.get("text") == text and message.get("direction") == "out"
+            message.get("text") == text
+            and message.get("source") == source
+            and message.get("destination") == destination
             for message in context["messages_body"].get("messages", [])
         ),
-        f"the page showing {text!r} as a sent message",
+        f"the page showing {text!r} from {source!r} to {destination!r}",
     )
 
 

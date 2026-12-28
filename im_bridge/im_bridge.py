@@ -22,10 +22,10 @@ The core owns the source vocabulary, the endpoint registry, the routing decision
 the persistence and the delivery call; an endpoint owns its own transport and its
 own translation. That is the whole point of the refactor.
 
-Delivery channels are independent. A failure on one endpoint never suppresses
-another, so a message that cannot reach WeChat still reaches im_web while im_web
-is connected. `dispatch` therefore attempts every resolved endpoint and reports
-the outcome per endpoint instead of stopping at the first failure.
+Delivery endpoints are independent. A failure on one endpoint never suppresses
+another. `dispatch` therefore attempts every resolved endpoint and reports the
+outcome per endpoint instead of stopping at the first failure. The im_web page
+is an observer of records, not a delivery endpoint.
 '''
 
 from dataclasses import dataclass, field, replace

@@ -1,8 +1,8 @@
 Feature: Local im_web channel
-  The im_web channel is a bridge client beside the listener: it shows the messages
-  the bridge has received and lets the operator type one message, which is fed
-  through the listener's own inbound intake and mirrored to WeChat. It never
-  owns the bot token and never shows who is talking to the bot.
+  The im_web channel is a bridge client beside the listener: it shows bridge
+  records with endpoint provenance and lets the operator type one message into
+  the listener's own inbound intake. It does not copy that text to WeChat, never
+  owns the bot token, and never shows who is talking to the bot.
 
   Scenario: The page shows the message the bridge received
     Given the bridge is running with an allowlist of the operator
@@ -12,13 +12,12 @@ Feature: Local im_web channel
     Then the page shows "hello from wechat"
     And the page shows no user id
 
-  Scenario: A message typed on the web reaches the agent and is mirrored
+  Scenario: A message typed on the web reaches only the default agent endpoint
     Given the bridge is running with an allowlist of the operator
-    And the operator has just sent a message
     And the im_web channel is running against the bridge socket
     When the operator types "hello from the web" on the page
     Then the agent receives exactly "hello from the web"
-    And the message is sent to the operator
+    And the text is not copied to the operator's WeChat
 
   Scenario: A foreign Host header is refused
     Given the bridge is running with an allowlist of the operator

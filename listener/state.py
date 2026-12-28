@@ -12,11 +12,11 @@ one consistent view without touching each other's internals.
 The recent-message buffers are bounded. WeChat traffic is unbounded, so an
 unbounded list would grow until the process is killed.
 
-Both directions are kept, in two separate buffers. Inbound messages are what
-the agent tool reads to learn who is talking to the bot; outbound messages are
-what the bridge sent to WeChat, which the im_web channel shows so the page mirrors
-the whole conversation. They are separate because a shared bound would let a
-burst of progress notices evict the inbound messages the tool needs.
+Both directions are kept in separate buffers. Inbound messages are what the
+agent tool reads to learn who is talking to the bot; outbound messages are the
+bridge's WeChat delivery records, which diagnostic readers such as im_web may
+observe. They are separate because a shared bound would let a burst of progress
+notices evict the inbound messages the tool needs.
 '''
 
 import threading
