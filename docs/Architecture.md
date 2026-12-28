@@ -214,7 +214,7 @@ send failure would otherwise lose. `class ReplyCache`
 send-or-cache entry point (`listener/reply_cache.py:517`).
 
 It is **in memory only and never persisted**. Each delivery direction owns its
-own queue (`wechat` and `web`, `listener/reply_cache.py:71-72`), with a bound of
+own queue (`wechat` and `web`, `listener/reply_cache.py:72-73`), with a bound of
 100 entries (`listener/reply_cache.py:52`), a TTL of 86400 s
 (`listener/reply_cache.py:58`), a dedupe window of 300 s
 (`listener/reply_cache.py:62`), and a bounded record of flushed texts of 200
@@ -350,7 +350,7 @@ These are helpers inside the listener process, not separate components:
 | `listener/instance_lock.py` | guarantees one listener owns the token | `listener/instance_lock.py:22` |
 | `listener/rotating_log.py` | size-bounded log file | `listener/rotating_log.py:21` |
 | `listener/qr_render.py` | renders the login URL as a QR code | `listener/qr_render.py:53` |
-| `listener/chat_format.py` | one formatting vocabulary for replies | `listener/chat_format.py:4` |
+| `listener/chat_format.py` | one formatting vocabulary for replies | `listener/chat_format.py:5` |
 | `listener/config.py` | the listener's configuration boundary | `listener/config.py:147` |
 
 `listener/pipe_writer.py` (`listener/pipe_writer.py:168`) is imported only by
