@@ -60,7 +60,11 @@ PAYLOAD_LISTENER := \
 	endpoints/agent/topsailai_cli_agent.py \
 	endpoints/weixin/user_wechat_endpoint.py \
 	endpoints/weixin/weixin_adapter.py \
+	endpoints/weixin/weixin_channel_policy.py \
+	endpoints/weixin/weixin_channel_state.py \
 	endpoints/weixin/weixin_media.py \
+	im_bridge/bridge_state.py \
+	im_bridge/channel_policy.py \
 	im_bridge/im_bridge.py \
 	im_bridge/message_store.py \
 	listener/ac_command.py \
@@ -104,6 +108,7 @@ PAYLOAD_HOOKS := \
 PAYLOAD_TOOLS := \
 	plugin_weixin/weixin_tool.py \
 	plugin_weixin/weixin_bridge.py \
+	plugin_weixin/weixin_direct_store.py \
 	plugin_weixin/weixin_chat.py \
 	plugin_weixin/weixin_media_tool.py
 
@@ -169,6 +174,7 @@ FORBIDDEN := \
 # here: the channel reads the gateway weixin.env the listener owns.
 IM_WEB_PAYLOAD := $(PAYLOAD_IM_WEB) \
 	plugin_weixin/weixin_bridge.py \
+	plugin_weixin/weixin_direct_store.py \
 	config/im-web.env \
 	deploy/topsailai-weixin-im-web.service \
 	README.md \

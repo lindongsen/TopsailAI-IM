@@ -17,6 +17,7 @@ import stat
 
 import config as listener_config
 import state as listener_state
+import weixin_channel_state
 from context_store import ContextStore
 
 
@@ -177,7 +178,7 @@ def test_tokens_are_oldest_first_on_disk(tmp_path):
 def test_state_mirrors_a_write_into_the_store(tmp_path):
     """The state stays the authority; the store only observes writes."""
     store = _store(tmp_path)
-    shared = listener_state.ListenerState(_token_store=store)
+    shared = weixin_channel_state.WeixinChannelState(_token_store=store)
 
     shared.remember_context("user-a", "ctx-1")
 
@@ -186,8 +187,8 @@ def test_state_mirrors_a_write_into_the_store(tmp_path):
 
 
 def test_state_without_a_store_still_works(tmp_path):
-    """The many existing ListenerState() constructions must not change."""
-    shared = listener_state.ListenerState()
+    """The many existing weixin_channel_state.WeixinChannelState() constructions must not change."""
+    shared = weixin_channel_state.WeixinChannelState()
 
     shared.remember_context("user-a", "ctx-1")
 
@@ -199,7 +200,7 @@ def test_restore_seeds_the_cache_and_reports_the_count(tmp_path):
     store = _store(tmp_path)
     store.remember("user-a", "ctx-1")
     store.remember("user-b", "ctx-2")
-    fresh = listener_state.ListenerState()
+    fresh = weixin_channel_state.WeixinChannelState()
 
     restored = fresh.restore_context(store.tokens())
 
@@ -212,7 +213,7 @@ def test_restore_does_not_overwrite_a_newer_token(tmp_path):
     """A token this process has seen is newer than one read from disk."""
     store = _store(tmp_path)
     store.remember("user-a", "ctx-old")
-    fresh = listener_state.ListenerState()
+    fresh = weixin_channel_state.WeixinChannelState()
     fresh.remember_context("user-a", "ctx-new")
 
     restored = fresh.restore_context(store.tokens())
@@ -226,7 +227,7 @@ def test_restore_respects_the_bound(tmp_path):
     store = _store(tmp_path, max_entries=3)
     for index in range(5):
         store.remember(f"user-{index}", f"ctx-{index}")
-    fresh = listener_state.ListenerState()
+    fresh = weixin_channel_state.WeixinChannelState()
 
     fresh.restore_context(store.tokens())
 
@@ -236,7 +237,7 @@ def test_restore_respects_the_bound(tmp_path):
 
 def test_restore_ignores_an_empty_entry(tmp_path):
     """A blank id or token cannot become a cache entry."""
-    fresh = listener_state.ListenerState()
+    fresh = weixin_channel_state.WeixinChannelState()
 
     restored = fresh.restore_context({"": "ctx-1", "user-b": ""})
 
@@ -305,7 +306,7 @@ def test_the_listener_restores_tokens_at_construction(tmp_path):
         path=path, log=(log.write if log else None), max_entries=resolved.context_tokens_max,
         enabled=resolved.context_tokens_enabled,
     )
-    instance._state = listener_state.ListenerState(_token_store=instance._context_store)
+    instance._state = weixin_channel_state.WeixinChannelState(_token_store=instance._context_store)
     instance._state.restore_context(instance._context_store.tokens())
 
     assert instance._state.context_token_for("user-a") == "ctx-1"

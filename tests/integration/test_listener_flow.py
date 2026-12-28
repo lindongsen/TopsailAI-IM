@@ -99,7 +99,12 @@ def _write_credentials(token_path: str, base_url: str) -> None:
     os.chmod(token_path, 0o600)
 
 
-def _read_fifo(fifo_path: str, timeout_s: float = 5.0) -> bytes:
+def _read_fifo(fifo_path: str, timeout_s: float = 5.0, expected_eofs: int = 1) -> bytes:
+    """Read the FIFO until the expected number of EOF markers arrived.
+
+    The reader must stay open until every expected message was written, because
+    a writer that finds no reader fails with ``no_reader``.
+    """
     deadline = time.monotonic() + timeout_s
     fd = os.open(fifo_path, os.O_RDONLY | os.O_NONBLOCK)
     try:
@@ -112,7 +117,7 @@ def _read_fifo(fifo_path: str, timeout_s: float = 5.0) -> bytes:
                 continue
             if chunk:
                 collected += chunk
-                if b"EOF\n" in collected:
+                if collected.count(b"EOF\n") >= expected_eofs:
                     return collected
             else:
                 time.sleep(0.02)
@@ -651,7 +656,7 @@ def test_two_messages_in_a_row_send_the_receipts_once(tmp_path):
         task = asyncio.create_task(listener.run())
 
         try:
-            payload = await asyncio.to_thread(_read_fifo, fifo_path, 5.0)
+            payload = await asyncio.to_thread(_read_fifo, fifo_path, 5.0, 2)
             assert b"first message\nEOF\n" in payload, payload
             assert b"second message\nEOF\n" in payload, payload
 

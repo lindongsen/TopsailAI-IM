@@ -16,6 +16,7 @@ import config as listener_config
 import weixin_listener
 from rotating_log import RotatingLog
 from state import ListenerState
+import weixin_channel_state
 from weixin_listener import Listener
 
 
@@ -179,7 +180,7 @@ def _bare_listener(tmp_path, adapter, **overrides) -> Listener:
     listener._config = resolved
     listener._log = log
     listener._adapter = adapter
-    listener._state = ListenerState()
+    listener._state = weixin_channel_state.WeixinChannelState()
     listener._state.remember_context("user-a", "ctx-a")
     return listener
 
@@ -355,3 +356,28 @@ def test_send_text_works_without_marker(tmp_path):
     asyncio.run(listener._send_text("user-a", "hello"))
 
     assert adapter.calls == [("text", "user-a", "ctx-a", "hello")]
+
+def test_wechat_configured_is_false_without_a_credentials_file(tmp_path):
+    """A deployment that never logged in has no WeChat configuration."""
+    listener = _listener(tmp_path)
+
+    assert listener.wechat_configured() is False
+
+
+def test_wechat_configured_is_true_when_the_credentials_file_exists(tmp_path):
+    """A stored credentials file means WeChat is configured."""
+    listener = _listener(tmp_path)
+    with open(listener._config.token_path, "w", encoding="utf-8") as handle:
+        handle.write("{}")
+
+    assert listener.wechat_configured() is True
+
+
+def test_wechat_configured_treats_an_unreadable_path_as_configured(tmp_path):
+    """A broken path must not silently disable the bot."""
+    listener = _listener(tmp_path)
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    listener._config.token_path = str(blocker / "credentials.json")
+
+    assert listener.wechat_configured() is True

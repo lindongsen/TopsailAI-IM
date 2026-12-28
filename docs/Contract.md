@@ -188,7 +188,7 @@ The bridge depends only on documented `topsailai` commands, arguments, exit code
 
 The agent reaches WeChat only through a tool that the bridge publishes as a plugin module. The tool sends one JSON line to the local bridge socket, which is the single owner of the bot token and the long-poll cursor. The agent never talks to WeChat directly and never receives a credential.
 
-The seam carries one request, `{"action": "reply_now", "text": "..."}`, and one reply: `{"ok": true, "accepted": true, "message_id": <local-row-id>, "sent": true, "to": "<user-id>"}` after persistence and WeChat delivery; `{"ok": true, "accepted": true, "message_id": <local-row-id>, "sent": false, "to": "<user-id>", "reason": "..."}` after persistence but failed WeChat delivery; `{"ok": true, "sent": false, "reason": "no pending weixin reply"}` or `{"ok": true, "sent": false, "reason": "no context token for <user-id>"}` when no delivery is attempted; and `{"ok": false, "accepted": false, "error": "reply failed: im_bridge persistence failed", "to": "<user-id>"}` when persistence fails. `weixin_chat-reply` maps both accepted forms to `ok`; `accepted` is a bridge-persistence fact and `sent` is the independent WeChat-delivery fact.
+The seam carries one request, `{"action": "reply_now", "text": "..."}`, and one reply: `{"ok": true, "accepted": true, "message_id": <local-row-id>, "sent": true, "to": "<user-id>", "destination": "user_wechat"}` after persistence and WeChat delivery; `{"ok": true, "accepted": true, "message_id": <local-row-id>, "sent": false, "to": "<user-id>", "destination": "user_wechat", "reason": "..."}` after persistence but failed WeChat delivery; `{"ok": true, "accepted": true, "sent": true, "message_id": <local-row-id>, "destination": "im_web"}` when the channel is unavailable, so the message is persisted for im_web only and WeChat is never called; `{"ok": true, "sent": false, "reason": "no pending weixin reply"}` or `{"ok": true, "sent": false, "reason": "no context token for <user-id>"}` when no delivery is attempted; and `{"ok": false, "accepted": false, "error": "reply failed: im_bridge persistence failed", "to": "<user-id>"}` when persistence fails. `weixin_chat-reply` maps both accepted forms to `ok`; `accepted` is a bridge-persistence fact and `sent` is the independent channel-delivery fact. `destination` names the endpoint the accepted message was addressed to, so a caller can tell a WeChat delivery from an im_web-only record.
 
 The seam also carries `{"action": "send_media", "to": "<user-id>", "media_path": "<absolute-path>", "kind": "image|video|voice|file", "fallback_as_file": true}`. The listener accepts it only when the conversation has a cached context token and the resolved source is a regular, non-empty file inside a configured outbound-media directory. The kind controls the allowlisted extensions and size cap; a symlink escape, kind mismatch, or oversized source is refused before upload. The reply reports success or a bounded failure reason and never contains credentials.
 
@@ -207,7 +207,7 @@ Required semantics:
 - Conversation context tokens are bridge-owned credentials. The bridge persists them in an owner-only, atomically replaced, bounded local store and restores them before serving replies, so a listener restart does not erase reply authority. The token store is best effort: a missing, malformed, disabled, or unwritable token store is logged and treated as empty. In contrast, the ORM message record is the `weixin_chat-reply` acceptance boundary: the bridge MUST persist the outbound message as pending before attempting WeChat delivery, MUST refuse the tool call when that write fails, and MUST return the positive local row id on acceptance. A newly observed in-memory token remains authoritative over an older persisted value.
 - A reply that fails with a transient transport error is retained in a bounded in-memory FIFO cache owned by the bridge state. For `reply_now`, the failed WeChat leg does not undo bridge acceptance: the bridge marks the persisted row failed, logs the local message id, destination, exception type, and reason, and returns `ok: true`, `accepted: true`, `sent: false`; the tool therefore returns `ok` without claiming WeChat delivery. Other reply actions retain their existing caller-facing delivery semantics. The cache is split by delivery direction: a reply addressed to the user's WeChat and a message addressed to the WeChat web are two directions, and each owns its own queue, its own bound, its own dedupe record, and its own flush, so a failure on one direction never evicts, replays, or dedupes a message of the other. The WeChat queue bound is configured by `TOPSAILAI_WEIXIN_FAILED_REPLY_MAX` (default 100) and the web queue bound by `TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX` (default 100); the oldest entry of that direction is dropped when its bound is exceeded. The web page is a local channel with no per-conversation context token, so its queue is always reachable and flushes without a token. A cached entry also expires: it is dropped once it is older than `TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S` (default 86400 seconds, 24 hours), checked on enqueue, read, and snapshot, and the cleanup is logged with the count and never the text, because the cached text is the operator's own conversation. A non-positive TTL falls back to the default, so the cache can never keep entries forever. The next reply attempt is the recovery trigger: it retries the cached replies first, oldest first, before sending its own text, so a newer reply never overtakes an older one. An ignored lone special-character message is a recovery trigger too: it sends no reply of its own, but it proves the conversation is reachable, so it retries the cache under the same rules. A send failure stops the flush because the channel is down; an entry whose conversation has no context token is kept and skipped rather than blocking every other conversation. A cached entry is removed once its text is delivered. An allowlisted operator can drop the WeChat queue with `/clearcache`, which reports how many entries it dropped and never touches the web queue, because the web page reads everything at once and the two directions are separate channels; the flushed record and the in-flight claims survive the clear, so a text already delivered is not made sendable again. A text is claimed before it is sent and released afterwards, so a reply that arrives while a flush is sending the same text, or two callers that send the same text at once, deliver it once; the flush re-checks its snapshot before each send, so an entry a concurrent caller already delivered is not sent again. A text a flush delivered is recorded for a bounded window configured by `TOPSAILAI_WEIXIN_REPLY_DEDUPE_WINDOW_S` (default 300 seconds, `0` disables the record), so a retry that arrives after the flush carried the text is not sent again; the record keeps the most recent 200 texts and drops the oldest beyond that. A send the server accepted but whose receipt was lost stays at-least-once: the failure is indistinguishable from a rejected send, so the text is cached and retried. The cache is deliberately not persisted: a restart would replay an answer whose conversation has moved on, and the pending marker plus the per-agent digest already cover the same-turn retry. A hint or notification message is never cached: a listener status line, a tool-call notice, a summary notice, or an input-needed notice reports a stage rather than an answer, so only body content enters the cache.
 
-Error behavior: a missing waiting conversation is a normal result, not a failure, and sends nothing. A configured operator with no cached context token is also a normal result and sends nothing, because WeChat only allows a reply after that user messages the bot. A failed ORM write is a bridge-acceptance failure and is returned to the tool as an error without attempting WeChat delivery. A transport failure after successful persistence is only a delivery failure: it is logged and returned as accepted but not sent. None of these cases consumes the marker.
+Error behavior: a missing waiting conversation is a normal result, not a failure, and sends nothing. A configured operator with no cached context token is also a normal result and sends nothing, because WeChat only allows a reply after that user messages the bot. A failed ORM write is a bridge-acceptance failure and is returned to the tool as an error without attempting WeChat delivery. A transport failure after successful persistence is only a delivery failure: it is logged and returned as accepted but not sent. When the channel is unavailable — WeChat is not configured, is not connected, or the connect marker closed the connection — the bridge MUST NOT call the WeChat transport: it persists the same message as an `agent -> im_web` record with delivery `sent` and returns the im_web-only accepted reply, and a failed write of that record is still an acceptance failure. None of these cases consumes the marker.
 
 Ownership: the bridge owns conversation routing, the pending marker, and the bot token. TopsailAI owns the tool registry, the tool call, and the turn lifecycle. The tool module is published by the bridge and enabled by its own module flag, so enabling it never registers the conversation-reading tools.
 
@@ -358,6 +358,7 @@ A local im_web channel gives an operator a page over the messages the bridge has
 Direction: im_web channel to bridge. The channel is the only caller; the bridge never calls back into the channel through this seam.
 
 Transport class: the same JSON-line protocol over the bridge Unix socket that every other client uses, through the shared client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of the socket call and its failure wording. The channel adds no bridge action: it uses the existing `recent`, `status`, `inject_inbound` and `send_media` actions, because the dispatch table is pinned by the skill document guard and the skill belongs to another ledger. The page reads the bridge records through `recent` with the optional `include_outbound` and `include_meta` parameters; a caller that omits them keeps the inbound-only reply shape. The page also asks `recent` for the persisted message-bus history through the opt-in `persisted` parameter, and pages through it with the `after_id` and `before_id` cursors, which are mutually exclusive positive integers; a caller that omits `persisted` keeps the in-memory bounded view, so the persisted history is an im_web-only read and never changes another caller's reply shape.
+Transport class: the same JSON-line protocol over the bridge Unix socket that every other client uses, through the shared client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of the socket call and its failure wording. The channel adds no bridge action: it uses the existing `recent`, `status`, `inject_inbound` and `send_media` actions, because the dispatch table is pinned by the skill document guard and the skill belongs to another ledger. The page reads the bridge records through `recent` with the optional `include_outbound` and `include_meta` parameters; a caller that omits them keeps the inbound-only reply shape. One recorded exception: when the bridge socket is unreachable, the page reads the same bounded recent history directly from the configured im_bridge message store through the shared stdlib reader in `plugin_weixin/weixin_direct_store.py`, so an im_web-only message written while the listener was down stays visible. That read is limited to the message store, is used only after the socket call fails, and gives the channel no conversation state.
 
 Exchanged semantics: the page reads one arrival-ordered list of the messages the listener has recorded in its bounded inbound and outbound views. Every visible message carries its source, destination and kind labels, with direction and delivery retained when the bridge reported them. The page places a message whose source belongs to the user (`user_wechat` or `im_web`) on the right and every other source on the left, and names the source through the bubble background colour while the small labels stay neutral; colour is never the only distinction. A new message scrolls the view only when the reader is already at the bottom; otherwise the scroll position is preserved and a hint offers to jump to the newest message. A text message submitted by the page enters the listener's existing inbound intake through `inject_inbound`, with source `im_web`; the bridge routes the resulting message to the default `agent` destination. The channel MUST NOT call `send` to copy that text to external WeChat, because im_web and `user_wechat` are independent endpoints and only the destination selected by the bridge receives the message. The configured operator from the first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS` supplies the user context required by the existing inbound intake; an empty allowlist leaves no context and the channel refuses instead of guessing one. Enter submits the text and Shift+Enter inserts a newline. The page carries no user identity: no login, account, or user id appears in its document or API.
 
@@ -368,6 +369,7 @@ The page also offers an explicit media-to-WeChat operation. When the operator se
 The page also offers a read-only ledger browser in its right sidebar. The ledger is one topsailai-data object named by `TOPSAILAI_WEIXIN_LEDGER_OBJECT`, which is configuration and never a hardcoded object id; an empty value disables the browser instead of guessing one. The channel reads the object only through the topsailai-data CLI, never the filesystem, and only the object-relative paths the CLI reports: an absolute path, a traversal, or a non-Markdown file is refused before any read, and a file read is bounded so one large document cannot exhaust the channel. The browser is a read-only view: it never writes, moves, or deletes an object file, and a CLI failure is reported to the page as an explicit error rather than an empty folder.
 
 Error behavior: an unreachable bridge or a refused injection or media send is reported to the page as an explicit error and never as success. A successful text injection reports only that the bridge accepted the message for the agent; it makes no claim about WeChat delivery.
+Error behavior: an unreachable bridge or a refused injection or media send is reported to the page as an explicit error and never as success. When the bridge socket is unreachable, the message read falls back to the durable store and reports that the listener is down; a store that cannot be read is still an explicit error, never an empty success. A successful text injection reports only that the bridge accepted the message for the agent; it makes no claim about WeChat delivery.
 
 Timeout principle: every bridge call carries the configured timeout, so a stalled bridge cannot hold a page request open indefinitely.
 
@@ -437,6 +439,17 @@ destination that is not registered is refused and nothing is delivered, because
 a message delivered to a guessed destination is worse than a refused one.
 Routing is by endpoint identity, never by a substring of the message text.
 
+Availability routing: a destination endpoint that is not available MUST NOT be
+called. The bridge asks the channel policy whether the channel is available
+before it invokes the transport; when the answer is no — WeChat is not
+configured, is not connected, or the connect marker closed the connection — the
+message is persisted with `destination` naming the observing endpoint `im_web`
+and delivery `sent`, and the transport is never invoked. Availability is a
+channel fact owned by the channel policy, not a routing rule in the core: the
+core asks, the policy answers. A message that is not an agent answer — a stage
+notice, a hint, or a pending-target notification — is never rerouted this way,
+because it reports a stage rather than an answer and must still fail closed.
+
 Endpoint deliveries are independent: when a message names several registered
 destinations, failure at one endpoint MUST NOT suppress delivery to another.
 The im_web page is not one of those delivery channels; it observes persisted and
@@ -461,37 +474,53 @@ rather than as a reason to stop the listener or to claim a successful send,
 because persistence is an observation of the conversation, not a delivery
 guarantee.
 
-Extensibility: adding an endpoint type is registering one endpoint, not editing
-the core. The core owns the source vocabulary, the endpoint registry, the
-routing decision, and the delivery call; an endpoint owns its own transport and
-its own translation. A new endpoint therefore adds a module and a registration
-and changes no routing code, which is the whole point of the refactor.
+Extensibility has two independent seams. A destination endpoint implements the
+`Endpoint` protocol (`name` plus asynchronous `deliver`) and registers with
+`ImBridge`; routing code does not change. A socket delivery channel implements
+the `ChannelPolicy` protocol and is supplied when `BridgeServer` is constructed.
+The policy owns the channel's direction label, reachability/context gate,
+pending-target claim/peek/restore operations, optional operator fallback,
+channel refusal text, media-policy refusal, and delivery retry/cache call. A
+channel that needs none of these supplies nothing and receives
+`NoOpChannelPolicy`, which treats explicit recipients as reachable, has no
+pending target or fallback, and performs a direct send. The bridge owns only
+when each hook is invoked and the stable request/reply shape; it does not know
+why a channel accepts or refuses a recipient.
 
 Each endpoint is maintained in its own folder: its transport, its translation
-between its own wire format and a bridge message, and its registration with the
-bus all live there, so one endpoint can be changed, tested and released without
-reading another. Shared code and shared scripts stay outside the endpoint folders
-and are reused rather than copied — the bridge client, the bus, the message
-store, the state buffers, the reply cache, the configuration boundary, and the
-start and test helpers. The core MUST NOT import an endpoint module, and an
-endpoint MUST NOT import another endpoint module; both sides reach the other only
-through the bus.
+between its own wire format and a bridge message, its channel policy when one is
+needed, and its registration with the bus all live there. Shared code and shared
+scripts stay outside the endpoint folders and are reused rather than copied: the
+bridge client, the bus, the message store, the channel protocol, the state
+buffers, the reply cache, the configuration boundary, and the start and test
+helpers. The core MUST NOT import an endpoint module, and an endpoint MUST NOT
+import another endpoint module; an endpoint reaches the core only through these
+protocols.
 
 Error behavior: an unregistered destination, a missing source, or a failed
 delivery is reported to the caller and never reported as success. A delivery
 failure leaves the message with its source intact, so a retry is attributable.
 
 Ownership: the bridge owns the source vocabulary, the endpoint registry, the
-routing decision, the delivery call, and the message store. An endpoint owns its
-transport, its identity, and its translation between its own wire format and a
-bridge message. The agent owns its turn lifecycle, as S-01 already states.
+routing decision, the stable socket request/reply shape, the policy invocation
+points, the delivery call, and the message store. An endpoint owns its
+transport, its identity, its translation, and every channel-specific policy
+decision or state object. The agent owns its turn lifecycle, as S-01 already
+states.
 
-Forbidden crossings: an endpoint MUST NOT address another endpoint directly, MUST
-NOT route by message text, and MUST NOT invent a source identifier outside the
-vocabulary. The bus MUST NOT deliver to an unregistered destination, and MUST NOT
-let a new endpoint type require a change to the routing core. A channel MUST NOT
-suppress another channel's delivery, and the store MUST NOT be read or written
-by an endpoint directly.
+Forbidden crossings: an endpoint MUST NOT address another endpoint directly,
+route by message text, or invent a source identifier outside the vocabulary. The
+bus MUST NOT deliver to an unregistered destination or let a new endpoint type
+require a routing-core change. `BridgeServer` MUST NOT import a channel module,
+name a channel in a direction label or refusal, or read channel state directly;
+it invokes only `ChannelPolicy`. A channel MUST NOT suppress another channel's
+delivery, and an endpoint MUST NOT read or write the store directly. One
+recorded exception: when the bridge socket is unreachable, the shared stdlib
+store module `plugin_weixin/weixin_direct_store.py` reads the bounded recent
+history for the im_web page and writes one im_web-only record for an agent
+answer, because the listener that owns the store is not running. That module is
+shared code outside every endpoint folder, it opens only the configured message
+store, and it never carries conversation state or a WeChat credential.
 
 ## Ownership and invariants
 

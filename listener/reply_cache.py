@@ -423,6 +423,7 @@ class ReplyCacheSet:
         ttl_s: float = DEFAULT_TTL_S,
         clock=None,
         log=None,
+        directions: tuple[str, ...] | None = None,
     ) -> None:
         """Create one empty cache per delivery direction.
 
@@ -439,8 +440,13 @@ class ReplyCacheSet:
                 test can advance the window without sleeping.
             log (callable, optional): Sink receiving one diagnostic line when
                 expired entries are dropped, or None.
+            directions (tuple[str, ...] | None): The delivery direction labels
+                this set owns. A channel that needs its own queue passes its
+                label here, so the cache module never has to know the channel.
+                None keeps the built-in directions.
         """
         resolved = dict(bounds or {})
+        labels = DELIVERY_DIRECTIONS if directions is None else tuple(directions)
         self._caches = {
             direction: ReplyCache(
                 max_entries=resolved.get(direction, DEFAULT_MAX_ENTRIES),
@@ -449,7 +455,7 @@ class ReplyCacheSet:
                 clock=clock,
                 log=log,
             )
-            for direction in DELIVERY_DIRECTIONS
+            for direction in labels
         }
 
     def cache(self, direction: str = DIRECTION_WECHAT) -> ReplyCache:
@@ -581,6 +587,7 @@ async def deliver_or_cache(
     text: str,
     direction: str = DIRECTION_WECHAT,
     source: str = "agent",
+    reachable=None,
 ) -> None:
     """Send one reply, caching it on failure and retrying the cache first.
 
@@ -612,6 +619,11 @@ async def deliver_or_cache(
             to; one of `DELIVERY_DIRECTIONS`.
         source (str): The provenance of the reply, recorded on the outbound
             message and kept with a cached entry.
+        reachable (callable, optional): Predicate taking a user id and
+            reporting whether that conversation can be reached now. A channel
+            whose transport needs a per-conversation token supplies its own
+            test, so this module never has to know the channel. None falls back
+            to the built-in direction test.
 
     Raises:
         Exception: The send failure, re-raised so the caller still reports it.
@@ -620,7 +632,7 @@ async def deliver_or_cache(
     await flush_pending_replies(
         cache,
         send,
-        _reachable(state, direction),
+        reachable or _reachable(state, direction),
     )
     if not cache.claim(user_id, text):
         return

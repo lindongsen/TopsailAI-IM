@@ -193,11 +193,23 @@ def test_reply_rejects_oversized_text(bridge_factory):
     assert bridge.requests == []
 
 
-def test_reply_missing_bridge_is_actionable(monkeypatch, socket_dir):
-    """A missing listener must produce a hint that names the next step."""
+def test_reply_missing_bridge_stores_for_im_web(monkeypatch, socket_dir):
+    """A missing listener must not lose the answer: it is stored for im_web."""
     monkeypatch.setenv(
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
     )
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", socket_dir)
+    result = weixin_chat.reply("hello")
+    assert result == "ok"
+    assert os.path.exists(os.path.join(socket_dir, "messages.db"))
+
+
+def test_reply_missing_bridge_reports_a_store_it_cannot_write(monkeypatch, socket_dir):
+    """A store that is not a SQLite file must still be an actionable error."""
+    monkeypatch.setenv(
+        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
+    )
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_MESSAGE_STORE_URL", "postgresql://host/db")
     result = weixin_chat.reply("hello")
     assert result.startswith("error:")
     assert "listener" in result
@@ -214,9 +226,12 @@ def test_reply_does_not_consume_the_pending_marker(tmp_path):
 
     import bridge_server
     import state
+    import weixin_channel_state
+    import weixin_channel_policy
 
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.set_logged_in("account-1")
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
 
@@ -225,7 +240,12 @@ def test_reply_does_not_consume_the_pending_marker(tmp_path):
     async def send_text(user_id, text, source="agent"):
         sent.append((user_id, text))
 
-    server = bridge_server.BridgeServer(socket_path, shared, send_text)
+    server = bridge_server.BridgeServer(
+        socket_path,
+        shared,
+        send_text,
+        channel_policy=weixin_channel_policy.WeixinChannelPolicy(shared),
+    )
 
     async def scenario():
         await server.start()
@@ -249,6 +269,6 @@ def test_reply_does_not_consume_the_pending_marker(tmp_path):
     assert reply["to"] == "user-a"
     # The interim answer carries the reply marker so the operator can tell it
     # from the final answer, which arrives unprefixed when the turn ends.
-    assert sent == [("user-a", f"{bridge_server.REPLY_PREFIX}interim answer")]
+    assert sent == [("user-a", f"{weixin_channel_policy.REPLY_PREFIX}interim answer")]
     # The marker survives, so the final answer still reaches the same person.
     assert shared.peek_pending_reply() == "user-a"

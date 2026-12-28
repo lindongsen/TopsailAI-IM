@@ -342,7 +342,7 @@ Two rules about these values are easy to break and hard to diagnose.
 **Hook values must stay quoted.** Each hook value contains spaces:
 
 ```bash
-TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER="${TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER:-<project>/hooks/weixin_reply.py timeout=20 env_keys=TOPSAILAI_WEIXIN_STATE_DIR,TOPSAILAI_WEIXIN_BRIDGE_SOCKET,TOPSAILAI_WEIXIN_TIMEOUT_MS}"
+TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER="${TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER:-<project>/hooks/weixin_reply.py timeout=20 env_keys=TOPSAILAI_WEIXIN_STATE_DIR,TOPSAILAI_WEIXIN_BRIDGE_SOCKET,TOPSAILAI_WEIXIN_TIMEOUT_MS,TOPSAILAI_WEIXIN_MESSAGE_STORE_URL}"
 ```
 
 An unquoted value is split by the shell into three separate assignments, so the

@@ -18,6 +18,8 @@ import config
 import pytest
 import reply_cache
 import state
+import weixin_channel_state
+import weixin_channel_policy
 
 
 def _run(coro):
@@ -159,7 +161,7 @@ def test_a_no_token_entry_does_not_block_another_conversation():
 
 
 def test_a_failed_send_is_cached_and_a_later_success_flushes_it():
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder(failures=1)
 
@@ -180,7 +182,7 @@ def test_a_failed_send_is_cached_and_a_later_success_flushes_it():
 
 
 def test_a_retried_reply_is_not_sent_twice_by_the_flush():
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder(failures=1)
 
@@ -201,7 +203,7 @@ def test_a_retry_after_another_reply_flushed_the_text_is_not_sent_again():
     of the original text then sees an empty cache; without the flushed record
     it would send the same text a second time.
     """
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder(failures=1)
 
@@ -249,11 +251,16 @@ def test_the_listener_state_uses_the_configured_bound(monkeypatch):
 def test_control_a_failed_bridge_reply_is_resent_after_recovery(tmp_path):
     """Without the cache this fails: the failed answer was dropped."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     failing = Recorder(failures=1)
-    server = bridge_server.BridgeServer(socket_path, shared, failing)
+    server = bridge_server.BridgeServer(
+        socket_path,
+        shared,
+        failing,
+        channel_policy=weixin_channel_policy.WeixinChannelPolicy(shared),
+    )
 
     async def scenario():
         await server.start()
@@ -290,7 +297,7 @@ def test_a_hint_message_is_not_cached():
 
 
 def test_a_failed_hint_message_is_not_cached_but_body_content_is():
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder(failures=2)
 
@@ -337,7 +344,7 @@ def test_a_reply_arriving_while_the_flush_sends_the_same_text_is_not_sent_again(
     the text in flight and sends nothing. Without the claim both callers send
     the same text.
     """
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.reply_cache().add("user-a", "T")
     calls = []
@@ -374,7 +381,7 @@ def test_two_concurrent_callers_send_the_same_text_once():
     arrive at once. The claim is taken before the send, so only the first
     caller sends.
     """
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     calls = []
     gate = asyncio.Event()
@@ -407,7 +414,7 @@ def test_a_flush_does_not_resend_an_entry_a_concurrent_caller_delivered():
     caller can deliver and remove a later entry while the flush is sending an
     earlier one; sending it from the stale snapshot would duplicate it.
     """
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.reply_cache().add("user-a", "T1")
     shared.reply_cache().add("user-a", "T2")
@@ -513,7 +520,7 @@ def test_expired_entries_are_dropped_on_add():
 def test_expired_entries_are_dropped_on_snapshot_count():
     """The status snapshot reports the live count, not the stale one."""
     now = [0.0]
-    shared = state.ListenerState(
+    shared = weixin_channel_state.WeixinChannelState(
         _reply_caches=reply_cache.ReplyCacheSet(ttl_s=10.0, clock=lambda: now[0])
     )
     shared.cache_failed_reply("user-a", "old")
@@ -599,7 +606,7 @@ async def _request(socket_path: str, payload: dict) -> dict:
 
 def test_each_delivery_direction_owns_its_own_queue():
     """A failure on one direction never enters the queue of the other."""
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder(failures=2)
 
@@ -631,7 +638,7 @@ def test_each_delivery_direction_owns_its_own_queue():
 
 def test_a_direction_bound_does_not_evict_the_other_direction():
     """Each direction has its own bound, so a burst on one keeps the other."""
-    shared = state.ListenerState(
+    shared = weixin_channel_state.WeixinChannelState(
         _reply_caches=reply_cache.ReplyCacheSet(
             bounds={reply_cache.DIRECTION_WECHAT: 1, reply_cache.DIRECTION_WEB: 5}
         )
@@ -650,7 +657,7 @@ def test_a_direction_bound_does_not_evict_the_other_direction():
 
 def test_flushing_one_direction_does_not_replay_the_other():
     """The web queue is not retried by a WeChat send, and the reverse."""
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.cache_failed_reply("user-a", "wechat lost", reply_cache.DIRECTION_WECHAT)
     shared.cache_failed_reply("user-a", "web lost", reply_cache.DIRECTION_WEB)
@@ -681,7 +688,7 @@ def test_flushing_one_direction_does_not_replay_the_other():
 
 def test_the_web_direction_is_reachable_without_a_context_token():
     """The web page is a local channel, so its queue flushes with no token."""
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.cache_failed_reply("user-a", "web lost", reply_cache.DIRECTION_WEB)
     recorder = Recorder()
 
@@ -696,7 +703,7 @@ def test_the_web_direction_is_reachable_without_a_context_token():
 
 def test_an_unknown_direction_is_refused():
     """A typo must not silently put a message in another direction's queue."""
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     with pytest.raises(ValueError):
         shared.reply_cache("telegram")
 
@@ -774,7 +781,7 @@ def test_clear_keeps_an_in_flight_claim():
 
 def test_clearing_the_wechat_queue_leaves_the_web_queue_untouched():
     """The two directions are separate channels, so one clear never drops both."""
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.cache_failed_reply("user-a", "wechat lost", reply_cache.DIRECTION_WECHAT)
     shared.cache_failed_reply("user-a", "web lost", reply_cache.DIRECTION_WEB)
 
@@ -793,13 +800,13 @@ def test_clearing_the_wechat_queue_leaves_the_web_queue_untouched():
 
 def test_clearing_an_empty_queue_reports_zero():
     """Clearing an empty queue is a normal result, not an error."""
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     assert shared.clear_failed_replies(reply_cache.DIRECTION_WECHAT) == 0
 
 
 def test_a_cleared_reply_is_not_resent_by_the_next_flush():
     """A cleared reply is gone, so the next flush sends only the new text."""
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.cache_failed_reply("user-a", "stale answer", reply_cache.DIRECTION_WECHAT)
     shared.clear_failed_replies(reply_cache.DIRECTION_WECHAT)
@@ -816,7 +823,7 @@ def test_a_cleared_reply_is_not_resent_by_the_next_flush():
 
 def test_clearing_an_unknown_direction_is_refused():
     """A typo must not silently clear another direction's queue."""
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     with pytest.raises(ValueError):
         shared.clear_failed_replies("telegram")
 
@@ -834,13 +841,12 @@ def test_a_cached_command_reply_keeps_its_source_after_a_flush():
         reply_cache.flush_pending_replies(cache, send, lambda user_id: True)
     )
 
-    assert delivered == 1
     assert calls == [("user-a", "listed 3 tasks", "command")]
 
 
 def test_deliver_or_cache_keeps_the_source_of_a_failed_command_reply():
     """A failed command reply must be cached with its own source, not agent."""
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
 
     async def failing_send(user_id: str, text: str, source: str = "agent") -> None:

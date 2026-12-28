@@ -6,16 +6,17 @@ Purpose: Unit tests for the listener state and its bounded recent buffer.
 '''
 
 import state
+import weixin_channel_state
 
 
 def test_context_token_round_trip():
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "token-1")
     assert shared.context_token_for("user-a") == "token-1"
 
 
 def test_context_token_ignores_empty_values():
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("", "token-1")
     shared.remember_context("user-a", "")
     assert shared.context_token_for("user-a") == ""
@@ -75,41 +76,41 @@ def test_login_state_transitions():
 
 
 def test_pending_reply_is_consumed_once():
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.mark_pending_reply("user-a")
     assert shared.take_pending_reply() == "user-a"
     assert shared.take_pending_reply() == ""
 
 
 def test_pending_reply_ignores_empty_user():
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.mark_pending_reply("")
     assert shared.take_pending_reply() == ""
 
 
 def test_pending_reply_keeps_newest_user():
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.mark_pending_reply("user-a")
     shared.mark_pending_reply("user-b")
     assert shared.take_pending_reply() == "user-b"
 
 
 def test_context_tokens_are_bounded():
-    shared = state.ListenerState()
-    for index in range(state.MAX_CONTEXT_TOKENS + 50):
+    shared = weixin_channel_state.WeixinChannelState()
+    for index in range(weixin_channel_state.MAX_CONTEXT_TOKENS + 50):
         shared.remember_context(f"user-{index}", f"token-{index}")
 
-    assert len(shared._context_tokens) == state.MAX_CONTEXT_TOKENS
+    assert len(shared._context_tokens) == weixin_channel_state.MAX_CONTEXT_TOKENS
     assert shared.context_token_for("user-0") == ""
-    assert shared.context_token_for(f"user-{state.MAX_CONTEXT_TOKENS + 49}") == (
-        f"token-{state.MAX_CONTEXT_TOKENS + 49}"
+    assert shared.context_token_for(f"user-{weixin_channel_state.MAX_CONTEXT_TOKENS + 49}") == (
+        f"token-{weixin_channel_state.MAX_CONTEXT_TOKENS + 49}"
     )
 
 
 def test_context_token_lookup_refreshes_recency():
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "token-a")
-    for index in range(state.MAX_CONTEXT_TOKENS - 1):
+    for index in range(weixin_channel_state.MAX_CONTEXT_TOKENS - 1):
         shared.remember_context(f"user-{index}", f"token-{index}")
 
     assert shared.context_token_for("user-a") == "token-a"
@@ -120,7 +121,7 @@ def test_context_token_lookup_refreshes_recency():
 
 
 def test_peek_pending_reply_does_not_consume():
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.mark_pending_reply("user-a")
 
     assert shared.peek_pending_reply() == "user-a"
@@ -130,7 +131,7 @@ def test_peek_pending_reply_does_not_consume():
 
 
 def test_peek_pending_reply_is_empty_without_marker():
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
 
     assert shared.peek_pending_reply() == ""
 
@@ -141,7 +142,7 @@ def test_snapshot_reports_whether_a_pending_reply_exists():
     Only presence is reported: the user id stays private, because a status read
     must not disclose who is talking to the bot.
     """
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     assert shared.snapshot()["has_pending_reply"] is False
 
     shared.mark_pending_reply("user-a")
@@ -160,7 +161,7 @@ def test_restore_pending_reply_puts_the_claim_back():
     leaves the conversation waiting with no marker, and the next hook in the
     same turn silently skips the answer.
     """
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.mark_pending_reply("user-a")
 
     claimed = shared.take_pending_reply()
@@ -178,7 +179,7 @@ def test_restore_pending_reply_keeps_a_newer_inbound_message():
     Restoring into an occupied slot would overwrite the newer conversation and
     route the answer to the wrong person.
     """
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.mark_pending_reply("user-a")
     claimed = shared.take_pending_reply()
 
@@ -190,7 +191,7 @@ def test_restore_pending_reply_keeps_a_newer_inbound_message():
 
 def test_restore_pending_reply_ignores_empty_user():
     """Restoring nothing must not create a marker out of an empty claim."""
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
 
     shared.restore_pending_reply("")
 

@@ -92,13 +92,17 @@ def test_main_skips_without_answer(hook, monkeypatch):
     assert hook.main() == 0
 
 
-def test_main_survives_missing_bridge(hook, monkeypatch, capsys):
+def test_main_survives_missing_bridge(hook, monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("TOPSAILAI_FINAL_ANSWER", "hello")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", str(tmp_path))
     monkeypatch.setenv(
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/definitely-missing-bridge.sock"
     )
     assert hook.main() == 0
-    assert "does not exist" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "does not exist" in err
+    assert "stored for im_web only" in err
+    assert os.path.exists(os.path.join(str(tmp_path), "messages.db"))
 
 
 def test_main_sends_through_bridge(hook, monkeypatch):

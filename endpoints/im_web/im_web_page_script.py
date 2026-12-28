@@ -471,7 +471,11 @@ PAGE_SCRIPT = r'''
       .then(function (response) { return response.json(); })
       .then(function (payload) {
         if (!payload.ok) { stateBox.textContent = payload.error || "bridge unavailable"; return; }
-        stateBox.textContent = payload.logged_in === false ? "bridge not logged in" : "connected";
+        if (payload.durable) {
+          stateBox.textContent = "listener down — showing stored history";
+        } else {
+          stateBox.textContent = payload.logged_in === false ? "bridge not logged in" : "connected";
+        }
         mergeMessages(payload.messages || [], false);
         render(messages);
       })

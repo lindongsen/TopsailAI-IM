@@ -10,6 +10,7 @@ import tempfile
 
 import config
 from state import ListenerState
+import weixin_channel_state
 from weixin_adapter import SessionExpired
 from weixin_listener import Listener
 
@@ -52,7 +53,7 @@ def _listener(adapter):
     """
     listener = object.__new__(Listener)
     listener._adapter = adapter
-    listener._state = ListenerState()
+    listener._state = weixin_channel_state.WeixinChannelState()
     listener._state.remember_context("user-a", "ctx-a")
     listener._config = config.ListenerConfig(
         state_dir=tempfile.gettempdir(),

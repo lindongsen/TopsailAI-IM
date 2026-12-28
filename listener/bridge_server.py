@@ -2,14 +2,15 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-11-24
-Purpose: Serve the local bridge socket that the weixin tool module calls.
+Purpose: Serve the local bridge socket that channel clients call.
 
-The tool module is stdlib-only and never talks to WeChat. It sends one JSON
-line to this socket and reads one JSON line back. The listener owns the bot
-token and the long-poll cursor, so the tool cannot corrupt either.
+A channel client is stdlib-only and never talks to a transport directly. It
+sends one JSON line to this socket and reads one JSON line back. The listener
+owns the transport credentials and the long-poll cursor, so the client cannot
+corrupt either.
 
 The socket is created with mode 0600 inside a 0700 directory: it can send
-messages as the operator's WeChat bot, so another local user must not reach it.
+messages as the operator's identity, so another local user must not reach it.
 '''
 
 import asyncio
@@ -21,17 +22,18 @@ from pathlib import Path
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
+from bridge_state import BridgeState
+from channel_policy import ChannelPolicy, NoOpChannelPolicy
 from im_bridge import (
     DELIVERY_PENDING,
+    DELIVERY_SENT,
     DIRECTION_OUT,
     SOURCE_AGENT,
-    SOURCE_USER_WECHAT,
+    SOURCE_IM_WEB,
     BridgeMessage,
     ImBridge,
     normalize_source,
 )
-from reply_cache import DIRECTION_WECHAT, deliver_or_cache
-from state import ListenerState
 
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_TEXT_CHARS = 8000
@@ -51,23 +53,16 @@ MEDIA_SUFFIXES = {
 # grow until the process is killed. Eviction only costs one duplicate check.
 MAX_AGENT_DIGESTS = 200
 
-# A mid-turn reply and the final answer both arrive as plain WeChat text, so
-# without a marker the operator cannot tell an interim answer from the result.
-# The marker follows the existing status convention: English, and a distinctive
-# leading symbol. It is added after the length check, so the documented limit
-# still measures the agent's own text.
-REPLY_PREFIX = "💬 [Reply] "
-
 SendText = Callable[[str, str], Awaitable[None]]
 SendMedia = Callable[[str, str, str, bool], Awaitable[None]]
 
 # Feeds one synthetic inbound message through the listener's own intake, so an
 # injected message passes the same allowlist, command dispatch, short-message
-# guard and queue as a message that arrived from WeChat. The listener supplies
-# this callback; the bridge never reimplements those gates. The optional
-# keyword-only `source` names the endpoint that produced the message; the bridge
-# passes it only when the request named one, so a three-argument callback keeps
-# working.
+# guard and queue as a message that arrived from a channel. The listener
+# supplies this callback; the bridge never reimplements those gates. The
+# optional keyword-only `source` names the endpoint that produced the message;
+# the bridge passes it only when the request named one, so a three-argument
+# callback keeps working.
 
 class InjectInbound(Protocol):
     """The listener's synthetic inbound intake."""
@@ -87,12 +82,12 @@ InjectBtw = Callable[[str, "str | None"], Awaitable[bool]]
 
 
 class BridgeServer:
-    """Unix-socket server exposing send, recent and status to the tool."""
+    """Unix-socket server exposing send, recent and status to channel clients."""
 
     def __init__(
         self,
         socket_path: str,
-        state: ListenerState,
+        state: BridgeState,
         send_text: SendText,
         send_media: SendMedia | None = None,
         outbound_media_dirs: tuple[str, ...] = (),
@@ -100,7 +95,7 @@ class BridgeServer:
         video_max_bytes: int = MAX_VIDEO_BYTES,
         inject_inbound: InjectInbound | None = None,
         inject_btw: InjectBtw | None = None,
-        operator_user: str = "",
+        channel_policy: ChannelPolicy | None = None,
         exclude_session_ids: tuple[str, ...] = (),
         message_bus: ImBridge | None = None,
     ) -> None:
@@ -108,7 +103,7 @@ class BridgeServer:
 
         Args:
             socket_path (str): Absolute path of the bridge socket.
-            state (ListenerState): Shared listener state.
+            state (BridgeState): Shared listener state.
             send_text (SendText): Coroutine that sends text to one user.
             send_media (SendMedia | None): Coroutine that sends one validated
                 local media file to a user.
@@ -123,10 +118,9 @@ class BridgeServer:
                 into the running agent's injection queue through the standard
                 `runtime btw` CLI path, without ever launching a process.
                 Optional so a test can build a server without a listener.
-            operator_user (str): The single operator this bridge may address
-                when no WeChat conversation is waiting. Empty disables the
-                fallback, so a bridge with no configured operator keeps the
-                original refuse-when-nothing-is-pending behaviour.
+            channel_policy (ChannelPolicy | None): Channel-owned delivery,
+                reachability, pending-target, fallback, and refusal policy. A
+                missing policy uses the channel-neutral no-op implementation.
             exclude_session_ids (tuple[str, ...]): Session ids that must never
                 receive an injected btw message. The bridge refuses such a
                 request instead of delivering it, so a producer that loops
@@ -148,7 +142,7 @@ class BridgeServer:
         self._video_max_bytes = video_max_bytes
         self._inject_inbound = inject_inbound
         self._inject_btw = inject_btw
-        self._operator_user = operator_user
+        self._channel = channel_policy or NoOpChannelPolicy()
         self._exclude_session_ids = frozenset(exclude_session_ids)
         self._message_bus = message_bus
         self._server: asyncio.AbstractServer | None = None
@@ -178,8 +172,8 @@ class BridgeServer:
 
         A socket file left behind by a crashed run is safe to remove. A socket
         that still answers belongs to a running listener: unlinking it would
-        orphan that process, which keeps polling WeChat while its reply path
-        silently dies. So a live socket is refused instead of replaced.
+        orphan that process, which keeps polling its transport while its reply
+        path silently dies. So a live socket is refused instead of replaced.
 
         Raises:
             OSError: When the path holds a live socket or a non-socket file.
@@ -293,7 +287,7 @@ class BridgeServer:
         return {"ok": False, "error": f"unknown action: {action!r}"}
 
     async def _action_send(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Send text to one user using the cached context token.
+        """Send text to one explicit recipient.
 
         Args:
             request (dict[str, Any]): The decoded request.
@@ -315,19 +309,12 @@ class BridgeServer:
             }
 
         user_id = user_id.strip()
-        if not self._state.context_token_for(user_id):
-            return {
-                "ok": False,
-                "error": (
-                    f"no conversation with {user_id}; WeChat only allows a reply "
-                    "after that user messages the bot"
-                ),
-            }
+        refusal = self._channel.recipient_refusal(user_id, explicit=True)
+        if refusal:
+            return {"ok": False, "error": refusal}
 
         try:
-            await deliver_or_cache(
-                self._state, self._send_text, user_id, text, DIRECTION_WECHAT
-            )
+            await self._channel.deliver(self._send_text, user_id, text)
         except Exception as error:
             self._state.set_error(f"send failed: {type(error).__name__}: {error}")
             return {"ok": False, "error": f"send failed: {error}"}
@@ -412,14 +399,9 @@ class BridgeServer:
                 "ok": False,
                 "error": "parameter 'fallback_as_file' must be a boolean",
             }
-        if kind == "voice" and not fallback_as_file:
-            return None, {
-                "ok": False,
-                "error": (
-                    "native WeChat bot voice messages are not rendered; set "
-                    "fallback_as_file=true to convert the audio to MP3 and send it as a file"
-                ),
-            }
+        refusal = self._channel.media_refusal(kind, fallback_as_file)
+        if refusal:
+            return None, {"ok": False, "error": refusal}
         return (media_path.strip(), kind, fallback_as_file), None
 
     async def _action_send_media(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -432,14 +414,9 @@ class BridgeServer:
             return refusal
         media_path, kind, fallback_as_file = parsed
         user_id = user_id.strip()
-        if not self._state.context_token_for(user_id):
-            return {
-                "ok": False,
-                "error": (
-                    f"no conversation with {user_id}; WeChat only allows a reply "
-                    "after that user messages the bot"
-                ),
-            }
+        refusal = self._channel.recipient_refusal(user_id, explicit=True)
+        if refusal:
+            return {"ok": False, "error": refusal}
         if self._send_media is None:
             return {"ok": False, "error": "media sending is not configured"}
         try:
@@ -458,12 +435,9 @@ class BridgeServer:
         """Send one media item to the waiting conversation, keeping the marker.
 
         The agent calls this through the media tool while a task is running. It
-        carries no recipient: WeChat requires a per-conversation context token
-        supplied by an inbound message, and the agent must not be able to
-        message anyone else. The recipient is the conversation currently
-        recorded as waiting, or the single configured operator when the turn
-        was started from a channel that never reached WeChat, exactly as the
-        mid-turn reply resolves it.
+        carries no recipient: the channel policy resolves the conversation
+        currently recorded as waiting, or its configured fallback when the turn
+        was started from a channel that never reached this one.
 
         The marker is peeked rather than consumed, so the final answer still
         has a recipient when the turn ends.
@@ -479,22 +453,17 @@ class BridgeServer:
             return refusal
         media_path, kind, fallback_as_file = parsed
 
-        user_id = self._state.peek_pending_reply()
+        user_id = self._channel.pending_target(allow_fallback=True)
         if not user_id:
-            # No WeChat conversation is waiting, so this turn was started from
-            # another channel. The configured operator is the only recipient the
-            # bridge may address without a marker; an empty value keeps the
-            # refusal instead of guessing someone.
-            user_id = self._operator_user
-        if not user_id:
-            return {"ok": True, "sent": False, "reason": "no pending weixin reply"}
-
-        if not self._state.context_token_for(user_id):
             return {
                 "ok": True,
                 "sent": False,
-                "reason": f"no context token for {user_id}",
+                "reason": self._channel.missing_pending_reason(),
             }
+
+        refusal = self._channel.recipient_refusal(user_id, explicit=False)
+        if refusal:
+            return {"ok": True, "sent": False, "reason": refusal}
 
         if self._send_media is None:
             return {"ok": False, "error": "media sending is not configured"}
@@ -518,10 +487,10 @@ class BridgeServer:
         """Send text to the conversation that is waiting for a reply.
 
         The reply hook runs after every final answer, so it must not guess a
-        recipient. The listener records the conversation that just messaged the
-        bot, and this action consumes that marker atomically. When nothing is
-        pending the answer belongs to a turn that WeChat did not start, so it is
-        deliberately not sent anywhere.
+        recipient. The channel policy records the conversation that just
+        messaged the channel, and this action consumes that marker atomically.
+        When nothing is pending the answer belongs to a turn that this channel
+        did not start, so it is deliberately not sent anywhere.
 
         Args:
             request (dict[str, Any]): The decoded request.
@@ -538,21 +507,20 @@ class BridgeServer:
                 "error": f"text is longer than {MAX_TEXT_CHARS} characters",
             }
 
-        user_id = self._state.take_pending_reply()
+        user_id = self._channel.pending_target(consume=True)
         if not user_id:
-            return {"ok": True, "sent": False, "reason": "no pending weixin reply"}
-
-        if not self._state.context_token_for(user_id):
             return {
                 "ok": True,
                 "sent": False,
-                "reason": f"no context token for {user_id}",
+                "reason": self._channel.missing_pending_reason(),
             }
 
+        refusal = self._channel.recipient_refusal(user_id, explicit=False)
+        if refusal:
+            return {"ok": True, "sent": False, "reason": refusal}
+
         try:
-            await deliver_or_cache(
-                self._state, self._send_text, user_id, text, DIRECTION_WECHAT
-            )
+            await self._channel.deliver(self._send_text, user_id, text)
         except Exception as error:
             # The claim was taken before the send, so a failed send would drop
             # the answer: the next hook in the same turn finds no marker and
@@ -560,7 +528,7 @@ class BridgeServer:
             # one marker and one hook, so the first hook to finish claims it and
             # a transient platform failure there loses the answer for everyone.
             # Put the conversation back so the next hook can still deliver it.
-            self._state.restore_pending_reply(user_id)
+            self._channel.restore_pending_target(user_id)
             self._state.set_error(f"reply failed: {type(error).__name__}: {error}")
             return {"ok": False, "error": f"reply failed: {error}", "to": user_id}
 
@@ -572,12 +540,12 @@ class BridgeServer:
         Every agent in an ai_team session shares one pending-reply marker, and
         the consuming action lets the first agent to finish take the recipient
         away from every other agent. The manager has the longest turn, so it
-        loses almost every time and its answer never reaches WeChat.
+        loses almost every time and its answer never reaches the channel.
 
         This action therefore peeks the marker instead of consuming it: the
         recipient stays available for the next agent, so the manager and every
         member can each deliver their own answer. When no conversation is
-        waiting the configured operator is addressed, which is the same
+        waiting the channel policy's fallback is addressed, which is the same
         recipient `reply_now` already falls back to, so a turn started from
         another channel still reaches the operator.
 
@@ -610,16 +578,17 @@ class BridgeServer:
             }
         agent_id = agent_id.strip()
 
-        user_id = self._state.peek_pending_reply() or self._operator_user
+        user_id = self._channel.pending_target(allow_fallback=True)
         if not user_id:
-            return {"ok": True, "sent": False, "reason": "no pending weixin reply"}
-
-        if not self._state.context_token_for(user_id):
             return {
                 "ok": True,
                 "sent": False,
-                "reason": f"no context token for {user_id}",
+                "reason": self._channel.missing_pending_reason(),
             }
+
+        refusal = self._channel.recipient_refusal(user_id, explicit=False)
+        if refusal:
+            return {"ok": True, "sent": False, "reason": refusal}
 
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if self._last_agent_digest.get(agent_id) == digest:
@@ -629,10 +598,11 @@ class BridgeServer:
                 "reason": f"duplicate answer from {agent_id}",
             }
 
+        if not self._channel.available():
+            return self._record_im_web_only(text, user_id, agent_id, digest)
+
         try:
-            await deliver_or_cache(
-                self._state, self._send_text, user_id, text, DIRECTION_WECHAT
-            )
+            await self._channel.deliver(self._send_text, user_id, text)
         except Exception as error:
             # The marker was never consumed, so a failed send needs no restore:
             # the next agent, and a retry of this one, still find the recipient.
@@ -641,6 +611,57 @@ class BridgeServer:
 
         self._remember_agent_digest(agent_id, digest)
         return {"ok": True, "sent": True, "to": user_id, "agent_id": agent_id}
+
+    def _record_im_web_only(
+        self, text: str, user_id: str, agent_id: str, digest: str
+    ) -> dict[str, Any]:
+        """Persist one agent answer for im_web only when WeChat is unavailable.
+
+        The WeChat transport is never called. The answer is written as an
+        `agent -> im_web` record with delivery `sent`, so the im_web page can
+        observe it and the caller learns the message was accepted for im_web.
+
+        Args:
+            text (str): The agent answer.
+            user_id (str): The conversation the answer was addressed to.
+            agent_id (str): The agent that produced the answer.
+            digest (str): Digest of the answer, recorded on success.
+
+        Returns:
+            dict[str, Any]: Acceptance and the im_web destination, or an error
+                when the record could not be persisted.
+        """
+        message = BridgeMessage(
+            source=SOURCE_AGENT,
+            text=text,
+            user_id=user_id,
+            destination=SOURCE_IM_WEB,
+            direction=DIRECTION_OUT,
+            delivery=DELIVERY_SENT,
+        )
+        row_id = (
+            self._message_bus.record(message, delivery=DELIVERY_SENT)
+            if self._message_bus is not None
+            else None
+        )
+        if row_id is None:
+            self._state.set_error("reply failed: im_bridge persistence failed")
+            return {
+                "ok": False,
+                "accepted": False,
+                "error": "reply failed: im_bridge persistence failed",
+                "to": user_id,
+            }
+        self._remember_agent_digest(agent_id, digest)
+        return {
+            "ok": True,
+            "accepted": True,
+            "sent": True,
+            "message_id": row_id,
+            "destination": SOURCE_IM_WEB,
+            "to": user_id,
+            "agent_id": agent_id,
+        }
 
     def _remember_agent_digest(self, agent_id: str, digest: str) -> None:
         """Record the last delivered answer digest for one agent.
@@ -663,7 +684,8 @@ class BridgeServer:
 
         The before-input hook fires when the agent is about to read a message,
         which is earlier than the final answer. It reports the prompt the agent
-        is waiting for, so the operator can see in WeChat what the agent wants.
+        is waiting for, so the operator can see in the channel what the agent
+        wants.
         The marker must survive this call: consuming it here would leave the
         answer hook with nothing to send to, and the answer would be lost.
 
@@ -676,17 +698,17 @@ class BridgeServer:
         return await self._send_to_pending(request, "notice")
 
     async def _action_reply_now(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Persist a mid-turn reply, then attempt WeChat delivery.
+        """Persist a mid-turn reply and route it by channel availability.
 
-        The tool's success boundary is the durable im_bridge row. A downstream
-        WeChat failure is returned as delivery metadata and logged by the bus,
-        but does not turn an accepted tool call into an error.
+        The tool's success boundary is the durable im_bridge row. An available
+        channel is dispatched normally. An unavailable channel is never called;
+        the same message is persisted as an im_web-only record instead.
 
         Args:
             request (dict[str, Any]): The decoded request.
 
         Returns:
-            dict[str, Any]: Acceptance and independent WeChat delivery status.
+            dict[str, Any]: Acceptance and independent channel delivery status.
         """
         text = request.get("text")
         if not isinstance(text, str) or not text.strip():
@@ -697,22 +719,46 @@ class BridgeServer:
                 "error": f"text is longer than {MAX_TEXT_CHARS} characters",
             }
 
-        user_id = self._state.peek_pending_reply() or self._operator_user
+        user_id = self._channel.pending_target(allow_fallback=True)
         if not user_id:
-            return {"ok": True, "sent": False, "reason": "no pending weixin reply"}
-        if self._message_bus is None:
+            return {
+                "ok": True,
+                "sent": False,
+                "reason": self._channel.missing_pending_reason(),
+            }
+        destination = self._channel.destination
+        if self._message_bus is None or not destination:
             return await self._send_to_pending(
-                request, "reply", REPLY_PREFIX, allow_operator_fallback=True
+                request, "reply", decorate=True, allow_operator_fallback=True
             )
 
         message = BridgeMessage(
             source=SOURCE_AGENT,
-            text=f"{REPLY_PREFIX}{text}",
+            text=self._channel.decorate_reply(text),
             user_id=user_id,
-            destination=SOURCE_USER_WECHAT,
+            destination=destination,
             direction=DIRECTION_OUT,
             delivery=DELIVERY_PENDING,
         )
+        if not self._channel.available():
+            message.destination = SOURCE_IM_WEB
+            row_id = self._message_bus.record(message, delivery=DELIVERY_SENT)
+            if row_id is None:
+                self._state.set_error("reply failed: im_bridge persistence failed")
+                return {
+                    "ok": False,
+                    "accepted": False,
+                    "error": "reply failed: im_bridge persistence failed",
+                    "to": user_id,
+                }
+            return {
+                "ok": True,
+                "accepted": True,
+                "sent": True,
+                "message_id": row_id,
+                "destination": SOURCE_IM_WEB,
+            }
+
         result = await self._message_bus.dispatch(message, require_persistence=True)
         if not result.accepted:
             self._state.set_error("reply failed: im_bridge persistence failed")
@@ -723,16 +769,17 @@ class BridgeServer:
                 "to": user_id,
             }
 
-        sent = SOURCE_USER_WECHAT in result.delivered
+        sent = destination in result.delivered
         response = {
             "ok": True,
             "accepted": True,
             "sent": sent,
             "message_id": result.row_id,
             "to": user_id,
+            "destination": destination,
         }
         if not sent:
-            reason = result.failed.get(SOURCE_USER_WECHAT, "delivery failed")
+            reason = result.failed.get(destination, "delivery failed")
             self._state.set_error(
                 f"reply delivery failed: message_id={result.row_id} "
                 f"to={user_id} reason={reason}"
@@ -744,28 +791,28 @@ class BridgeServer:
         self,
         request: dict[str, Any],
         label: str,
-        prefix: str = "",
+        decorate: bool = False,
         allow_operator_fallback: bool = False,
     ) -> dict[str, Any]:
         """Send text to the pending conversation without consuming the marker.
 
         Both the notice hook and the mid-turn reply tool address the same
         conversation and must both leave the marker intact, so they share one
-        implementation and differ only in the name recorded on failure, in the
-        optional prefix, and in whether the configured operator may be used when
-        nothing is pending.
+        implementation and differ only in the name recorded on failure, in
+        whether the channel decorates the text, and in whether the channel's
+        fallback may be used when nothing is pending.
 
-        The prefix is applied after the length check so the documented limit
-        still measures the caller's own text, and so a prefixed message can
-        never exceed the limit by the width of the prefix.
+        Decoration is applied after the length check so the documented limit
+        still measures the caller's own text, and so a decorated message can
+        never exceed the limit by the width of the decoration.
 
         Args:
             request (dict[str, Any]): The decoded request.
             label (str): Short name used in the recorded error, for example
                 "notice" or "reply".
-            prefix (str): Marker prepended to the delivered text, or empty.
-            allow_operator_fallback (bool): Whether to address the configured
-                operator when no conversation is waiting. Only the mid-turn
+            decorate (bool): Whether the channel should decorate the text.
+            allow_operator_fallback (bool): Whether to address the channel's
+                fallback when no conversation is waiting. Only the mid-turn
                 reply sets this; the automatic hooks must not, because they run
                 on every turn.
 
@@ -781,31 +828,29 @@ class BridgeServer:
                 "error": f"text is longer than {MAX_TEXT_CHARS} characters",
             }
 
-        user_id = self._state.peek_pending_reply()
-        if not user_id and allow_operator_fallback:
-            # No WeChat conversation is waiting, so this turn was started from
-            # another channel. The configured operator is the only recipient the
-            # bridge may address without a marker; an empty value keeps the
-            # original refusal instead of guessing someone.
-            user_id = self._operator_user
+        user_id = self._channel.pending_target(
+            allow_fallback=allow_operator_fallback
+        )
         if not user_id:
-            return {"ok": True, "sent": False, "reason": "no pending weixin reply"}
-
-        if not self._state.context_token_for(user_id):
             return {
                 "ok": True,
                 "sent": False,
-                "reason": f"no context token for {user_id}",
+                "reason": self._channel.missing_pending_reason(),
             }
+        refusal = self._channel.recipient_refusal(user_id, explicit=False)
+        if refusal:
+            return {"ok": True, "sent": False, "reason": refusal}
 
+        if not self._channel.available():
+            # A stage notice or a reply with no bus to persist to must fail
+            # closed: the channel is unavailable, so the transport is never
+            # called and no im_web-only record is invented here.
+            self._state.set_error(f"{label} failed: channel unavailable")
+            return {"ok": False, "error": f"{label} failed: channel unavailable"}
+
+        delivered_text = self._channel.decorate_reply(text) if decorate else text
         try:
-            await deliver_or_cache(
-                self._state,
-                self._send_text,
-                user_id,
-                f"{prefix}{text}",
-                DIRECTION_WECHAT,
-            )
+            await self._channel.deliver(self._send_text, user_id, delivered_text)
         except Exception as error:
             self._state.set_error(f"{label} failed: {type(error).__name__}: {error}")
             return {"ok": False, "error": f"{label} failed: {error}", "to": user_id}
@@ -816,7 +861,7 @@ class BridgeServer:
         """Feed one synthetic message through the listener's inbound intake.
 
         This is the inbound counterpart of `send`: instead of pushing text out to
-        WeChat, it pushes text in, so a local producer such as a scheduled task
+        a channel, it pushes text in, so a local producer such as a scheduled task
         can reach the agent exactly the way the operator does. The message is
         handed to the listener's own intake rather than queued here, so it passes
         the same allowlist, command dispatch, short-message guard and queue-full
@@ -965,10 +1010,10 @@ class BridgeServer:
         """Return the newest messages.
 
         The read is inbound-only by default. `include_outbound` merges the
-        bridge's WeChat delivery records into the same arrival-ordered list and
-        labels every message with its direction. `include_meta` is a second
-        opt-in that adds source, destination, and delivery labels. Readers such
-        as im_web observe these records without becoming delivery endpoints.
+        bridge's outbound delivery records into the same arrival-ordered list
+        and labels every message with its direction. `include_meta` is a second
+        opt-in that adds source, destination, and delivery labels. Diagnostic
+        readers observe these records without becoming delivery endpoints.
 
         Args:
             request (dict[str, Any]): The decoded request.
