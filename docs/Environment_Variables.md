@@ -89,6 +89,9 @@ The bridge socket and timeout follow the listener's own settings:
 | Variable | Type | Default | Meaning |
 |---|---|---|---|
 | `TOPSAILAI_WEIXIN_WORKSPACE` | path | `<gateway>/workspace` under the service, `<project>/workspace` from a checkout | Folder the agent is launched in |
+| `TOPSAILAI_WEIXIN_MULTI_USER` | bool | `0` | Give every WeChat user their own agent session instead of one shared agent; off by default, so an existing deployment keeps its single agent |
+| `TOPSAILAI_WEIXIN_PER_USER_WORKSPACE` | bool | `0` | In multi-user mode, launch each user's agent in its own folder under `TOPSAILAI_WEIXIN_WORKSPACE`, named by the user id; off means every user shares the configured workspace |
+| `TOPSAILAI_WEIXIN_USER_SESSIONS_MAX` | int | `200` | Bound of the user-to-session registry, so an unbounded stream of distinct users cannot grow the map until the process is killed |
 | `TOPSAILAI_WEIXIN_AGENT_TARGET_PATH` | path | `<state>/agent.target.json` | Latest session record: session id alone while a launch is pending, plus agent PID and process generation once resolved |
 | `TOPSAILAI_WEIXIN_SESSION_HISTORY_PATH` | path | `<state>/agent.sessions.json` | Bounded record of the most recent sessions this bridge launched; kept in its own file because `agent.target.json` is deleted once its session is gone |
 | `TOPSAILAI_WEIXIN_SESSION_HISTORY_MAX` | int | `5` | How many recent sessions the history keeps; the oldest entry is dropped beyond this bound |

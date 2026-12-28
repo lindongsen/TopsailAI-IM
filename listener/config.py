@@ -141,7 +141,17 @@ DEFAULT_AC_HISTORY_LIMIT = 2000
 # the normal case, and it stays configurable so an operator who wants every
 # keystroke delivered can turn it off.
 DEFAULT_SHORT_MESSAGE_GUARD = True
-
+# Multi-user mode gives every WeChat user their own agent session instead of
+# one shared agent. It is off by default, because a deployment that never asked
+# for it must keep the single shared agent it has always had.
+DEFAULT_MULTI_USER = False
+# In multi-user mode the workspace may be shared or per user. A per-user
+# workspace is a folder under the configured workspace folder, named by the
+# user id, so one user's files never appear in another user's agent.
+DEFAULT_PER_USER_WORKSPACE = False
+# Bound of the user-to-session registry. WeChat traffic is unbounded, so one
+# entry per distinct user would grow until the process is killed.
+DEFAULT_USER_SESSIONS_MAX = 200
 
 @dataclass
 class ListenerConfig:
@@ -233,6 +243,16 @@ class ListenerConfig:
     ac_output_max_chars: int = DEFAULT_AC_OUTPUT_MAX_CHARS
     ac_history_limit: int = DEFAULT_AC_HISTORY_LIMIT
     short_message_guard: bool = DEFAULT_SHORT_MESSAGE_GUARD
+    # Multi-user mode: one agent session per WeChat user instead of one shared
+    # agent. Off by default, so an existing deployment keeps its single agent.
+    multi_user: bool = DEFAULT_MULTI_USER
+    # Whether a user's agent runs in its own workspace folder under the
+    # configured workspace folder, named by the user id. Off means every user
+    # shares the configured workspace.
+    per_user_workspace: bool = DEFAULT_PER_USER_WORKSPACE
+    # Bound of the user-to-session registry, so an unbounded stream of distinct
+    # users cannot grow the map until the process is killed.
+    user_sessions_max: int = DEFAULT_USER_SESSIONS_MAX
     short_message_reply: str = DEFAULT_REJECTION_REPLY
     blocked_texts: tuple[str, ...] = DEFAULT_BLOCKED_TEXTS
     blocked_text_reply: str = DEFAULT_BLOCKED_TEXT_REPLY
@@ -638,6 +658,13 @@ def load_config() -> ListenerConfig:
         ),
         short_message_guard=_read_bool(
             "TOPSAILAI_WEIXIN_SHORT_MESSAGE_GUARD", DEFAULT_SHORT_MESSAGE_GUARD
+        ),
+        multi_user=_read_bool("TOPSAILAI_WEIXIN_MULTI_USER", DEFAULT_MULTI_USER),
+        per_user_workspace=_read_bool(
+            "TOPSAILAI_WEIXIN_PER_USER_WORKSPACE", DEFAULT_PER_USER_WORKSPACE
+        ),
+        user_sessions_max=_read_int(
+            "TOPSAILAI_WEIXIN_USER_SESSIONS_MAX", DEFAULT_USER_SESSIONS_MAX
         ),
         # An empty value falls back to the default, because a rejection reply the
         # operator cannot read is worse than the built-in wording.
