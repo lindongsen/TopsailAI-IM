@@ -251,7 +251,7 @@ def test_page_is_served_without_a_user_id(channel):
     status, body = channel.get("/")
 
     assert status == 200
-    assert "TopsailAI Weixin" in body
+    assert "TopsailAI IM" in body
     assert "user_id" not in body
     assert "operator@im.wechat" not in body
 

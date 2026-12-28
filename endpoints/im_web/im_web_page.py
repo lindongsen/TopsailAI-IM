@@ -25,7 +25,7 @@ anchors; any other scheme stays literal text.
 
 from __future__ import annotations
 
-PAGE_TITLE = "TopsailAI Weixin"
+PAGE_TITLE = "TopsailAI IM"
 
 PAGE_HTML = """<!DOCTYPE html>
 <html lang="en">
