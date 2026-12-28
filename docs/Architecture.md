@@ -38,7 +38,7 @@ rules themselves live in `Contract.md`; this document is the map of the code.
 │                  TopsailAICliAgent  deliver_or_cache                │
 │                          │           │                              │
 │                          │           ▼                              │
-│                          │      WeixinAdapter ──sendmessage──▶ WeChat
+│                          │      WeixinAdapter ──▶ WeChat            │
 │                          │                                          │
 │  BridgeServer (Unix socket) ◀── hooks, plugin tools, im_web,        │
 │                          │       scheduler CLI                      │
