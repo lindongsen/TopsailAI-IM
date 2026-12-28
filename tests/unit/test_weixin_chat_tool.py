@@ -222,7 +222,7 @@ def test_reply_does_not_consume_the_pending_marker(tmp_path):
 
     sent = []
 
-    async def send_text(user_id, text):
+    async def send_text(user_id, text, source="agent"):
         sent.append((user_id, text))
 
     server = bridge_server.BridgeServer(socket_path, shared, send_text)

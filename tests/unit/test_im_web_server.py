@@ -490,6 +490,7 @@ def test_config_defaults_are_loopback(monkeypatch):
         "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES",
         "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS",
         "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR",
+        "TOPSAILAI_WEIXIN_LEDGER_OBJECT",
         "TOPSAILAI_WEIXIN_MEDIA_DIR",
         "TOPSAILAI_WEIXIN_STATE_DIR",
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET",
@@ -539,6 +540,7 @@ def test_config_reads_the_legacy_env_names(monkeypatch, tmp_path):
         "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES",
         "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS",
         "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR",
+        "TOPSAILAI_WEIXIN_LEDGER_OBJECT",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_HOST", "192.0.2.10")
@@ -722,11 +724,12 @@ def test_media_refusal_uses_the_kind_cap(tmp_path):
 
 
 def test_page_carries_the_file_row_and_no_inner_html(channel):
-    """The page must offer an upload row and must never write markup."""
+    """The page must offer an attachment row and must never write markup."""
     status, body = channel.get("/")
 
     assert status == 200
-    assert 'id="media-form"' in body
+    assert 'id="attachments"' in body
+    assert 'id="media-form"' not in body
     assert 'type="file"' in body
     assert "innerHTML" not in body
 
@@ -790,3 +793,145 @@ def test_messages_endpoint_shows_a_failed_wechat_delivery(channel):
     ]
     assert "user_id" not in body
     assert "operator@im.wechat" not in body
+
+
+def _fake_ledger_cli(tmp_path):
+    """Write a fake topsailai-data executable and return its directory.
+
+    Args:
+        tmp_path: The pytest temporary directory.
+
+    Returns:
+        str: Directory containing the fake executable.
+    """
+    directory = tmp_path / "bin"
+    directory.mkdir()
+    script = directory / "topsailai-data"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json\n"
+        "import sys\n"
+        "args = sys.argv[1:]\n"
+        "if args[:2] == ['file', 'list-dirs']:\n"
+        "    folder = args[2]\n"
+        "    if folder == '.':\n"
+        "        print(json.dumps({'.': ['ledger.md', '2026']}))\n"
+        "    else:\n"
+        "        print(json.dumps({folder: ['Error: objectfs: folder does not exist']}))\n"
+        "elif args[:2] == ['file', 'list']:\n"
+        "    print(json.dumps({'folder': '.', 'files': ['ledger.md'], 'total': 1}))\n"
+        "elif args[:2] == ['file', 'read']:\n"
+        "    print('# Ledger')\n"
+        "else:\n"
+        "    sys.exit(2)\n",
+        encoding="utf-8",
+    )
+    os.chmod(script, 0o755)
+    return str(directory)
+
+
+def test_ledger_tree_endpoint_lists_the_configured_object(tmp_path, monkeypatch):
+    """The sidebar tree reads the configured object through the CLI."""
+    monkeypatch.setenv("PATH", _fake_ledger_cli(tmp_path) + os.pathsep + os.environ.get("PATH", ""))
+    instance = Channel(tmp_path, ledger_object="ledger--object")
+    try:
+        status, body = instance.get("/api/ledger/tree?path=.")
+    finally:
+        instance.close()
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["entries"] == [
+        {"name": "2026", "folder": True},
+        {"name": "ledger.md", "folder": False},
+    ]
+
+
+def test_ledger_tree_endpoint_reports_a_missing_folder(tmp_path, monkeypatch):
+    """A missing folder is a 400 with the CLI's reason."""
+    monkeypatch.setenv("PATH", _fake_ledger_cli(tmp_path) + os.pathsep + os.environ.get("PATH", ""))
+    instance = Channel(tmp_path, ledger_object="ledger--object")
+    try:
+        status, body = instance.get("/api/ledger/tree?path=missing")
+    finally:
+        instance.close()
+
+    payload = json.loads(body)
+    assert status == 400
+    assert payload["ok"] is False
+    assert "does not exist" in payload["error"]
+
+
+def test_ledger_file_endpoint_reads_markdown(tmp_path, monkeypatch):
+    """The sidebar reads one Markdown file through the CLI."""
+    monkeypatch.setenv("PATH", _fake_ledger_cli(tmp_path) + os.pathsep + os.environ.get("PATH", ""))
+    instance = Channel(tmp_path, ledger_object="ledger--object")
+    try:
+        status, body = instance.get("/api/ledger/file?path=ledger.md")
+    finally:
+        instance.close()
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["content"] == "# Ledger\n"
+
+
+def test_ledger_endpoints_are_disabled_without_a_configured_object(tmp_path):
+    """An empty ledger object disables the sidebar instead of guessing."""
+    instance = Channel(tmp_path)
+    try:
+        status, body = instance.get("/api/ledger/tree?path=.")
+    finally:
+        instance.close()
+
+    payload = json.loads(body)
+    assert status == 400
+    assert payload["ok"] is False
+
+
+def test_messages_endpoint_forwards_the_after_cursor(channel):
+    """Polling asks the bridge for rows after the newest id."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for("recent", {"ok": True, "messages": []})
+
+    channel.get("/api/messages?after_id=42")
+
+    recent_requests = [
+        request
+        for request in channel.bridge.bridge.requests
+        if request.get("action") == "recent"
+    ]
+    assert recent_requests
+    assert recent_requests[0].get("after_id") == 42
+    assert recent_requests[0].get("persisted") is True
+
+
+def test_messages_endpoint_forwards_the_before_cursor(channel):
+    """Backward history asks the bridge for rows before the oldest id."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for("recent", {"ok": True, "messages": []})
+
+    channel.get("/api/messages?before_id=7")
+
+    recent_requests = [
+        request
+        for request in channel.bridge.bridge.requests
+        if request.get("action") == "recent"
+    ]
+    assert recent_requests
+    assert recent_requests[0].get("before_id") == 7
+
+
+def test_messages_endpoint_refuses_a_non_integer_cursor(channel):
+    """A malformed cursor is a 400, not a silent full list."""
+    status, body = channel.get("/api/messages?after_id=abc")
+
+    payload = json.loads(body)
+    assert status == 400
+    assert payload["ok"] is False

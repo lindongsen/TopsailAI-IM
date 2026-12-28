@@ -39,6 +39,8 @@ SOURCE_IM_WEB = "im_web"
 SOURCE_SCHEDULER = "scheduler"
 SOURCE_HOOK = "hook"
 SOURCE_AGENT = "agent"
+SOURCE_SYSTEM = "system"
+SOURCE_COMMAND = "command"
 SOURCES = frozenset(
     {
         SOURCE_USER_WECHAT,
@@ -46,6 +48,8 @@ SOURCES = frozenset(
         SOURCE_SCHEDULER,
         SOURCE_HOOK,
         SOURCE_AGENT,
+        SOURCE_SYSTEM,
+        SOURCE_COMMAND,
     }
 )
 
@@ -270,6 +274,22 @@ class ImBridge:
         if row_id is None or self._store is None:
             return
         self._store.mark_delivery(row_id, delivery)
+
+    def history(
+        self, limit: int, after_id: int | None = None, before_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Return persisted messages as JSON-ready cursor rows."""
+        if self._store is None or not hasattr(self._store, "history"):
+            return []
+        return [
+            {
+                "id": row.id, "source": row.source, "destination": row.destination,
+                "user_id": row.user_id, "text": row.text, "kind": row.kind,
+                "timestamp_ms": row.timestamp_ms, "direction": row.direction,
+                "delivery": row.delivery,
+            }
+            for row in self._store.history(limit, after_id=after_id, before_id=before_id)
+        ]
 
     async def dispatch(
         self, message: BridgeMessage, require_persistence: bool = False

@@ -133,7 +133,7 @@ registry, the routing decision, and the persistence call. `class ImBridge`
 `dispatch` (`im_bridge/im_bridge.py:263`).
 
 The source vocabulary is closed: `user_wechat`, `im_web`, `scheduler`, `hook`,
-`agent` (`im_bridge/im_bridge.py:37-42`). A message is one `BridgeMessage`
+`agent`, `system`, `command` (`im_bridge/im_bridge.py:37-44`). A message is one `BridgeMessage`
 (`im_bridge/im_bridge.py:99`) carrying `source`, `destination`, `user_id`,
 `text`, `kind`, `timestamp_ms`, `direction`, `delivery`. An endpoint is any
 object with a `name` and a `deliver` coroutine (`im_bridge/im_bridge.py:117`).

@@ -205,7 +205,7 @@ def test_send_media_does_not_consume_the_pending_marker(tmp_path):
 
     sent = []
 
-    async def send_text(user_id, text):
+    async def send_text(user_id, text, source="agent"):
         sent.append((user_id, text))
 
     async def send_media(user_id, media_path, kind, fallback_as_file):

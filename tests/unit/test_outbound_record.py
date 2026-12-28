@@ -221,3 +221,26 @@ def test_outbound_record_is_hidden_from_the_default_read(tmp_path):
     asyncio.run(listener._send_text("user-a", "hello"))
 
     assert listener._state.recent(50) == []
+
+
+def test_send_text_records_the_source_it_was_given(tmp_path):
+    """A caller-supplied source must reach the outbound record, not the default."""
+    adapter = AdapterRecorder()
+    listener = _listener(adapter, str(tmp_path / "connect.enabled"))
+
+    asyncio.run(listener._send_text("user-a", "hello", source="command"))
+
+    meta = listener._state.recent(50, include_outbound=True, include_meta=True)
+    assert meta[0]["source"] == "command"
+
+
+def test_send_system_text_records_the_system_source(tmp_path):
+    """A listener status line must be recorded as system, not as an agent answer."""
+    adapter = AdapterRecorder()
+    listener = _listener(adapter, str(tmp_path / "connect.enabled"))
+
+    asyncio.run(listener._send_system_text("user-a", "working"))
+
+    meta = listener._state.recent(50, include_outbound=True, include_meta=True)
+    assert meta[0]["source"] == "system"
+    assert meta[0]["text"] == "working"

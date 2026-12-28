@@ -79,6 +79,7 @@ the gateway file wins over the default here.
 | `TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES` | int | `50` | How many recent messages the page asks the bridge for, both directions included; clamped to the bridge's own limit of 50 |
 | `TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS` | csv | `localhost,127.0.0.1,::1` | Host names the channel answers to; a request with any other Host header is refused, so a foreign page cannot reach the loopback port through DNS rebinding. An empty value falls back to the loopback names rather than disabling the check |
 | `TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR` | path | `<TOPSAILAI_WEIXIN_MEDIA_DIR or <state>/media>/im-web-uploads` | Directory an uploaded file is written to before the bridge sends it. It must sit inside one of the listener's approved outbound-media roots (`TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS`), or the bridge refuses the send; an empty value derives the default above rather than disabling uploads |
+| `TOPSAILAI_WEIXIN_LEDGER_OBJECT` | string | empty | topsailai-data object id displayed by the im_web ledger browser; empty disables the browser and no deployment-specific object is guessed |
 
 The bridge socket and timeout follow the listener's own settings:
 `TOPSAILAI_WEIXIN_BRIDGE_SOCKET` and `TOPSAILAI_WEIXIN_TIMEOUT_MS`.

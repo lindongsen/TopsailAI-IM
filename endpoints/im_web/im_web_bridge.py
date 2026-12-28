@@ -100,7 +100,7 @@ def status(config):
     return _call(config, {"action": "status"})
 
 
-def recent(config, limit, include_outbound=True, include_meta=True):
+def recent(config, limit, include_outbound=True, include_meta=True, after_id=None, before_id=None):
     """Read the newest messages the bridge has observed.
 
     The page asks for both bounded record buffers so it can show one
@@ -130,6 +130,9 @@ def recent(config, limit, include_outbound=True, include_meta=True):
             "limit": bounded,
             "include_outbound": bool(include_outbound),
             "include_meta": bool(include_meta),
+            "persisted": True,
+            **({"after_id": after_id} if after_id is not None else {}),
+            **({"before_id": before_id} if before_id is not None else {}),
         },
     )
     if not reply.get("ok"):

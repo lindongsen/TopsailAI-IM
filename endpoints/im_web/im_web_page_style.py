@@ -1,0 +1,144 @@
+'''
+Author: DawsonLin
+Email: lin_dongsen@126.com
+Created: 2026-12-28
+Purpose: Hold the self-contained im_web page stylesheet.
+'''
+
+PAGE_STYLE = '''
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+  header {
+    padding: 0.6rem 1rem;
+    border-bottom: 1px solid #8884;
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+  }
+  header h1 { font-size: 1rem; margin: 0; }
+  #state { font-size: 0.8rem; opacity: 0.7; }
+  #messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .message {
+    max-width: min(100%, 52rem);
+    width: fit-content;
+    box-sizing: border-box;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.6rem;
+    background: #8881;
+    word-break: break-word;
+    align-self: flex-start;
+  }
+  .message.user-source { align-self: flex-end; }
+  .message.source-user-wechat { background: #2563eb26; }
+  .message.source-im-web { background: #7c3aed26; }
+  .message.source-agent { background: #04785726; }
+  .message.source-scheduler { background: #b4530926; }
+  .message.source-hook { background: #a21caf26; }
+  .message.undelivered {
+    border: 1px dashed #b91c1c;
+  }
+  .message .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    margin-bottom: 0.3rem;
+    font-size: 0.7rem;
+  }
+  .message .label {
+    padding: 0.08rem 0.35rem;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .message .label-source { color: inherit; background: #8882; }
+  .message .label-destination { color: inherit; background: #8882; }
+  .message .label-kind { color: inherit; background: #8882; }
+  .message .label-secondary { color: inherit; background: #8882; }
+  .message .time { opacity: 0.65; }
+  .message .body > :first-child { margin-top: 0; }
+  .message .body > :last-child { margin-bottom: 0; }
+  .message .body p { margin: 0.4rem 0; }
+  .message .body h1, .message .body h2, .message .body h3,
+  .message .body h4, .message .body h5, .message .body h6 {
+    font-size: 1rem;
+    margin: 0.5rem 0 0.3rem;
+  }
+  .message .body h1 { font-size: 1.2rem; }
+  .message .body h2 { font-size: 1.1rem; }
+  .message .body code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.9em;
+    background: #8882;
+    padding: 0.05rem 0.25rem;
+    border-radius: 0.25rem;
+  }
+  .message .body pre {
+    margin: 0.4rem 0;
+    padding: 0.5rem;
+    overflow-x: auto;
+    background: #8882;
+    border-radius: 0.4rem;
+  }
+  .message .body pre code { background: none; padding: 0; }
+  .message .body blockquote {
+    margin: 0.4rem 0;
+    padding-left: 0.6rem;
+    border-left: 3px solid #8886;
+    opacity: 0.85;
+  }
+  .message .body ul, .message .body ol { margin: 0.4rem 0; padding-left: 1.4rem; }
+  .message .body hr { border: none; border-top: 1px solid #8886; margin: 0.6rem 0; }
+  .message .body a { color: #2563eb; }
+  .empty { opacity: 0.6; font-size: 0.9rem; }
+  form {
+    display: flex;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    border-top: 1px solid #8884;
+  }
+  #media-form { padding-top: 0; border-top: none; }
+  textarea {
+    flex: 1;
+    resize: vertical;
+    min-height: 2.5rem;
+    font: inherit;
+    padding: 0.4rem;
+  }
+  input[type="file"] { flex: 1; font: inherit; }
+  button { font: inherit; padding: 0.4rem 1rem; }
+  #notice { font-size: 0.8rem; padding: 0 1rem 0.5rem; min-height: 1.2rem; }
+
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 32%); }
+  #chat-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  #ledger-panel { border-left: 1px solid #8884; padding: 0.75rem; overflow: auto; }
+  #ledger-panel h2 { font-size: 0.95rem; margin: 0 0 0.5rem; }
+  #ledger-tree button { border: 0; background: transparent; padding: 0.15rem; text-align: left; }
+  .ledger-children { margin-left: 1rem; }
+  #ledger-document { margin-top: 0.75rem; border-top: 1px solid #8884; padding-top: 0.5rem; white-space: pre-wrap; }
+  #send-form { display: block; }
+  #send-form textarea { width: 100%; box-sizing: border-box; min-height: 7rem; resize: vertical; }
+  .composer-actions { display: flex; justify-content: space-between; margin-top: 0.4rem; }
+  .file-picker { padding: 0.4rem 1rem; border: 1px solid #8886; border-radius: 0.25rem; cursor: pointer; }
+  .file-picker input { display: none; }
+  #attachments { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+  .attachment { background: #8882; border-radius: 999px; padding: 0.15rem 0.4rem; }
+  .attachment button, #quote-clear, .quote-action { border: 0; background: transparent; padding: 0.1rem 0.3rem; }
+  #quote-preview { border-left: 3px solid #7c3aed; padding: 0.35rem 0.5rem; margin-bottom: 0.4rem; background: #8881; }
+  .quoted-summary { border-left: 3px solid #8886; padding-left: 0.5rem; opacity: 0.75; margin-bottom: 0.4rem; }
+  .message.source-system { background: #47556926; }
+  .message.source-command { background: #0369a126; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } #ledger-panel { display: none; } }
+'''

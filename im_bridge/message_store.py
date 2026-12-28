@@ -315,6 +315,38 @@ class MessageStore:
             self._log(f"message store read failed: {type(error).__name__}: {error}")
             return []
 
+    def history(
+        self, limit: int = 50, after_id: int | None = None, before_id: int | None = None
+    ) -> list[BridgeMessageRow]:
+        """Return one id-cursor page in chronological order.
+
+        Args:
+            limit (int): Maximum rows to return.
+            after_id (int | None): Select rows newer than this id.
+            before_id (int | None): Select rows older than this id.
+
+        Returns:
+            list[BridgeMessageRow]: Selected rows, oldest first.
+        """
+        if self._session_factory is None:
+            return []
+        try:
+            with self._session_factory() as session:
+                statement = select(BridgeMessageRow)
+                if after_id is not None:
+                    statement = statement.where(BridgeMessageRow.id > after_id).order_by(BridgeMessageRow.id.asc())
+                elif before_id is not None:
+                    statement = statement.where(BridgeMessageRow.id < before_id).order_by(BridgeMessageRow.id.desc())
+                else:
+                    statement = statement.order_by(BridgeMessageRow.id.desc())
+                rows = list(session.execute(statement.limit(limit)).scalars())
+                if after_id is None:
+                    rows.reverse()
+                return rows
+        except Exception as error:
+            self._log(f"message store history read failed: {type(error).__name__}: {error}")
+            return []
+
     def close(self) -> None:
         """Dispose the engine, releasing its connections."""
         if self._engine is not None:

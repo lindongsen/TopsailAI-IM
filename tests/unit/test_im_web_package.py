@@ -233,7 +233,8 @@ def test_im_web_modules_import_under_python_38():
         "import sys; "
         "sys.path.insert(0, sys.argv[1]); "
         "sys.path.insert(0, sys.argv[2]); "
-        "import im_web_config, im_web_bridge, im_web_media, im_web_page, im_web_server; "
+        "import im_web_config, im_web_bridge, im_web_ledger, im_web_media, im_web_page, "
+        "im_web_page_script, im_web_page_style, im_web_server; "
         "print(sys.version.split()[0])"
     )
     result = subprocess.run(
@@ -319,6 +320,11 @@ def test_im_web_env_template_declares_the_channel_keys_with_code_defaults():
     # listener's media directory, so the template declares it empty.
     upload = "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR"
     assert f'{upload}="${{{upload}:-}}"' in template, "missing upload dir declaration"
+
+    # The ledger object has no default either: empty disables the browser, so
+    # the template declares it empty rather than naming one deployment's object.
+    ledger = im_web_config.ENV_LEDGER_OBJECT
+    assert f'{ledger}="${{{ledger}:-}}"' in template, "missing ledger object declaration"
 
 
 def test_listener_env_no_longer_declares_the_im_web_keys():
@@ -545,8 +551,11 @@ def test_makefile_im_web_payload_carries_the_channel_and_its_bridge_client():
     for path in (
         "endpoints/im_web/im_web_config.py",
         "endpoints/im_web/im_web_bridge.py",
+        "endpoints/im_web/im_web_ledger.py",
         "endpoints/im_web/im_web_media.py",
         "endpoints/im_web/im_web_page.py",
+        "endpoints/im_web/im_web_page_script.py",
+        "endpoints/im_web/im_web_page_style.py",
         "endpoints/im_web/im_web_server.py",
     ):
         assert path in channel_payload, f"{path} missing from PAYLOAD_IM_WEB"

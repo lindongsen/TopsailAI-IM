@@ -65,7 +65,9 @@ from im_bridge import (
     DIRECTION_IN,
     DIRECTION_OUT,
     SOURCE_AGENT,
+    SOURCE_COMMAND,
     SOURCE_HOOK,
+    SOURCE_SYSTEM,
     SOURCE_USER_WECHAT,
     BridgeMessage,
     ImBridge,
@@ -198,12 +200,13 @@ class Listener:
         self._bridge_bus.register(AgentEndpoint(self._enqueue_agent_message))
         self._bridge_bus.register(
             UserWechatEndpoint(
-                lambda user_id, text: deliver_or_cache(
+                lambda user_id, text, source=SOURCE_AGENT: deliver_or_cache(
                     self._state,
                     self._send_bridge_text,
                     user_id,
                     text,
                     DIRECTION_WECHAT,
+                    source,
                 )
             )
         )
@@ -229,7 +232,7 @@ class Listener:
         # belongs to an earlier run and must never stop this run's agent.
         self._started_at = time.time()
         self._progress = ProgressReporter(
-            send=self._send_text,
+            send=self._send_system_text,
             log=log,
             enabled=config.progress_enabled,
             receipt_window_s=config.receipt_window_s,
@@ -1042,6 +1045,7 @@ class Listener:
                 message.user_id,
                 reply,
                 DIRECTION_WECHAT,
+                source=SOURCE_COMMAND,
             )
         except Exception as error:
             # A failed reply must not abort the poll loop; the operator simply
@@ -1088,6 +1092,7 @@ class Listener:
                     self._config.blocked_text_reply,
                 ),
                 DIRECTION_WECHAT,
+                source=SOURCE_SYSTEM,
             )
         except Exception as error:
             # A failed rejection reply must not abort the poll loop; the message
@@ -1112,7 +1117,9 @@ class Listener:
         allowed = self._config.allowed_users
         return not allowed or user_id in allowed
 
-    async def _send_text(self, user_id: str, text: str) -> None:
+    async def _send_text(
+        self, user_id: str, text: str, source: str = SOURCE_AGENT
+    ) -> None:
         """Send text to one conversation using its cached context token.
 
         The message is recorded for the recent-message read before the send is
@@ -1126,6 +1133,9 @@ class Listener:
         Args:
             user_id (str): The WeChat user id.
             text (str): The message text.
+            source (str): The provenance of the message. An agent answer keeps
+                the default; a progress line or a command reply names its own
+                source so the record says what produced it.
 
         Raises:
             RuntimeError: When the connect marker closed the WeChat connection,
@@ -1143,7 +1153,7 @@ class Listener:
                 text=text,
                 kind="text",
                 timestamp_ms=_now_ms(),
-                source=SOURCE_AGENT,
+                source=source,
                 destination=SOURCE_USER_WECHAT,
                 delivery=DELIVERY_PENDING,
             )
@@ -1152,17 +1162,36 @@ class Listener:
             await self._adapter.send_text(user_id, context_token, text)
         except Exception:
             self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
-            self._record_outbound(user_id, text, "text", DELIVERY_FAILED)
+            self._record_outbound(
+                user_id, text, "text", DELIVERY_FAILED, source
+            )
             raise
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
-        self._record_outbound(user_id, text, "text")
+        self._record_outbound(user_id, text, "text", source=source)
 
-    async def _send_bridge_text(self, user_id: str, text: str) -> None:
+    async def _send_system_text(self, user_id: str, text: str) -> None:
+        """Send one listener-generated status line as a system message.
+
+        Progress notices report a stage rather than an answer, so they carry
+        the `system` source instead of the agent's. The reporter calls this
+        with the two-argument signature it expects.
+
+        Args:
+            user_id (str): The WeChat user id.
+            text (str): The status text.
+        """
+        await self._send_text(user_id, text, source=SOURCE_SYSTEM)
+
+    async def _send_bridge_text(
+        self, user_id: str, text: str, source: str = SOURCE_AGENT
+    ) -> None:
         """Send text already persisted by the bridge without writing it twice.
 
         Args:
             user_id (str): The WeChat user id.
             text (str): The persisted message text.
+            source (str): The provenance of the message, so a bridge-delivered
+                reply keeps the source it was dispatched with.
 
         Raises:
             RuntimeError: When WeChat delivery is unavailable.
@@ -1179,7 +1208,7 @@ class Listener:
                 text=text,
                 kind="text",
                 timestamp_ms=_now_ms(),
-                source=SOURCE_AGENT,
+                source=source,
                 destination=SOURCE_USER_WECHAT,
                 delivery=DELIVERY_PENDING,
             )
@@ -1327,7 +1356,12 @@ class Listener:
         )
 
     def _record_outbound(
-        self, user_id: str, text: str, kind: str, delivery: str = DELIVERY_SENT
+        self,
+        user_id: str,
+        text: str,
+        kind: str,
+        delivery: str = DELIVERY_SENT,
+        source: str = SOURCE_AGENT,
     ) -> None:
         """Persist one outbound message the listener sent to WeChat.
 
@@ -1340,13 +1374,15 @@ class Listener:
             text (str): The message text.
             kind (str): The message kind.
             delivery (str): The delivery outcome of the WeChat leg.
+            source (str): The provenance of the message, so a progress line or
+                a command reply is not recorded as an agent answer.
         """
         bus = getattr(self, "_bridge_bus", None)
         if bus is None:
             return
         bus.record(
             BridgeMessage(
-                source=SOURCE_AGENT,
+                source=source,
                 text=text,
                 user_id=user_id,
                 kind=kind,

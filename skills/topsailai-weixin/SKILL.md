@@ -46,7 +46,7 @@ A request is `{"action": "<name>", ...}`. A reply is `{"ok": true, ...}` or
 `im_bridge` is the message bus behind the socket actions. A message carries a
 `source` (who produced it) and a `destination` (which endpoint it is addressed
 to). The source vocabulary is closed: `user_wechat`, `im_web`, `scheduler`,
-`hook`, `agent`. The destination is not a fixed list — it is the name of a
+`hook`, `agent`, `system`, `command`. The destination is not a fixed list — it is the name of a
 registered endpoint (`im_bridge/im_bridge.py:204` `resolve`), and several names
 may be given separated by commas, delivered in the named order. An empty
 destination defaults to `agent`; an unregistered name is refused with

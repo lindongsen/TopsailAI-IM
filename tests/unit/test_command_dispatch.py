@@ -825,14 +825,14 @@ def test_injected_message_without_a_source_is_attributed_to_the_hook(tmp_path):
     assert messages[-1]["source"] == "hook"
 
 
-def test_command_reply_is_attributed_to_the_wechat_user(tmp_path):
-    """A handled command must carry the same provenance as a queued message."""
+def test_command_reply_is_attributed_to_the_command_source(tmp_path):
+    """A handled command reply names the command source, not the agent."""
     listener = _listener(tmp_path)
 
     asyncio.run(listener._handle_inbound(_inbound("/list")))
 
-    messages = listener._state.recent(10, include_meta=True)
-    assert messages[-1]["source"] == "user_wechat"
+    messages = listener._state.recent(10, include_outbound=True, include_meta=True)
+    assert messages[-1]["source"] == "command"
 
 
 def test_clearcache_command_uses_the_injected_provider():

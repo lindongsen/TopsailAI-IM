@@ -993,7 +993,24 @@ class BridgeServer:
                 "ok": False,
                 "error": "parameter 'include_meta' must be a boolean",
             }
-
+        persisted = request.get("persisted", False)
+        if not isinstance(persisted, bool):
+            return {
+                "ok": False,
+                "error": "parameter 'persisted' must be a boolean",
+            }
+        after_id = request.get("after_id")
+        before_id = request.get("before_id")
+        for name, value in (("after_id", after_id), ("before_id", before_id)):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+                return {"ok": False, "error": f"parameter '{name}' must be a positive integer"}
+        if after_id is not None and before_id is not None:
+            return {"ok": False, "error": "after_id and before_id are mutually exclusive"}
+        if persisted and self._message_bus is not None:
+            return {
+                "ok": True,
+                "messages": self._message_bus.history(limit, after_id=after_id, before_id=before_id),
+            }
         return {
             "ok": True,
             "messages": self._state.recent(
