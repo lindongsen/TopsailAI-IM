@@ -328,6 +328,15 @@ bridge timeout is capped at 3000 ms so the Hook Point's five second aggregate
 deadline is not consumed. `TOPSAILAI_HOOK_POINTS` is read once at agent
 startup, so a running session must be restarted to pick up the change.
 
+`TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED` (bool, default `1`) turns the whole class
+of tool-call notices off: set it to `0` and the Module returns before it builds
+any notice, so no `operate_task_pool` or `ac` notice is sent. It is on by
+default, which is the behaviour before the switch existed, and only an explicit
+false spelling (`0`, `false`, `no`, `off`) disables it, so a typo cannot silently
+silence the notices. The Module runs inside the agent process, so the value
+reaches it through the listener's environment and a running agent must be
+restarted to pick up a change.
+
 ### Summary WeChat notification
 
 `hooks/weixin_summary_notify.py` is another Hook Point Module bound through

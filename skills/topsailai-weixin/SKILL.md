@@ -70,7 +70,7 @@ whether an agent process may be started.
 | Target | the `to` user id, which must already have a cached context token |
 | Starts an agent | no; it never touches the agent |
 | Handler | `listener/bridge_server.py:271` `_action_send` |
-| Callers | `plugin_weixin/weixin_tool.py:62`, `scripts/weixin_send.py:295`, `hooks/weixin_summary_notify.py:366`, `hooks/weixin_tool_notify.py:742` |
+| Callers | `plugin_weixin/weixin_tool.py:62`, `scripts/weixin_send.py:295`, `hooks/weixin_summary_notify.py:366`, `hooks/weixin_tool_notify.py:774` |
 
 Semantics:
 
