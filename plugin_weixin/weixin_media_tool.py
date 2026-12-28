@@ -39,9 +39,9 @@ def send_media(media_path: str, kind: str) -> str:
 
     Use this to deliver a file the task produced, such as a screenshot, a
     rendered video, or a report. The source must be an absolute path inside a
-    directory approved by the listener. File fallback is always on: voice is
-    converted to MP3 and sent as a file, while image and video retry their
-    unchanged source as a file after an observable native-send failure.
+    directory approved by the listener. Voice is converted to MP3 and sent
+    as a file; image, video, and file are each attempted once and a failure
+    is final.
 
     Only the conversation that is currently waiting can be reached, or the
     configured operator when this turn was started from a channel that never
@@ -99,9 +99,9 @@ TOOLS_INFO = {
                 "waiting WeChat conversation right now, without ending the "
                 "current turn. Use it when the operator should see a file the "
                 "task produced. The path must be absolute and inside an "
-                "approved directory. File fallback is always on: voice becomes "
-                "an MP3 file, and failed native image or video sends retry the "
-                "unchanged source as a file. It reaches the conversation that "
+                "approved directory. Voice becomes an MP3 file; image, video, "
+                "and file are each attempted once and a failure is final. It "
+                "reaches the conversation that "
                 "is currently waiting, or the configured operator when the "
                 "turn was started from another channel such as a cluster "
                 "delivery or a scheduler task."

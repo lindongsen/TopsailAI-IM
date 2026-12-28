@@ -4,11 +4,11 @@ Email: lin_dongsen@126.com
 Created: 2026-12-25
 Purpose: Unit tests for the hint-message classification.
 
-The failed-reply cache must keep only body content. A hint message reports a
-stage, a tool call, a context summary, or a request for input, and replaying it
-after the channel recovers would only re-deliver stale noise. These tests pin
-the classification against the convention the messages already carry: the
-listener status prefixes and stage texts, and the hook notice tags.
+The dormant failed-reply cache must keep only body content. A hint message
+reports a stage, a tool call, a context summary, or a request for input, so it
+is never cached. These tests pin the classification against the convention the
+messages already carry: the listener status prefixes and stage texts, and the
+hook notice tags.
 '''
 
 import pytest

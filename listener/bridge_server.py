@@ -522,13 +522,6 @@ class BridgeServer:
         try:
             await self._channel.deliver(self._send_text, user_id, text)
         except Exception as error:
-            # The claim was taken before the send, so a failed send would drop
-            # the answer: the next hook in the same turn finds no marker and
-            # silently skips. In ai_team mode the Manager and every member share
-            # one marker and one hook, so the first hook to finish claims it and
-            # a transient platform failure there loses the answer for everyone.
-            # Put the conversation back so the next hook can still deliver it.
-            self._channel.restore_pending_target(user_id)
             self._state.set_error(f"reply failed: {type(error).__name__}: {error}")
             return {"ok": False, "error": f"reply failed: {error}", "to": user_id}
 
@@ -552,7 +545,9 @@ class BridgeServer:
         The human explicitly removed every window and rate limit, so there is
         no time bound and no per-turn count. The only suppression is identical
         text from the same agent, which stops one agent from delivering the
-        same answer twice and is not a rate limit.
+        same answer twice and is not a rate limit. The digest is recorded
+        before the send, so a failed attempt is final and a repeated identical
+        call is suppressed as a duplicate rather than retried.
 
         Args:
             request (dict[str, Any]): The decoded request. `text` is the answer
@@ -601,15 +596,18 @@ class BridgeServer:
         if not self._channel.available():
             return self._record_im_web_only(text, user_id, agent_id, digest)
 
+        # Record the digest before the send so a failed attempt is final for
+        # this agent and text: a repeated identical call is treated as a
+        # duplicate rather than a retry.
+        self._remember_agent_digest(agent_id, digest)
         try:
             await self._channel.deliver(self._send_text, user_id, text)
         except Exception as error:
-            # The marker was never consumed, so a failed send needs no restore:
-            # the next agent, and a retry of this one, still find the recipient.
+            # The marker was never consumed, so a failed send needs no restore;
+            # the failure is final and is reported to the caller.
             self._state.set_error(f"reply failed: {type(error).__name__}: {error}")
             return {"ok": False, "error": f"reply failed: {error}", "to": user_id}
 
-        self._remember_agent_digest(agent_id, digest)
         return {"ok": True, "sent": True, "to": user_id, "agent_id": agent_id}
 
     def _record_im_web_only(

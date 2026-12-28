@@ -139,10 +139,8 @@ one word of a space-delimited language, is refused with a status reply. Control
 tokens, confirmation codes, numeric menu choices, single emoji, and
 multi-character text containing digits or punctuation remain deliverable.
 
-The ignored message still retries the failed-reply cache, because it proves the
-conversation is reachable: a reply stranded by a transient send failure is
-delivered instead of waiting for the next real reply attempt. The flush is the
-existing one, so its rules hold, and the ignored message sends no reply of its
+The ignored message never retries a failed outbound send: a reply that failed
+to reach WeChat stays failed, and the ignored message sends no reply of its
 own.
 
 A message whose whole content is a bare shell word is refused the same way. The
@@ -209,9 +207,8 @@ secret, address, or credential can appear in the reply.
 
 ### Clearing the failed-reply cache is a local command
 
-`/clearcache` drops the cached replies that failed to reach the user's WeChat and
-reports how many it dropped. It is a local command, so it runs no subprocess and
-never reaches the agent.
+`/clearcache` clears any cached WeChat replies and reports how many it cleared.
+It is a local command, so it runs no subprocess and never reaches the agent.
 
 Only the WeChat queue is cleared. The im_web queue is a separate delivery
 direction and the web page reads everything at once, so the reply states that the

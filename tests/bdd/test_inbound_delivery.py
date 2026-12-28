@@ -298,7 +298,7 @@ def platform_fails_every_send(harness):
 
 @when('the agent sends the final answer "here is the result"')
 def agent_sends_final_answer(harness):
-    """Call reply_pending while the platform rejects sends, so it is cached."""
+    """Call reply_pending while the platform rejects sends, so it fails."""
     harness.bridge({"action": "reply_pending", "text": "here is the result"})
     assert harness.last_reply["ok"] is False
 
@@ -309,13 +309,12 @@ def platform_accepts_sends(harness):
     harness.fake.send_error = None
 
 
-@then('the cached reply "here is the result" is delivered to the operator')
-def cached_reply_delivered(harness):
-    """Assert the ignored message retried the cache and delivered the reply."""
-    harness.wait_until(
-        lambda: "here is the result" in harness.delivered_texts(),
-        "the cached reply to reach WeChat",
-    )
+@then('the failed reply "here is the result" is not sent again')
+def failed_reply_not_sent_again(harness):
+    """Assert the ignored message did not retry the failed reply."""
+    harness.run(_settle())
+    assert "here is the result" not in harness.delivered_texts()
+    assert harness.sent_texts().count("here is the result") == 1
 
 
 @then("the ignored message starts no agent turn")

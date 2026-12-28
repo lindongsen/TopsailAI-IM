@@ -2,46 +2,34 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-25
-Purpose: Hold replies that a transient send failure would otherwise lose.
+Purpose: Hold duplicate-send claims and the dormant failed-reply cache.
 
-The WeChat platform intermittently fails a reply with `prepare failed`. The
-bridge already reports that failure to the caller, but the message itself was
-dropped: the hook exits, the turn ends, and the operator never sees the answer.
-The failure is transient, so the answer is still worth sending once the channel
-answers again.
+A failed outbound WeChat send is final: the caller receives the failure and the
+text is not cached, queued, flushed, or replayed by a later message. The
+historical cache structures remain for compatibility and `/clearcache`, but no
+live path flushes them.
 
-This cache is a bounded FIFO of (user id, text) pairs. A failed reply is
-appended; the oldest entry is dropped when the bound is exceeded, because the
-newest answer is the one the operator is actually waiting for. Delivery is
-oldest first: the next reply attempt retries the cache before sending its own
-text, so a newer answer can never overtake an older one. A send failure stops
-the flush, because the channel is down; an entry whose conversation has no
+The cache is a bounded FIFO of (user id, text) pairs. The oldest entry is
+dropped when the bound is exceeded, and an entry whose conversation has no
 context token is kept and skipped rather than blocking every other
 conversation.
 
-A reply that is delivered by a retry must not be delivered a second time. The
-flush removes an entry once its text is delivered, and a reply whose text was
-already cached is not sent again after the flush carried it.
-
-Two further duplicate paths exist because the bridge serves one asyncio task per
+Two duplicate paths exist because the bridge serves one asyncio task per
 connection and the listener shares the same cache:
 
-- a retry that arrives after the flush already carried the text sees an empty
-  cache, so the cache keeps a bounded record of recently flushed texts for a
-  short window and refuses to send one again;
+- a text a flush delivered inside the dedupe window is refused, so the same
+  text is not sent again;
 - a reply that arrives while a flush is sending the same text, or two callers
   that send the same text at once, would both pass the cache check. A text is
   therefore claimed before it is sent and released afterwards, so a second
   caller sees it in flight and does not send it.
 
 The window bounds the flushed record so it cannot grow without limit; zero
-disables the record and restores the post-flush duplicate.
+disables the record.
 
-The cache is in memory only, deliberately. A reply is a transport retry buffer,
-not durable state: a restart after the channel recovered would replay an answer
-whose conversation has already moved on, and the pending-reply marker and the
-per-agent digest suppression already cover the same-turn retry. Bounded memory
-plus that rule keeps a restart from producing duplicate or stale answers.
+The cache is in memory only, deliberately. It is not durable state: a restart
+drops it on purpose, and the pending-reply marker plus the per-agent digest
+suppression cover the same-turn duplicate.
 '''
 
 import time
@@ -50,24 +38,22 @@ from collections import OrderedDict, deque
 from hint_messages import is_hint_message
 
 DEFAULT_MAX_ENTRIES = 100
-# Seconds a failed reply stays cached before it is dropped as stale. A reply is
-# a transport retry buffer: an answer older than a day belongs to a conversation
-# that has moved on, so replaying it would only deliver stale text. The default
-# is 24 hours; a non-positive value falls back to the default so the cache can
-# never keep entries forever.
+# Seconds a cached reply stays before it is dropped as stale. A failed outbound
+# send is final and is not resent; the cache is dormant. The default is 24
+# hours; a non-positive value falls back to the default so the cache can never
+# keep entries forever.
 DEFAULT_TTL_S = 86400.0
-# Seconds during which a text delivered by a flush is not sent again. The
-# default covers a retry that arrives minutes after the flush carried the text;
-# zero disables the record.
+# Seconds during which a text delivered by a flush is not sent again. Zero
+# disables the record.
 DEFAULT_DEDUPE_WINDOW_S = 300.0
 # Bound of the flushed record, so a burst of distinct texts inside one window
 # cannot grow it without limit. The oldest entry is dropped beyond it.
 MAX_FLUSHED_RECORDS = 200
 
-# Delivery directions. A failed reply is kept in the queue of the direction it
-# was being delivered to, so a failure on one direction never evicts, replays,
-# or dedupes a message of another. `wechat` is a message sent to the user's
-# WeChat; `web` is a message sent to the WeChat web page.
+# Delivery directions. Each direction owns its own dormant cache and dedupe
+# record, so a failure on one direction never evicts, replays, or dedupes a
+# message of another. `wechat` is a message sent to the user's WeChat; `web` is
+# a message sent to the WeChat web page.
 DIRECTION_WECHAT = "wechat"
 DIRECTION_WEB = "web"
 DELIVERY_DIRECTIONS = (DIRECTION_WECHAT, DIRECTION_WEB)
@@ -106,10 +92,8 @@ class ReplyCache:
         self._entries: deque = deque()
         self._dropped = 0
         self._expired = 0
-        # One flush at a time. Both the bridge and the listener retry cached
-        # replies after a successful send, and they share one cache, so the
-        # guard belongs here: two overlapping flushes would deliver the same
-        # entry twice.
+        # One flush at a time. The flush is dormant, but the guard remains so
+        # two overlapping flushes could never deliver the same entry twice.
         self._flushing = False
         self._dedupe_window_s = (
             dedupe_window_s if dedupe_window_s >= 0 else DEFAULT_DEDUPE_WINDOW_S
@@ -124,15 +108,13 @@ class ReplyCache:
         self._flushed: OrderedDict = OrderedDict()
 
     def add(self, user_id: str, text: str, source: str = "agent") -> int:
-        """Append one failed reply, dropping the oldest entry when full.
+        """Append one entry to the dormant cache, dropping the oldest when full.
 
-        An identical (user id, text) pair already cached is not queued twice:
-        the same failed message reported twice is one message to resend.
+        An identical (user id, text) pair already cached is not queued twice.
 
         A hint or notification message is not cached at all: a status line, a
         tool-call notice, a summary notice, or an input-needed notice reports a
-        stage rather than an answer, and replaying it after the channel recovers
-        would only re-deliver stale noise. Only body content is kept.
+        stage rather than an answer. Only body content is kept.
 
         Entries older than the configured TTL are dropped first, so a stale
         reply can never occupy a slot the new one needs.
@@ -166,10 +148,9 @@ class ReplyCache:
         return dropped
 
     def note_delivered(self, user_id: str, text: str) -> bool:
-        """Drop a cached entry whose text was just delivered by a retry.
+        """Drop a cached entry whose text was just delivered.
 
-        A retry of the same reply proves the channel works and carries the same
-        text, so leaving the entry cached would make the flush send it a second
+        Leaving the entry cached would make a later flush send it a second
         time.
 
         Args:
@@ -192,11 +173,9 @@ class ReplyCache:
     def clear(self) -> int:
         """Drop every cached reply and report how many were dropped.
 
-        The operator asks for this when the cached replies are no longer worth
-        resending: the conversation has moved on, or the channel has been down
-        long enough that the queued answers are stale. The cleanup is logged
-        with the count and never the text, because the cached text is the
-        operator's own conversation.
+        The operator asks for this when the dormant cache holds entries that
+        are no longer useful. The cleanup is logged with the count and never
+        the text, because the cached text is the operator's own conversation.
 
         The flushed record and the in-flight claims are kept: they stop a
         duplicate send, and clearing the queue does not make a text that was
@@ -219,7 +198,7 @@ class ReplyCache:
         same time. A text is claimed before the send and released afterwards,
         so the second caller sees it in flight and does not send it again. A
         text a flush delivered inside the dedupe window is refused too, because
-        the retry that arrives after the flush would otherwise send it twice.
+        the text that arrives after the flush would otherwise be sent twice.
 
         Args:
             user_id (str): The WeChat user the reply is addressed to.
@@ -400,20 +379,18 @@ class ReplyCache:
         """Report whether a flush is currently running.
 
         Returns:
-            bool: True while one caller is retrying cached replies.
+            bool: True while one caller is flushing cached replies.
         """
         return self._flushing
 
 
 class ReplyCacheSet:
-    """One failed-reply cache per delivery direction.
+    """One dormant failed-reply cache per delivery direction.
 
     A message that fails to reach the user's WeChat and a message that fails to
     reach the WeChat web are two delivery directions, so each owns its queue:
-    its own bound, its own dedupe record, and its own flush. A failure on one
-    direction therefore never evicts, replays, or dedupes a message of the
-    other, and a channel that is down cannot hold back the queue of a channel
-    that is up.
+    its own bound and its own dedupe record. A failure on one direction
+    therefore never evicts, replays, or dedupes a message of the other.
     """
 
     def __init__(
@@ -525,18 +502,18 @@ class ReplyCacheSet:
 
 
 async def flush_pending_replies(cache, send, has_token) -> int:
-    """Retry cached replies in order until one fails or the cache is empty.
+    """Flush cached replies in order until one fails or the cache is empty.
 
     Delivery is oldest first. An entry whose conversation has no context token
     cannot be reached, so it is kept and skipped rather than blocking every
     other conversation. A send failure stops the flush: the channel is down, so
     the remaining entries stay in order for the next attempt.
 
-    The flush is skipped while another flush is running, because the bridge and
-    the listener both trigger one and they share one cache. Each entry is
-    claimed before it is sent, so a reply that arrives while the flush is
-    sending the same text cannot send it a second time, and a delivered entry
-    is recorded as flushed so a retry that arrives afterwards is suppressed.
+    The flush is skipped while another flush is running. Each entry is claimed
+    before it is sent, so a reply that arrives while the flush is sending the
+    same text cannot send it a second time, and a delivered entry is recorded
+    as flushed so a later duplicate is suppressed. No live path calls this
+    function; a failed outbound send is final.
 
     Each entry carries the provenance it had when it failed, so the retry
     records the same source instead of the default.
@@ -589,36 +566,26 @@ async def deliver_or_cache(
     source: str = "agent",
     reachable=None,
 ) -> None:
-    """Send one reply, caching it on failure and retrying the cache first.
+    """Send one reply once and report any failure without scheduling a retry.
 
-    A failed send is kept in the bounded cache instead of being lost, so a
-    later attempt can still deliver it. The next reply attempt is the recovery
-    trigger: the cached replies are retried first, oldest first, so a newer
-    answer can never overtake an older one.
+    The historical function name remains for caller compatibility. A claim
+    still suppresses simultaneous duplicate sends, but a completed failure is
+    final: the text is not cached, queued, flushed, or replayed by a later
+    message. Any stale matching cache entry is removed only after a successful
+    direct send; this cleanup never initiates delivery.
 
-    The queue belongs to the delivery direction: a reply sent to the user's
-    WeChat retries and caches only the WeChat queue, and a message sent to the
-    WeChat web retries and caches only the web queue. A failure on one direction
-    therefore never evicts, replays, or dedupes a message of the other.
-
-    A reply whose text is already cached is not sent a second time when the
-    flush has just delivered it: the retry already carried that text. The same
-    claim covers a reply that arrives while a flush is sending the same text and
-    two callers that send the same text at once, so only one of them sends it.
-
-    The source is carried into the send and into the cache entry, so a reply
-    that fails and is retried later records the provenance it originally had.
+    The source is carried into the send, so the outbound record keeps the
+    provenance the reply originally had.
 
     Args:
-        state (ListenerState): Shared state holding the caches and the context
-            tokens.
+        state (ListenerState): Shared state holding duplicate-send claims.
         send: Coroutine that sends one text to one user; raises on failure.
-        user_id (str): The WeChat user the reply was addressed to.
+        user_id (str): The WeChat user the reply is addressed to.
         text (str): The reply text.
         direction (str): The delivery direction whose queue this send belongs
             to; one of `DELIVERY_DIRECTIONS`.
         source (str): The provenance of the reply, recorded on the outbound
-            message and kept with a cached entry.
+            message.
         reachable (callable, optional): Predicate taking a user id and
             reporting whether that conversation can be reached now. A channel
             whose transport needs a per-conversation token supplies its own
@@ -626,24 +593,16 @@ async def deliver_or_cache(
             to the built-in direction test.
 
     Raises:
-        Exception: The send failure, re-raised so the caller still reports it.
+        Exception: The send failure, unchanged, so the caller still reports it.
     """
     cache = state.reply_cache(direction)
-    await flush_pending_replies(
-        cache,
-        send,
-        reachable or _reachable(state, direction),
-    )
     if not cache.claim(user_id, text):
         return
     try:
         await send(user_id, text, source=source)
-    except Exception:
-        state.cache_failed_reply(user_id, text, direction, source)
+    finally:
         cache.release(user_id, text)
-        raise
     state.note_reply_delivered(user_id, text, direction)
-    cache.release(user_id, text)
 
 
 def _reachable(state, direction: str):

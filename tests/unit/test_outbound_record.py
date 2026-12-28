@@ -194,24 +194,31 @@ def test_send_media_records_the_message_as_failed_when_the_send_fails(tmp_path):
     assert meta[0]["delivery"] == "failed"
 
 
-def test_send_media_fallback_records_one_message_not_two(tmp_path):
-    """A native failure that falls back to a file is one message, not two."""
+def test_send_media_failure_records_one_failed_message_without_fallback(tmp_path):
+    """A native failure is recorded once as failed and never retried as a file."""
     adapter = AdapterRecorder(fail=True)
     listener = _listener(adapter, str(tmp_path / "connect.enabled"))
 
     async def send_image_then_file(user_id, context_token, media_path):
-        """Fail the native image send, then accept the file fallback."""
+        """Fail the native image send; a file fallback must never run."""
         adapter.calls.append(("image", user_id, context_token, media_path))
         raise RuntimeError("native image failed")
 
     adapter.send_image = send_image_then_file
     adapter.fail = False
 
-    asyncio.run(listener._send_media("user-a", "/media/a.jpg", "image", True))
+    try:
+        asyncio.run(listener._send_media("user-a", "/media/a.jpg", "image", True))
+    except RuntimeError as error:
+        assert str(error) == "native image failed"
+    else:
+        raise AssertionError("native image failure was not raised")
 
-    assert [call[0] for call in adapter.calls] == ["image", "file"]
+    assert [call[0] for call in adapter.calls] == ["image"]
     messages = _outbound(listener)
     assert [message["text"] for message in messages] == ["[image message]"]
+    meta = listener._state.recent(50, include_outbound=True, include_meta=True)
+    assert meta[0]["delivery"] == "failed"
 
 
 def test_outbound_record_is_hidden_from_the_default_read(tmp_path):

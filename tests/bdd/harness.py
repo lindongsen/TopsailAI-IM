@@ -224,7 +224,7 @@ class FakeIlink:
         self.sent = []
         # Only the sends the server accepted. `sent` records every attempt,
         # including the ones answered with a configured failure, so a scenario
-        # that proves a retry delivered a cached reply must read this list.
+        # that proves a failed send was not retried must read both lists.
         self.delivered = []
         self.polls = 0
         self.inbox = []
@@ -662,8 +662,8 @@ class Harness:
         """Return the texts the fake server accepted, in send order.
 
         `sent_texts` includes attempts the server answered with a configured
-        failure, so a scenario that proves a retry delivered a cached reply
-        must read this list instead.
+        failure, so a scenario that proves a failed send was not retried must
+        read both lists.
 
         Returns:
             list: The text of each accepted message.
