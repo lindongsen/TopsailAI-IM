@@ -8,13 +8,17 @@ The page is one self-contained document with no external asset: the channel has
 no login and no build step, so a page that fetched a script or a stylesheet from
 another origin would add a dependency and a leak for nothing.
 
-The page carries no user identity. It shows the conversation with the sides
-reversed from WeChat: a message received from WeChat sits on the right and a
-message sent to it sits on the left, plus
-one text box that sends a message back and one file row that sends an image,
-video, or file. It never names a user id, because the channel has no user
-concept: the recipient is the single configured operator, resolved by the
-server.
+The page carries no user identity. A message whose source belongs to the user
+(`user_wechat` or `im_web`) sits on the right and every other source sits on
+the left, and the bubble background colour names the source while the small
+labels stay neutral. The page also carries one text box that sends a message
+back and one file row that sends an image, video, or file. It never names a
+user id, because the channel has no user concept: the recipient is the single
+configured operator, resolved by the server.
+
+A new message scrolls the view only when the reader is already at the bottom;
+otherwise the scroll position stays where the reader left it and a hint offers
+to jump to the newest message.
 
 Text is written with `textContent`, never `innerHTML`, so a message body cannot
 inject markup into the page. The Markdown renderer keeps that property: it
@@ -60,13 +64,21 @@ PAGE_HTML = """<!DOCTYPE html>
     gap: 0.5rem;
   }
   .message {
-    width: min(100%, 52rem);
+    max-width: min(100%, 52rem);
+    width: fit-content;
     box-sizing: border-box;
     padding: 0.5rem 0.75rem;
     border-radius: 0.6rem;
     background: #8881;
     word-break: break-word;
+    align-self: flex-start;
   }
+  .message.user-source { align-self: flex-end; }
+  .message.source-user-wechat { background: #2563eb26; }
+  .message.source-im-web { background: #7c3aed26; }
+  .message.source-agent { background: #04785726; }
+  .message.source-scheduler { background: #b4530926; }
+  .message.source-hook { background: #a21caf26; }
   .message.undelivered {
     border: 1px dashed #b91c1c;
   }
@@ -83,9 +95,9 @@ PAGE_HTML = """<!DOCTYPE html>
     border-radius: 999px;
     font-weight: 600;
   }
-  .message .label-source { color: #fff; background: #2563eb; }
-  .message .label-destination { color: #fff; background: #047857; }
-  .message .label-kind { color: #fff; background: #a21caf; }
+  .message .label-source { color: inherit; background: #8882; }
+  .message .label-destination { color: inherit; background: #8882; }
+  .message .label-kind { color: inherit; background: #8882; }
   .message .label-secondary { color: inherit; background: #8882; }
   .message .time { opacity: 0.65; }
   .message .body > :first-child { margin-top: 0; }
@@ -148,6 +160,7 @@ PAGE_HTML = """<!DOCTYPE html>
   <span id="state">connecting…</span>
 </header>
 <div id="messages"><p class="empty">No messages yet.</p></div>
+<button type="button" id="scroll-hint" hidden>New messages below</button>
 <form id="send-form">
   <textarea id="text" placeholder="Type a message; Enter sends, Shift+Enter adds a newline" rows="2"></textarea>
   <button type="submit">Send</button>
@@ -169,6 +182,17 @@ PAGE_HTML = """<!DOCTYPE html>
   var mediaForm = document.getElementById("media-form");
   var fileBox = document.getElementById("file");
   var lastKey = "";
+  var hintBox = document.getElementById("scroll-hint");
+  // A message whose source belongs to the user sits on the right, and the
+  // bubble background colour names the source instead of the small label text.
+  var USER_SOURCES = { user_wechat: true, im_web: true };
+  var SOURCE_CLASSES = {
+    user_wechat: "source-user-wechat",
+    im_web: "source-im-web",
+    agent: "source-agent",
+    scheduler: "source-scheduler",
+    hook: "source-hook"
+  };
 
   // <markdown-parser>
   // The parser is a pure function: it turns one message body into a node tree
@@ -480,16 +504,29 @@ PAGE_HTML = """<!DOCTYPE html>
     return date.toLocaleString();
   }
 
+  function isAtBottom() {
+    return messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 32;
+  }
+
+  function scrollToBottom() {
+    messagesBox.scrollTop = messagesBox.scrollHeight;
+    hintBox.hidden = true;
+  }
+
   function render(messages) {
     var key = JSON.stringify(messages);
     if (key === lastKey) { return; }
+    var first = lastKey === "";
     lastKey = key;
+    var follow = first || isAtBottom();
+    var previousTop = messagesBox.scrollTop;
     messagesBox.textContent = "";
     if (!messages.length) {
       var empty = document.createElement("p");
       empty.className = "empty";
       empty.textContent = "No messages yet.";
       messagesBox.appendChild(empty);
+      hintBox.hidden = true;
       return;
     }
     messages.forEach(function (message) {
@@ -497,6 +534,9 @@ PAGE_HTML = """<!DOCTYPE html>
       var item = document.createElement("div");
       item.className = "message";
       if (failed) { item.className += " undelivered"; }
+      var sourceClass = SOURCE_CLASSES[message.source];
+      if (sourceClass) { item.className += " " + sourceClass; }
+      if (USER_SOURCES[message.source]) { item.className += " user-source"; }
       var meta = document.createElement("span");
       meta.className = "meta";
       function appendLabel(name, value, className) {
@@ -525,7 +565,12 @@ PAGE_HTML = """<!DOCTYPE html>
       item.appendChild(body);
       messagesBox.appendChild(item);
     });
-    messagesBox.scrollTop = messagesBox.scrollHeight;
+    if (follow) {
+      scrollToBottom();
+      return;
+    }
+    messagesBox.scrollTop = previousTop;
+    hintBox.hidden = false;
   }
 
   function refresh() {
@@ -618,6 +663,14 @@ PAGE_HTML = """<!DOCTYPE html>
         });
     }
     next();
+  });
+
+  hintBox.addEventListener("click", function () {
+    scrollToBottom();
+  });
+
+  messagesBox.addEventListener("scroll", function () {
+    if (isAtBottom()) { hintBox.hidden = true; }
   });
 
   refresh();
