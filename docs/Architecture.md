@@ -297,12 +297,16 @@ It uses five existing bridge actions and adds none: `status`
 
 The page polls `api/messages` every 2 s (`endpoints/im_web/im_web_page.py:601`,
 `endpoints/im_web/im_web_page.py:512`), which reads the listener's in-memory
-recent buffer through `recent` with `include_outbound` and `include_meta`. It
-has **no database and no cache of its own**: it never imports the message
-store, never reads the listener's state files, and never owns the bot token.
-Because it is a reader rather than a delivery channel, a stopped web process
-means nothing "fails to send" — the listener keeps working and the page simply
-shows nothing until it is started again.
+recent buffer through `recent` with `include_outbound` and `include_meta`. That
+buffer is the listener's own bounded deque of 200 messages per direction
+(`listener/state.py:30`), and the bridge caps one read at 50
+(`listener/bridge_server.py:943`), which is also the channel's default
+(`endpoints/im_web/im_web_config.py:33`). It has **no database and no cache of
+its own**: it never imports the message store, never reads the listener's state
+files, and never owns the bot token. Because it is a reader rather than a
+delivery channel, a stopped web process means nothing "fails to send" — the
+listener keeps working and the page simply shows nothing until it is started
+again.
 
 A message typed on the page goes through `POST /api/send`
 (`endpoints/im_web/im_web_server.py:351`), which injects it into the listener's
@@ -349,9 +353,9 @@ These are helpers inside the listener process, not separate components:
 | `listener/chat_format.py` | one formatting vocabulary for replies | `listener/chat_format.py:4` |
 | `listener/config.py` | the listener's configuration boundary | `listener/config.py:147` |
 
-`listener/pipe_writer.py` (`listener/pipe_writer.py:168`) is referenced only by
-its unit test today; delivery to the agent goes through the CLI, not through
-this module.
+`listener/pipe_writer.py` (`listener/pipe_writer.py:168`) is imported only by
+tests today; delivery to the agent goes through the CLI, not through this
+module.
 
 ## The inbound path
 
@@ -508,8 +512,7 @@ of the listener: it is launched through the CLI, which reparents it.
 - **The reply cache is not durable state.** It is in memory only; a restart
   drops it on purpose, because a reply is a transport retry buffer rather than
   a record.
-- **`listener/pipe_writer.py` is not on the live path.** Only its unit test
-  imports it.
+- **`listener/pipe_writer.py` is not on the live path.** Only tests import it.
 - **`reply_pending` has no live caller today.** The action exists and is
   tested, but the final-answer hook uses `reply_agent` instead.
 - **The `web` reply-cache direction has no live caller today.** The direction
