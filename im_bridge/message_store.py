@@ -27,7 +27,18 @@ block a message: the failure is logged and the caller continues.
 import os
 import time
 
-from sqlalchemy import BigInteger, Integer, String, Text, create_engine, delete, func, select
+from sqlalchemy import (
+    BigInteger,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    delete,
+    func,
+    inspect,
+    select,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from im_bridge import (
@@ -47,6 +58,16 @@ DEFAULT_STORE_FILENAME = "messages.db"
 
 MS_PER_DAY = 24 * 60 * 60 * 1000
 
+# Columns added after the table first shipped. `create_all` creates a missing
+# table but never alters an existing one, so an older database would keep the
+# old shape and every write would fail on the unknown column. Each entry is a
+# portable `ALTER TABLE ... ADD COLUMN` that runs only when the column is
+# absent, so the same code migrates SQLite and PostgreSQL without a dialect
+# branch and without touching a database that is already current.
+ADDED_COLUMNS = (
+    ("session_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
+)
+
 
 class Base(DeclarativeBase):
     """Declarative base of the message store."""
@@ -57,7 +78,9 @@ class BridgeMessageRow(Base):
 
     The columns make provenance and destination unambiguous: `source` names the
     endpoint that produced the message, `destination` the endpoint it was
-    addressed to, and `delivery` the outcome of the delivery.
+    addressed to, and `delivery` the outcome of the delivery. `session_id` names
+    the agent session the message belongs to, and is empty in single-session
+    mode, where one shared agent serves every conversation.
     """
 
     __tablename__ = "bridge_messages"
@@ -74,6 +97,9 @@ class BridgeMessageRow(Base):
     direction: Mapped[str] = mapped_column(String(8), nullable=False, default=DIRECTION_IN)
     delivery: Mapped[str] = mapped_column(String(16), nullable=False, default=DELIVERY_SENT)
     created_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    session_id: Mapped[str] = mapped_column(
+        String(128), nullable=False, default="", server_default=""
+    )
 
 
 def default_store_url(state_dir: str) -> str:
@@ -148,6 +174,7 @@ class MessageStore:
                 connect_args["check_same_thread"] = False
             self._engine = create_engine(self._url, connect_args=connect_args)
             Base.metadata.create_all(self._engine)
+            self._migrate_columns()
             self._session_factory = sessionmaker(bind=self._engine, expire_on_commit=False)
         except Exception as error:
             self._engine = None
@@ -168,6 +195,30 @@ class MessageStore:
         directory = os.path.dirname(os.path.abspath(path))
         if directory:
             os.makedirs(directory, exist_ok=True)
+
+    def _migrate_columns(self) -> None:
+        """Add the columns a database created by an older build is missing.
+
+        `create_all` creates a missing table but never alters an existing one,
+        so a database written before `session_id` existed would keep the old
+        shape and every insert would fail on the unknown column. Each entry of
+        `ADDED_COLUMNS` is added only when the column is absent, using a plain
+        `ALTER TABLE ... ADD COLUMN` that both SQLite and PostgreSQL accept.
+        """
+        inspector = inspect(self._engine)
+        if not inspector.has_table(BridgeMessageRow.__tablename__):
+            return
+        existing = {column["name"] for column in inspector.get_columns(BridgeMessageRow.__tablename__)}
+        for name, definition in ADDED_COLUMNS:
+            if name in existing:
+                continue
+            try:
+                with self._engine.begin() as connection:
+                    connection.execute(
+                        text(f"ALTER TABLE {BridgeMessageRow.__tablename__} ADD COLUMN {name} {definition}")
+                    )
+            except Exception as error:
+                self._log(f"message store migration failed for {name}: {type(error).__name__}: {error}")
 
     @property
     def available(self) -> bool:
@@ -219,6 +270,7 @@ class MessageStore:
                     direction=message.direction,
                     delivery=message.delivery,
                     created_at_ms=moment,
+                    session_id=message.session_id,
                 )
                 session.add(row)
                 session.commit()
@@ -316,7 +368,11 @@ class MessageStore:
             return []
 
     def history(
-        self, limit: int = 50, after_id: int | None = None, before_id: int | None = None
+        self,
+        limit: int = 50,
+        after_id: int | None = None,
+        before_id: int | None = None,
+        session_id: str | None = None,
     ) -> list[BridgeMessageRow]:
         """Return one id-cursor page in chronological order.
 
@@ -324,6 +380,8 @@ class MessageStore:
             limit (int): Maximum rows to return.
             after_id (int | None): Select rows newer than this id.
             before_id (int | None): Select rows older than this id.
+            session_id (str | None): Optional session filter; a non-empty value
+                restricts the page to the rows that belong to that session.
 
         Returns:
             list[BridgeMessageRow]: Selected rows, oldest first.
@@ -333,6 +391,8 @@ class MessageStore:
         try:
             with self._session_factory() as session:
                 statement = select(BridgeMessageRow)
+                if session_id:
+                    statement = statement.where(BridgeMessageRow.session_id == session_id)
                 if after_id is not None:
                     statement = statement.where(BridgeMessageRow.id > after_id).order_by(BridgeMessageRow.id.asc())
                 elif before_id is not None:

@@ -106,6 +106,12 @@ class BridgeMessage:
     The record makes provenance and destination unambiguous: `source` names the
     endpoint that produced the message, `destination` names the endpoint the
     message is addressed to, and `delivery` names the outcome of the delivery.
+
+    `session_id` names the agent session the message belongs to. It is optional
+    and empty by default, which is the single-session mode every existing caller
+    uses: one shared agent serves every conversation. In multi-user mode the
+    listener records one session per user and stamps it here, so a record, a
+    queue entry and a reply can all be attributed to the session that owns them.
     """
 
     source: str
@@ -116,6 +122,7 @@ class BridgeMessage:
     destination: str = DESTINATION_AGENT
     direction: str = DIRECTION_IN
     delivery: str = DELIVERY_SENT
+    session_id: str = ""
 
 
 class Endpoint(Protocol):
@@ -276,9 +283,28 @@ class ImBridge:
         self._store.mark_delivery(row_id, delivery)
 
     def history(
-        self, limit: int, after_id: int | None = None, before_id: int | None = None
+        self,
+        limit: int,
+        after_id: int | None = None,
+        before_id: int | None = None,
+        session_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Return persisted messages as JSON-ready cursor rows."""
+        """Return persisted messages as JSON-ready cursor rows.
+
+        `session_id` is an optional filter: when it is a non-empty string only
+        the rows that belong to that session are returned, so a reader can show
+        one session's conversation. A caller that omits it keeps the whole
+        history, which is the global view.
+
+        Args:
+            limit (int): Maximum rows to return.
+            after_id (int | None): Select rows newer than this id.
+            before_id (int | None): Select rows older than this id.
+            session_id (str | None): Optional session filter.
+
+        Returns:
+            list[dict[str, Any]]: The selected rows, oldest first.
+        """
         if self._store is None or not hasattr(self._store, "history"):
             return []
         return [
@@ -286,9 +312,14 @@ class ImBridge:
                 "id": row.id, "source": row.source, "destination": row.destination,
                 "user_id": row.user_id, "text": row.text, "kind": row.kind,
                 "timestamp_ms": row.timestamp_ms, "direction": row.direction,
-                "delivery": row.delivery,
+                "delivery": row.delivery, "session_id": row.session_id,
             }
-            for row in self._store.history(limit, after_id=after_id, before_id=before_id)
+            for row in self._store.history(
+                limit,
+                after_id=after_id,
+                before_id=before_id,
+                session_id=session_id,
+            )
         ]
 
     async def dispatch(
