@@ -193,13 +193,15 @@ def test_send_media_does_not_consume_the_pending_marker(tmp_path):
 
     import bridge_server
     import state
+    import weixin_channel_state
+    import weixin_channel_policy
 
     root = tmp_path / "approved"
     root.mkdir()
     media = root / "photo.jpg"
     media.write_bytes(b"jpeg")
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
 
@@ -217,6 +219,7 @@ def test_send_media_does_not_consume_the_pending_marker(tmp_path):
         send_text,
         send_media=send_media,
         outbound_media_dirs=(str(root),),
+        channel_policy=weixin_channel_policy.WeixinChannelPolicy(shared),
     )
 
     async def scenario():

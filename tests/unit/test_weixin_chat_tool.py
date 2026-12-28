@@ -214,9 +214,11 @@ def test_reply_does_not_consume_the_pending_marker(tmp_path):
 
     import bridge_server
     import state
+    import weixin_channel_state
+    import weixin_channel_policy
 
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
 
@@ -225,7 +227,12 @@ def test_reply_does_not_consume_the_pending_marker(tmp_path):
     async def send_text(user_id, text):
         sent.append((user_id, text))
 
-    server = bridge_server.BridgeServer(socket_path, shared, send_text)
+    server = bridge_server.BridgeServer(
+        socket_path,
+        shared,
+        send_text,
+        channel_policy=weixin_channel_policy.WeixinChannelPolicy(shared),
+    )
 
     async def scenario():
         await server.start()
@@ -249,6 +256,6 @@ def test_reply_does_not_consume_the_pending_marker(tmp_path):
     assert reply["to"] == "user-a"
     # The interim answer carries the reply marker so the operator can tell it
     # from the final answer, which arrives unprefixed when the turn ends.
-    assert sent == [("user-a", f"{bridge_server.REPLY_PREFIX}interim answer")]
+    assert sent == [("user-a", f"{weixin_channel_policy.REPLY_PREFIX}interim answer")]
     # The marker survives, so the final answer still reaches the same person.
     assert shared.peek_pending_reply() == "user-a"

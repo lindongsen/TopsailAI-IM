@@ -16,6 +16,7 @@ import config as listener_config
 import weixin_listener
 from rotating_log import RotatingLog
 from state import ListenerState
+import weixin_channel_state
 from weixin_listener import Listener
 
 
@@ -179,7 +180,7 @@ def _bare_listener(tmp_path, adapter, **overrides) -> Listener:
     listener._config = resolved
     listener._log = log
     listener._adapter = adapter
-    listener._state = ListenerState()
+    listener._state = weixin_channel_state.WeixinChannelState()
     listener._state.remember_context("user-a", "ctx-a")
     return listener
 

@@ -18,6 +18,8 @@ import bridge_server
 import pytest
 import state
 import im_bridge
+import weixin_channel_state
+import weixin_channel_policy
 
 
 class Recorder:
@@ -68,10 +70,17 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+def _weixin_policy(shared, operator_user=""):
+    """Build the WeChat channel policy for one test server."""
+    return weixin_channel_policy.WeixinChannelPolicy(shared, operator_user)
+
+
 def test_socket_is_private(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -86,9 +95,11 @@ def test_socket_is_private(tmp_path):
 
 def test_status_reports_login_state(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.set_logged_in("bot-1")
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -105,9 +116,11 @@ def test_status_reports_login_state(tmp_path):
 
 def test_send_requires_context_token(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -126,10 +139,12 @@ def test_send_requires_context_token(tmp_path):
 
 def test_send_uses_cached_token(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -147,9 +162,11 @@ def test_send_uses_cached_token(tmp_path):
 
 def test_send_failure_is_reported(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder(fail=True))
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(fail=True), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -168,9 +185,11 @@ def test_send_failure_is_reported(tmp_path):
 
 def test_send_rejects_empty_text(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -188,9 +207,11 @@ def test_send_rejects_empty_text(tmp_path):
 
 def test_recent_returns_messages(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.add_recent(state.RecentMessage("user-a", "hi", "text", 1))
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -208,8 +229,10 @@ def test_recent_returns_messages(tmp_path):
 
 def test_recent_rejects_bad_limit(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -225,8 +248,10 @@ def test_recent_rejects_bad_limit(tmp_path):
 
 def test_unknown_action_is_rejected(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -242,8 +267,10 @@ def test_unknown_action_is_rejected(tmp_path):
 
 def test_invalid_json_is_rejected(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -267,9 +294,13 @@ def test_invalid_json_is_rejected(tmp_path):
 
 def test_stale_socket_is_replaced(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
-    first = bridge_server.BridgeServer(socket_path, shared, Recorder())
-    second = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    first = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
+    second = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await first.start()
@@ -288,8 +319,10 @@ def test_regular_file_at_socket_path_is_not_deleted(tmp_path):
     with open(socket_path, "w", encoding="utf-8") as handle:
         handle.write("keep me")
 
-    shared = state.ListenerState()
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     with pytest.raises(OSError):
         _run(server.start())
@@ -301,9 +334,13 @@ def test_regular_file_at_socket_path_is_not_deleted(tmp_path):
 
 def test_live_socket_is_not_stolen(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
-    first = bridge_server.BridgeServer(socket_path, shared, Recorder())
-    second = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    first = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
+    second = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await first.start()
@@ -320,8 +357,10 @@ def test_live_socket_is_not_stolen(tmp_path):
 
 def test_socket_is_live_detects_dead_socket(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -335,11 +374,13 @@ def test_socket_is_live_detects_dead_socket(tmp_path):
 
 def test_reply_pending_sends_to_waiting_user(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -359,11 +400,13 @@ def test_reply_pending_sends_to_waiting_user(tmp_path):
 
 def test_reply_pending_consumes_marker_once(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -387,10 +430,12 @@ def test_reply_pending_consumes_marker_once(tmp_path):
 
 def test_reply_pending_without_marker_sends_nothing(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -409,9 +454,11 @@ def test_reply_pending_without_marker_sends_nothing(tmp_path):
 
 def test_reply_pending_rejects_empty_text(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.mark_pending_reply("user-a")
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -430,11 +477,13 @@ def test_reply_pending_rejects_empty_text(tmp_path):
 
 def test_notify_pending_sends_without_consuming_marker(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -459,10 +508,12 @@ def test_notify_pending_sends_without_consuming_marker(tmp_path):
 
 def test_notify_pending_without_marker_sends_nothing(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -482,9 +533,11 @@ def test_notify_pending_without_marker_sends_nothing(tmp_path):
 
 def test_notify_pending_rejects_empty_text(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.mark_pending_reply("user-a")
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -503,9 +556,11 @@ def test_notify_pending_rejects_empty_text(tmp_path):
 
 def test_notify_pending_rejects_oversized_text(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.mark_pending_reply("user-a")
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -524,10 +579,12 @@ def test_notify_pending_rejects_oversized_text(tmp_path):
 
 def test_notify_pending_reports_transport_failure(tmp_path):
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder(fail=True))
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(fail=True), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -551,11 +608,13 @@ def test_reply_now_sends_without_consuming_marker(tmp_path):
     would leave the final answer with nowhere to go.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -576,7 +635,7 @@ def test_reply_now_sends_without_consuming_marker(tmp_path):
     assert interim["to"] == "user-a"
     assert answer["sent"] is True
     assert recorder.calls == [
-        ("user-a", f"{bridge_server.REPLY_PREFIX}still working"),
+        ("user-a", f"{weixin_channel_policy.REPLY_PREFIX}still working"),
         ("user-a", "the answer"),
     ]
 
@@ -588,11 +647,13 @@ def test_reply_now_prefixes_the_interim_answer(tmp_path):
     tell a mid-turn answer from the result that ends the turn.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -615,11 +676,13 @@ def test_notify_pending_is_not_prefixed(tmp_path):
     would make one message claim to be two different kinds of update.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -633,7 +696,7 @@ def test_notify_pending_is_not_prefixed(tmp_path):
     reply = _run(scenario())
     assert reply["sent"] is True
     assert recorder.calls == [("user-a", "waiting")]
-    assert bridge_server.REPLY_PREFIX not in recorder.calls[0][1]
+    assert weixin_channel_policy.REPLY_PREFIX not in recorder.calls[0][1]
 
 
 def test_reply_now_measures_the_limit_before_prefixing(tmp_path):
@@ -643,11 +706,13 @@ def test_reply_now_measures_the_limit_before_prefixing(tmp_path):
     message over the boundary.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
     text = "x" * bridge_server.MAX_TEXT_CHARS
 
     async def scenario():
@@ -659,16 +724,18 @@ def test_reply_now_measures_the_limit_before_prefixing(tmp_path):
 
     reply = _run(scenario())
     assert reply["sent"] is True
-    assert recorder.calls == [("user-a", f"{bridge_server.REPLY_PREFIX}{text}")]
+    assert recorder.calls == [("user-a", f"{weixin_channel_policy.REPLY_PREFIX}{text}")]
 
 
 def test_reply_now_without_marker_sends_nothing(tmp_path):
     """A turn WeChat did not start must not message anyone."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -689,9 +756,11 @@ def test_reply_now_without_marker_sends_nothing(tmp_path):
 def test_reply_now_rejects_empty_text(tmp_path):
     """Empty text must be refused and must not consume the marker."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.mark_pending_reply("user-a")
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -709,10 +778,12 @@ def test_reply_now_rejects_empty_text(tmp_path):
 def test_reply_now_reports_transport_failure(tmp_path):
     """A transport failure must be reported and must keep the marker."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder(fail=True))
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(fail=True), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -732,7 +803,7 @@ def test_reply_now_reports_transport_failure(tmp_path):
 def test_reply_now_accepts_persisted_message_when_wechat_delivery_fails(tmp_path):
     """A WeChat prepare failure must not undo im_bridge acceptance."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.mark_pending_reply("user-a")
     sender = Recorder(fail=True)
     store = RecordingStore()
@@ -740,7 +811,11 @@ def test_reply_now_accepts_persisted_message_when_wechat_delivery_fails(tmp_path
     bus = im_bridge.ImBridge(log=logs.append, store=store)
     bus.register(im_bridge_endpoint("user_wechat", sender))
     server = bridge_server.BridgeServer(
-        socket_path, shared, sender, message_bus=bus
+        socket_path,
+        shared,
+        sender,
+        message_bus=bus,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -771,13 +846,17 @@ def test_reply_now_accepts_persisted_message_when_wechat_delivery_fails(tmp_path
 def test_reply_now_refuses_delivery_when_im_bridge_persistence_fails(tmp_path):
     """A failed local write must remain an error and must prevent delivery."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.mark_pending_reply("user-a")
     sender = Recorder()
     bus = im_bridge.ImBridge(store=RecordingStore(fail=True))
     bus.register(im_bridge_endpoint("user_wechat", sender))
     server = bridge_server.BridgeServer(
-        socket_path, shared, sender, message_bus=bus
+        socket_path,
+        shared,
+        sender,
+        message_bus=bus,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -825,8 +904,10 @@ async def _request_raw(socket_path: str, raw: bytes) -> dict:
 def test_oversized_request_reports_the_documented_error(tmp_path):
     """A body beyond the limit must be refused, not leak a reader exception."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -870,10 +951,14 @@ class SourceRecorder:
 def test_inject_inbound_forwards_to_the_listener_intake(tmp_path):
     """The bridge must hand the message to the listener, not queue it itself."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     intake = InjectRecorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_inbound=intake
+        socket_path,
+        shared,
+        Recorder(),
+        inject_inbound=intake,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -903,10 +988,14 @@ def test_inject_inbound_forwards_to_the_listener_intake(tmp_path):
 def test_inject_inbound_defaults_the_kind_to_text(tmp_path):
     """A caller that omits the kind must still produce a usable message."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     intake = InjectRecorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_inbound=intake
+        socket_path,
+        shared,
+        Recorder(),
+        inject_inbound=intake,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -931,10 +1020,14 @@ def test_inject_inbound_defaults_the_kind_to_text(tmp_path):
 def test_inject_inbound_forwards_a_named_source_to_the_intake(tmp_path):
     """A caller that names its endpoint must have that source reach the intake."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     intake = SourceRecorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_inbound=intake
+        socket_path,
+        shared,
+        Recorder(),
+        inject_inbound=intake,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -962,10 +1055,14 @@ def test_inject_inbound_forwards_a_named_source_to_the_intake(tmp_path):
 def test_inject_inbound_refuses_an_unknown_source(tmp_path):
     """A source outside the vocabulary must be refused before the intake runs."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     intake = SourceRecorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_inbound=intake
+        socket_path,
+        shared,
+        Recorder(),
+        inject_inbound=intake,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -992,10 +1089,14 @@ def test_inject_inbound_refuses_an_unknown_source(tmp_path):
 def test_inject_inbound_refuses_an_empty_user_id(tmp_path):
     """An unattributed message must be refused before it reaches the intake."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     intake = InjectRecorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_inbound=intake
+        socket_path,
+        shared,
+        Recorder(),
+        inject_inbound=intake,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -1017,10 +1118,14 @@ def test_inject_inbound_refuses_an_empty_user_id(tmp_path):
 def test_inject_inbound_refuses_an_empty_text(tmp_path):
     """An empty message would cost a full agent turn for nothing."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     intake = InjectRecorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_inbound=intake
+        socket_path,
+        shared,
+        Recorder(),
+        inject_inbound=intake,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -1042,10 +1147,14 @@ def test_inject_inbound_refuses_an_empty_text(tmp_path):
 def test_inject_inbound_refuses_oversized_text(tmp_path):
     """The documented limit applies to injected text as well as sent text."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     intake = InjectRecorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_inbound=intake
+        socket_path,
+        shared,
+        Recorder(),
+        inject_inbound=intake,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -1071,10 +1180,14 @@ def test_inject_inbound_refuses_oversized_text(tmp_path):
 def test_inject_inbound_reports_a_listener_failure(tmp_path):
     """A failing intake must be reported, not silently swallowed."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     intake = InjectRecorder(fail=True)
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_inbound=intake
+        socket_path,
+        shared,
+        Recorder(),
+        inject_inbound=intake,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -1100,8 +1213,10 @@ def test_inject_inbound_reports_a_listener_failure(tmp_path):
 def test_inject_inbound_is_refused_without_a_listener(tmp_path):
     """A server built without an intake must say so instead of pretending."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1131,11 +1246,14 @@ def test_reply_now_falls_back_to_the_configured_operator(tmp_path):
     refused on every such turn.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("operator-a", "ctx-1")
     recorder = Recorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, recorder, operator_user="operator-a"
+        socket_path,
+        shared,
+        recorder,
+        channel_policy=_weixin_policy(shared, "operator-a"),
     )
 
     async def scenario():
@@ -1152,7 +1270,7 @@ def test_reply_now_falls_back_to_the_configured_operator(tmp_path):
     assert reply["sent"] is True
     assert reply["to"] == "operator-a"
     assert recorder.calls == [
-        ("operator-a", f"{bridge_server.REPLY_PREFIX}still working")
+        ("operator-a", f"{weixin_channel_policy.REPLY_PREFIX}still working")
     ]
 
 
@@ -1163,13 +1281,16 @@ def test_reply_now_prefers_the_waiting_conversation_over_the_operator(tmp_path):
     is present the conversation that produced it owns the answer.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.remember_context("operator-a", "ctx-2")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, recorder, operator_user="operator-a"
+        socket_path,
+        shared,
+        recorder,
+        channel_policy=_weixin_policy(shared, "operator-a"),
     )
 
     async def scenario():
@@ -1184,7 +1305,7 @@ def test_reply_now_prefers_the_waiting_conversation_over_the_operator(tmp_path):
     reply = _run(scenario())
     assert reply["sent"] is True
     assert reply["to"] == "user-a"
-    assert recorder.calls == [("user-a", f"{bridge_server.REPLY_PREFIX}still working")]
+    assert recorder.calls == [("user-a", f"{weixin_channel_policy.REPLY_PREFIX}still working")]
     assert shared.peek_pending_reply() == "user-a"
 
 
@@ -1196,10 +1317,12 @@ def test_reply_now_without_operator_still_refuses(tmp_path):
     bot would be a guess, and the bridge must never guess a recipient.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1225,10 +1348,13 @@ def test_reply_now_fallback_still_requires_a_context_token(tmp_path):
     than attempt a send that cannot succeed.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     recorder = Recorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, recorder, operator_user="operator-a"
+        socket_path,
+        shared,
+        recorder,
+        channel_policy=_weixin_policy(shared, "operator-a"),
     )
 
     async def scenario():
@@ -1255,11 +1381,14 @@ def test_notify_pending_does_not_fall_back_to_the_operator(tmp_path):
     limited to the mid-turn reply.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("operator-a", "ctx-1")
     recorder = Recorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, recorder, operator_user="operator-a"
+        socket_path,
+        shared,
+        recorder,
+        channel_policy=_weixin_policy(shared, "operator-a"),
     )
 
     async def scenario():
@@ -1285,11 +1414,14 @@ def test_reply_pending_does_not_fall_back_to_the_operator(tmp_path):
     would deliver a final answer to the operator for work he never started.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("operator-a", "ctx-1")
     recorder = Recorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, recorder, operator_user="operator-a"
+        socket_path,
+        shared,
+        recorder,
+        channel_policy=_weixin_policy(shared, "operator-a"),
     )
 
     async def scenario():
@@ -1315,11 +1447,14 @@ def test_send_action_is_unaffected_by_the_operator_fallback(tmp_path):
     must keep working exactly as before.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, recorder, operator_user="operator-a"
+        socket_path,
+        shared,
+        recorder,
+        channel_policy=_weixin_policy(shared, "operator-a"),
     )
 
     async def scenario():
@@ -1346,11 +1481,13 @@ def test_reply_pending_restores_marker_when_the_send_fails(tmp_path):
     same turn finds nothing and the answer is silently dropped.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder(fail=True)
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1375,11 +1512,13 @@ def test_a_failed_hook_does_not_starve_the_next_hook(tmp_path):
     "skipped: no pending weixin reply". The answer never reached the operator.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     failing = Recorder(fail=True)
-    server = bridge_server.BridgeServer(socket_path, shared, failing)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, failing, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1396,7 +1535,9 @@ def test_a_failed_hook_does_not_starve_the_next_hook(tmp_path):
 
     # The listener keeps running; the next hook reaches the same state object.
     succeeding = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, succeeding)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, succeeding, channel_policy=_weixin_policy(shared)
+    )
 
     async def second_scenario():
         await server.start()
@@ -1426,11 +1567,13 @@ def test_two_successful_hooks_deliver_exactly_one_message(tmp_path):
     finds nothing pending. Restoring on failure must not weaken this.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1460,11 +1603,13 @@ def test_reply_agent_delivers_for_every_agent_in_one_turn(tmp_path):
     must not consume the marker, so both agents deliver.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1497,11 +1642,13 @@ def test_reply_agent_keeps_the_marker_for_the_next_agent(tmp_path):
     present after a delivery, so a later agent finds a recipient.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1525,11 +1672,13 @@ def test_reply_agent_suppresses_an_identical_repeat_from_one_agent(tmp_path):
     different text from the same agent, still delivers.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1568,11 +1717,13 @@ def test_reply_agent_allows_a_new_answer_from_the_same_agent(tmp_path):
     this the second turn of a long-lived manager would go silent.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1606,11 +1757,11 @@ def test_reply_agent_falls_back_to_the_configured_operator(tmp_path):
     bridge may address without a marker.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("operator", "ctx-1")
     recorder = Recorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, recorder, operator_user="operator"
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared, "operator")
     )
 
     async def scenario():
@@ -1636,10 +1787,12 @@ def test_reply_agent_without_marker_or_operator_sends_nothing(tmp_path):
     the bridge must never guess a recipient.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1661,11 +1814,13 @@ def test_reply_agent_without_marker_or_operator_sends_nothing(tmp_path):
 def test_reply_agent_requires_an_agent_id(tmp_path):
     """The sender identity is mandatory, so delivery cannot be anonymous."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder()
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1689,11 +1844,13 @@ def test_reply_agent_reports_a_transport_failure_without_losing_the_marker(tmp_p
     attempt still finds the conversation.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = Recorder(fail=True)
-    server = bridge_server.BridgeServer(socket_path, shared, recorder)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1718,11 +1875,13 @@ def test_reply_agent_does_not_record_a_failed_delivery_as_sent(tmp_path):
     repeat and silently drop the answer.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     failing = Recorder(fail=True)
-    server = bridge_server.BridgeServer(socket_path, shared, failing)
+    server = bridge_server.BridgeServer(
+        socket_path, shared, failing, channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1737,7 +1896,9 @@ def test_reply_agent_does_not_record_a_failed_delivery_as_sent(tmp_path):
     _run(scenario())
 
     succeeding = Recorder()
-    retry_server = bridge_server.BridgeServer(socket_path, shared, succeeding)
+    retry_server = bridge_server.BridgeServer(
+        socket_path, shared, succeeding, channel_policy=_weixin_policy(shared)
+    )
 
     async def retry():
         await retry_server.start()
@@ -1772,10 +1933,14 @@ class BtwRecorder:
 def test_inject_btw_forwards_to_the_listener_callback(tmp_path):
     """The bridge must hand the message to the listener, not queue it itself."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_btw=btw
+        socket_path,
+        shared,
+        Recorder(),
+        inject_btw=btw,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -1801,10 +1966,14 @@ def test_inject_btw_forwards_session_id_to_callback(tmp_path):
     automatically, without relying on the manual exclude list.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_btw=btw
+        socket_path,
+        shared,
+        Recorder(),
+        inject_btw=btw,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -1831,10 +2000,14 @@ def test_inject_btw_forwards_session_id_to_callback(tmp_path):
 def test_inject_btw_forwards_none_when_no_session_id(tmp_path):
     """When the request carries no session_id, the callback gets None."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_btw=btw
+        socket_path,
+        shared,
+        Recorder(),
+        inject_btw=btw,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -1855,10 +2028,14 @@ def test_inject_btw_forwards_none_when_no_session_id(tmp_path):
 def test_inject_btw_refuses_an_empty_text(tmp_path):
     """An empty message would cost a full agent turn for nothing."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_btw=btw
+        socket_path,
+        shared,
+        Recorder(),
+        inject_btw=btw,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -1880,10 +2057,14 @@ def test_inject_btw_refuses_an_empty_text(tmp_path):
 def test_inject_btw_refuses_oversized_text(tmp_path):
     """The documented limit applies to injected text as well as sent text."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder()
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_btw=btw
+        socket_path,
+        shared,
+        Recorder(),
+        inject_btw=btw,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -1908,10 +2089,14 @@ def test_inject_btw_refuses_oversized_text(tmp_path):
 def test_inject_btw_reports_a_listener_failure(tmp_path):
     """A failing callback must be reported, not silently swallowed."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder(fail=True)
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_btw=btw
+        socket_path,
+        shared,
+        Recorder(),
+        inject_btw=btw,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -1933,8 +2118,10 @@ def test_inject_btw_reports_a_listener_failure(tmp_path):
 def test_inject_btw_is_refused_without_a_listener(tmp_path):
     """A server built without a callback must say so instead of pretending."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -1954,10 +2141,14 @@ def test_inject_btw_is_refused_without_a_listener(tmp_path):
 def test_inject_btw_reports_a_refusal_when_no_agent_is_live(tmp_path):
     """A refusal is a valid outcome, not a failure: the agent simply is not running."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder(result=False)
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(), inject_btw=btw
+        socket_path,
+        shared,
+        Recorder(),
+        inject_btw=btw,
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -1980,7 +2171,7 @@ def test_inject_btw_reports_a_refusal_when_no_agent_is_live(tmp_path):
 def test_inject_btw_refuses_an_excluded_session_id(tmp_path):
     """A request whose session_id is excluded must be refused, not delivered."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder()
     server = bridge_server.BridgeServer(
         socket_path,
@@ -1988,6 +2179,7 @@ def test_inject_btw_refuses_an_excluded_session_id(tmp_path):
         Recorder(),
         inject_btw=btw,
         exclude_session_ids=("wa-b5d54f750878",),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2013,7 +2205,7 @@ def test_inject_btw_refuses_an_excluded_session_id(tmp_path):
 def test_inject_btw_delivers_a_non_excluded_session_id(tmp_path):
     """A request whose session_id is not excluded must be delivered."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder()
     server = bridge_server.BridgeServer(
         socket_path,
@@ -2021,6 +2213,7 @@ def test_inject_btw_delivers_a_non_excluded_session_id(tmp_path):
         Recorder(),
         inject_btw=btw,
         exclude_session_ids=("wa-b5d54f750878",),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2046,7 +2239,7 @@ def test_inject_btw_delivers_a_non_excluded_session_id(tmp_path):
 def test_inject_btw_delivers_a_request_without_session_id(tmp_path):
     """A request without session_id is never filtered, keeping backward compatibility."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder()
     server = bridge_server.BridgeServer(
         socket_path,
@@ -2054,6 +2247,7 @@ def test_inject_btw_delivers_a_request_without_session_id(tmp_path):
         Recorder(),
         inject_btw=btw,
         exclude_session_ids=("wa-b5d54f750878",),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2078,7 +2272,7 @@ def test_inject_btw_refuses_an_excluded_session(tmp_path):
     request, and the listener callback is never invoked.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder()
     server = bridge_server.BridgeServer(
         socket_path,
@@ -2086,6 +2280,7 @@ def test_inject_btw_refuses_an_excluded_session(tmp_path):
         Recorder(),
         inject_btw=btw,
         exclude_session_ids=("wa-self", "wa-other"),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2111,7 +2306,7 @@ def test_inject_btw_refuses_an_excluded_session(tmp_path):
 def test_inject_btw_delivers_for_a_session_not_in_the_exclusion_list(tmp_path):
     """The filter must not become a blanket refusal for every producer."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder()
     server = bridge_server.BridgeServer(
         socket_path,
@@ -2119,6 +2314,7 @@ def test_inject_btw_delivers_for_a_session_not_in_the_exclusion_list(tmp_path):
         Recorder(),
         inject_btw=btw,
         exclude_session_ids=("wa-self",),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2148,7 +2344,7 @@ def test_inject_btw_without_a_session_id_is_never_filtered(tmp_path):
     the filter only applies when the field is present and matches.
     """
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder()
     server = bridge_server.BridgeServer(
         socket_path,
@@ -2156,6 +2352,7 @@ def test_inject_btw_without_a_session_id_is_never_filtered(tmp_path):
         Recorder(),
         inject_btw=btw,
         exclude_session_ids=("wa-self",),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2177,7 +2374,7 @@ def test_inject_btw_without_a_session_id_is_never_filtered(tmp_path):
 def test_inject_btw_ignores_a_non_string_session_id(tmp_path):
     """A malformed session_id must not crash the filter or block delivery."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     btw = BtwRecorder()
     server = bridge_server.BridgeServer(
         socket_path,
@@ -2185,6 +2382,7 @@ def test_inject_btw_ignores_a_non_string_session_id(tmp_path):
         Recorder(),
         inject_btw=btw,
         exclude_session_ids=("wa-self",),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2228,7 +2426,7 @@ def test_send_media_accepts_an_allowlisted_file(tmp_path):
     media = root / "photo.jpg"
     media.write_bytes(b"jpeg")
     socket_path = str(tmp_path / "bridge-media.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = MediaRecorder()
     server = bridge_server.BridgeServer(
@@ -2237,6 +2435,7 @@ def test_send_media_accepts_an_allowlisted_file(tmp_path):
         Recorder(),
         send_media=recorder,
         outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2266,7 +2465,7 @@ def test_send_media_rejects_path_escape_before_callback(tmp_path):
     outside = tmp_path / "private.jpg"
     outside.write_bytes(b"private")
     socket_path = str(tmp_path / "bridge-escape.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = MediaRecorder()
     server = bridge_server.BridgeServer(
@@ -2275,6 +2474,7 @@ def test_send_media_rejects_path_escape_before_callback(tmp_path):
         Recorder(),
         send_media=recorder,
         outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2308,10 +2508,11 @@ def test_send_media_rejects_symlink_escape(tmp_path):
     link.symlink_to(outside)
     server = bridge_server.BridgeServer(
         str(tmp_path / "unused.sock"),
-        state.ListenerState(),
+        weixin_channel_state.WeixinChannelState(),
         Recorder(),
         send_media=MediaRecorder(),
         outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(weixin_channel_state.WeixinChannelState()),
     )
     with pytest.raises(ValueError, match="outside"):
         server._validate_media_path(str(link), "image")
@@ -2329,12 +2530,13 @@ def test_send_media_rejects_kind_extension_and_size(tmp_path):
     large.write_bytes(b"12345")
     server = bridge_server.BridgeServer(
         str(tmp_path / "unused.sock"),
-        state.ListenerState(),
+        weixin_channel_state.WeixinChannelState(),
         Recorder(),
         send_media=MediaRecorder(),
         outbound_media_dirs=(str(root),),
         media_max_bytes=4,
         video_max_bytes=4,
+        channel_policy=_weixin_policy(weixin_channel_state.WeixinChannelState()),
     )
     with pytest.raises(ValueError, match="must use one of"):
         server._validate_media_path(str(wrong), "image")
@@ -2354,10 +2556,11 @@ def test_send_media_requires_context_token(tmp_path):
     recorder = MediaRecorder()
     server = bridge_server.BridgeServer(
         socket_path,
-        state.ListenerState(),
+        weixin_channel_state.WeixinChannelState(),
         Recorder(),
         send_media=recorder,
         outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(weixin_channel_state.WeixinChannelState()),
     )
 
     async def scenario():
@@ -2387,7 +2590,7 @@ def test_send_media_voice_defaults_to_file_fallback(tmp_path):
     root.mkdir()
     media = root / "message.ogg"
     media.write_bytes(b"original-audio")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = MediaRecorder()
     server = bridge_server.BridgeServer(
@@ -2396,6 +2599,7 @@ def test_send_media_voice_defaults_to_file_fallback(tmp_path):
         Recorder(),
         send_media=recorder,
         outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
     )
 
     reply = _run(
@@ -2416,7 +2620,7 @@ def test_send_media_voice_defaults_to_file_fallback(tmp_path):
 
 def test_send_media_voice_rejects_disabled_file_fallback(tmp_path):
     """Disabling fallback refuses native voice before path access or upload."""
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = MediaRecorder()
     server = bridge_server.BridgeServer(
@@ -2425,6 +2629,7 @@ def test_send_media_voice_rejects_disabled_file_fallback(tmp_path):
         Recorder(),
         send_media=recorder,
         outbound_media_dirs=(str(tmp_path),),
+        channel_policy=_weixin_policy(shared),
     )
 
     reply = _run(
@@ -2450,7 +2655,7 @@ def test_send_media_now_sends_to_the_waiting_conversation(tmp_path):
     media = root / "photo.jpg"
     media.write_bytes(b"jpeg")
     socket_path = str(tmp_path / "bridge-media-now.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = MediaRecorder()
@@ -2460,6 +2665,7 @@ def test_send_media_now_sends_to_the_waiting_conversation(tmp_path):
         Recorder(),
         send_media=recorder,
         outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2490,7 +2696,7 @@ def test_send_media_now_falls_back_to_the_configured_operator(tmp_path):
     media = root / "photo.jpg"
     media.write_bytes(b"jpeg")
     socket_path = str(tmp_path / "bridge-media-operator.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("operator-a", "ctx-1")
     recorder = MediaRecorder()
     server = bridge_server.BridgeServer(
@@ -2499,7 +2705,7 @@ def test_send_media_now_falls_back_to_the_configured_operator(tmp_path):
         Recorder(),
         send_media=recorder,
         outbound_media_dirs=(str(root),),
-        operator_user="operator-a",
+        channel_policy=_weixin_policy(shared, "operator-a"),
     )
 
     async def scenario():
@@ -2528,7 +2734,7 @@ def test_send_media_now_prefers_the_waiting_conversation_over_the_operator(tmp_p
     media = root / "photo.jpg"
     media.write_bytes(b"jpeg")
     socket_path = str(tmp_path / "bridge-media-prefer.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.remember_context("operator-a", "ctx-2")
     shared.mark_pending_reply("user-a")
@@ -2539,7 +2745,7 @@ def test_send_media_now_prefers_the_waiting_conversation_over_the_operator(tmp_p
         Recorder(),
         send_media=recorder,
         outbound_media_dirs=(str(root),),
-        operator_user="operator-a",
+        channel_policy=_weixin_policy(shared, "operator-a"),
     )
 
     async def scenario():
@@ -2570,7 +2776,7 @@ def test_send_media_now_without_operator_refuses(tmp_path):
     media = root / "photo.jpg"
     media.write_bytes(b"jpeg")
     socket_path = str(tmp_path / "bridge-media-refuse.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = MediaRecorder()
     server = bridge_server.BridgeServer(
@@ -2579,6 +2785,7 @@ def test_send_media_now_without_operator_refuses(tmp_path):
         Recorder(),
         send_media=recorder,
         outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2611,7 +2818,7 @@ def test_send_media_now_fallback_still_requires_a_context_token(tmp_path):
     media = root / "photo.jpg"
     media.write_bytes(b"jpeg")
     socket_path = str(tmp_path / "bridge-media-token.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     recorder = MediaRecorder()
     server = bridge_server.BridgeServer(
         socket_path,
@@ -2619,7 +2826,7 @@ def test_send_media_now_fallback_still_requires_a_context_token(tmp_path):
         Recorder(),
         send_media=recorder,
         outbound_media_dirs=(str(root),),
-        operator_user="operator-a",
+        channel_policy=_weixin_policy(shared, "operator-a"),
     )
 
     async def scenario():
@@ -2652,7 +2859,7 @@ def test_send_media_now_rejects_path_escape_before_callback(tmp_path):
     outside = tmp_path / "private.jpg"
     outside.write_bytes(b"private")
     socket_path = str(tmp_path / "bridge-media-escape.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = MediaRecorder()
@@ -2662,6 +2869,7 @@ def test_send_media_now_rejects_path_escape_before_callback(tmp_path):
         Recorder(),
         send_media=recorder,
         outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2690,7 +2898,7 @@ def test_send_media_now_rejects_invalid_kind_and_disabled_voice_fallback(tmp_pat
     root.mkdir()
     media = root / "message.ogg"
     media.write_bytes(b"audio")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     recorder = MediaRecorder()
@@ -2700,6 +2908,7 @@ def test_send_media_now_rejects_invalid_kind_and_disabled_voice_fallback(tmp_pat
         Recorder(),
         send_media=recorder,
         outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
     )
 
     bad_kind = _run(
@@ -2731,7 +2940,7 @@ def test_send_media_now_reports_transport_failure(tmp_path):
     media = root / "photo.jpg"
     media.write_bytes(b"jpeg")
     socket_path = str(tmp_path / "bridge-media-fail.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     server = bridge_server.BridgeServer(
@@ -2740,6 +2949,7 @@ def test_send_media_now_reports_transport_failure(tmp_path):
         Recorder(),
         send_media=MediaRecorder(fail=True),
         outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
     )
 
     async def scenario():
@@ -2769,7 +2979,7 @@ def test_send_media_now_without_media_transport_is_an_error(tmp_path):
     root.mkdir()
     media = root / "photo.jpg"
     media.write_bytes(b"jpeg")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
     server = bridge_server.BridgeServer(
@@ -2777,6 +2987,7 @@ def test_send_media_now_without_media_transport_is_an_error(tmp_path):
         shared,
         Recorder(),
         outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
     )
 
     reply = _run(
@@ -2791,10 +3002,12 @@ def test_send_media_now_without_media_transport_is_an_error(tmp_path):
 def test_recent_include_outbound_returns_both_directions(tmp_path):
     """The opt-in read must merge the outbound half and label each message."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.add_recent(state.RecentMessage("user-a", "hi", "text", 1))
     shared.add_outbound(state.RecentMessage("user-a", "hello", "text", 2))
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -2829,8 +3042,10 @@ def test_recent_include_outbound_returns_both_directions(tmp_path):
 def test_recent_rejects_a_non_boolean_include_outbound(tmp_path):
     """A malformed flag must be refused, not read as truthy."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -2850,7 +3065,7 @@ def test_recent_rejects_a_non_boolean_include_outbound(tmp_path):
 def test_recent_include_meta_adds_the_provenance_labels(tmp_path):
     """The second opt-in must add source, destination and delivery labels."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
+    shared = weixin_channel_state.WeixinChannelState()
     shared.add_recent(state.RecentMessage("user-a", "hi", "text", 1))
     shared.add_outbound(
         state.RecentMessage(
@@ -2863,7 +3078,9 @@ def test_recent_include_meta_adds_the_provenance_labels(tmp_path):
             delivery="failed",
         )
     )
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()
@@ -2890,8 +3107,10 @@ def test_recent_include_meta_adds_the_provenance_labels(tmp_path):
 def test_recent_rejects_a_non_boolean_include_meta(tmp_path):
     """A malformed provenance flag must be refused, not read as truthy."""
     socket_path = str(tmp_path / "bridge.sock")
-    shared = state.ListenerState()
-    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+    shared = weixin_channel_state.WeixinChannelState()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
 
     async def scenario():
         await server.start()

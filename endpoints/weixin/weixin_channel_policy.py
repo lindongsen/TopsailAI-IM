@@ -1,0 +1,99 @@
+'''
+Author: DawsonLin
+Email: lin_dongsen@126.com
+Created: 2026-12-28
+Purpose: WeChat-owned policy for the channel-neutral bridge socket.
+
+All WeChat semantics live here: context-token reachability, the pending reply
+marker, operator fallback, direction naming, refusal wording, reply decoration,
+media restrictions, retry, and failed-reply caching. The bridge calls the shared
+ChannelPolicy seam and never imports this module.
+'''
+
+from channel_policy import SendText
+from im_bridge import SOURCE_USER_WECHAT
+from reply_cache import DIRECTION_WECHAT, deliver_or_cache
+
+REPLY_PREFIX = "💬 [Reply] "
+
+
+class WeixinChannelPolicy:
+    """Adapt listener state and WeChat delivery rules to ChannelPolicy."""
+
+    direction_label = DIRECTION_WECHAT
+    destination = SOURCE_USER_WECHAT
+
+    def __init__(self, state, operator_user: str = "") -> None:
+        """Store the WeChat state owner and optional operator fallback.
+
+        Args:
+            state: WeixinChannelState that owns tokens, pending targets and
+                caches.
+            operator_user (str): Only recipient allowed as a fallback when no
+                WeChat conversation is pending; empty disables the fallback.
+        """
+        self._state = state
+        self._operator_user = operator_user
+
+    def recipient_refusal(self, recipient: str, *, explicit: bool) -> str:
+        """Refuse recipients that have no cached WeChat context token."""
+        if self._state.context_token_for(recipient):
+            return ""
+        if explicit:
+            return (
+                f"no conversation with {recipient}; WeChat only allows a reply "
+                "after that user messages the bot"
+            )
+        return f"no context token for {recipient}"
+
+    def pending_target(
+        self, *, consume: bool = False, allow_fallback: bool = False
+    ) -> str:
+        """Claim or inspect the pending WeChat conversation."""
+        recipient = (
+            self._state.take_pending_reply()
+            if consume
+            else self._state.peek_pending_reply()
+        )
+        if not recipient and allow_fallback:
+            return self._operator_user
+        return recipient
+
+    def restore_pending_target(self, recipient: str) -> None:
+        """Restore a target consumed before a failed send."""
+        self._state.restore_pending_reply(recipient)
+
+    def missing_pending_reason(self) -> str:
+        """Keep the existing bridge reply text byte-identical."""
+        return "no pending weixin reply"
+
+    def media_refusal(self, kind: str, fallback_as_file: bool) -> str:
+        """Require the supported file fallback for WeChat voice delivery."""
+        if kind == "voice" and not fallback_as_file:
+            return (
+                "native WeChat bot voice messages are not rendered; set "
+                "fallback_as_file=true to convert the audio to MP3 and send it as a file"
+            )
+        return ""
+
+    def decorate_reply(self, text: str) -> str:
+        """Mark an interim answer so it differs from the final result."""
+        return f"{REPLY_PREFIX}{text}"
+
+    async def deliver(
+        self, send: SendText, recipient: str, text: str
+    ) -> None:
+        """Deliver through the WeChat direction's retry and cache queue.
+
+        WeChat allows a reply only after that user messaged the bot, so the
+        reachability test is the cached context token. The policy supplies it
+        here, so the cache module never has to know the WeChat rule.
+        """
+        await deliver_or_cache(
+            self._state,
+            send,
+            recipient,
+            text,
+            self.direction_label,
+            reachable=lambda uid: bool(self._state.context_token_for(uid)),
+        )

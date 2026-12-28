@@ -288,12 +288,11 @@ a second listener. `class ImWebChannel`
 (`endpoints/im_web/im_web_server.py:256`), entry point
 (`endpoints/im_web/im_web_server.py:479`).
 
-It uses five existing bridge actions and adds none: `status`
+It uses four existing bridge actions and adds none: `status`
 (`endpoints/im_web/im_web_bridge.py:88`), `recent`
 (`endpoints/im_web/im_web_bridge.py:103`), `inject_inbound`
-(`endpoints/im_web/im_web_bridge.py:147`), `send`
-(`endpoints/im_web/im_web_bridge.py:174`), `send_media`
-(`endpoints/im_web/im_web_bridge.py:191`).
+(`endpoints/im_web/im_web_bridge.py:145`), and `send_media`
+(`endpoints/im_web/im_web_bridge.py:173`).
 
 The page polls `api/messages` every 2 s (`endpoints/im_web/im_web_page.py:601`,
 `endpoints/im_web/im_web_page.py:512`), which reads the listener's in-memory
@@ -310,8 +309,8 @@ again.
 
 A message typed on the page goes through `POST /api/send`
 (`endpoints/im_web/im_web_server.py:351`), which injects it into the listener's
-intake first and mirrors it to WeChat second
-(`endpoints/im_web/im_web_server.py:129`). An upload goes through
+intake as source `im_web` and sends nothing to WeChat
+(`endpoints/im_web/im_web_server.py:122`). An upload goes through
 `POST /api/media` (`endpoints/im_web/im_web_server.py:389`), is written into
 the channel's upload directory (`endpoints/im_web/im_web_media.py:109`), is
 sent by the bridge's `send_media`, and is deleted once the bridge answers.
@@ -373,7 +372,7 @@ Every inbound message ends in the same place: `_handle_inbound`
 3. **Scheduler.** `endpoints/scheduler/weixin_inject.py` sends
    `inject_inbound` with source `scheduler`.
 4. **im_web page.** `POST /api/send` calls `inject_inbound` with source
-   `im_web` (`endpoints/im_web/im_web_bridge.py:147`).
+   `im_web` (`endpoints/im_web/im_web_bridge.py:145`).
 
 The hooks are **not** inbound entry points: they only send outbound.
 

@@ -83,7 +83,9 @@ from reply_cache import (
 from rotating_log import RotatingLog
 from session_history import SessionHistory
 from slash_commands import run_cluster_command
-from state import ListenerState, RecentMessage
+from state import RecentMessage
+from weixin_channel_state import WeixinChannelState
+from weixin_channel_policy import WeixinChannelPolicy
 from state_hooks import StateHookRunner
 from topsailai_cli_agent import CliAgentConfig, TopsailAICliAgent
 from weixin_adapter import InboundMessage, SessionExpired, WeixinAdapter
@@ -151,7 +153,7 @@ class Listener:
             max_entries=config.context_tokens_max,
             enabled=config.context_tokens_enabled,
         )
-        self._state = ListenerState(
+        self._state = WeixinChannelState(
             _token_store=self._context_store,
             _reply_caches=ReplyCacheSet(
                 bounds={
@@ -217,7 +219,9 @@ class Listener:
             video_max_bytes=config.video_max_bytes,
             inject_inbound=self._inject_inbound,
             inject_btw=self._inject_btw,
-            operator_user=config.operator_user,
+            channel_policy=WeixinChannelPolicy(
+                self._state, config.operator_user
+            ),
             exclude_session_ids=config.bridge_exclude_session_ids,
             message_bus=self._bridge_bus,
         )

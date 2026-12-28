@@ -452,37 +452,47 @@ rather than as a reason to stop the listener or to claim a successful send,
 because persistence is an observation of the conversation, not a delivery
 guarantee.
 
-Extensibility: adding an endpoint type is registering one endpoint, not editing
-the core. The core owns the source vocabulary, the endpoint registry, the
-routing decision, and the delivery call; an endpoint owns its own transport and
-its own translation. A new endpoint therefore adds a module and a registration
-and changes no routing code, which is the whole point of the refactor.
+Extensibility has two independent seams. A destination endpoint implements the
+`Endpoint` protocol (`name` plus asynchronous `deliver`) and registers with
+`ImBridge`; routing code does not change. A socket delivery channel implements
+the `ChannelPolicy` protocol and is supplied when `BridgeServer` is constructed.
+The policy owns the channel's direction label, reachability/context gate,
+pending-target claim/peek/restore operations, optional operator fallback,
+channel refusal text, media-policy refusal, and delivery retry/cache call. A
+channel that needs none of these supplies nothing and receives
+`NoOpChannelPolicy`, which treats explicit recipients as reachable, has no
+pending target or fallback, and performs a direct send. The bridge owns only
+when each hook is invoked and the stable request/reply shape; it does not know
+why a channel accepts or refuses a recipient.
 
 Each endpoint is maintained in its own folder: its transport, its translation
-between its own wire format and a bridge message, and its registration with the
-bus all live there, so one endpoint can be changed, tested and released without
-reading another. Shared code and shared scripts stay outside the endpoint folders
-and are reused rather than copied — the bridge client, the bus, the message
-store, the state buffers, the reply cache, the configuration boundary, and the
-start and test helpers. The core MUST NOT import an endpoint module, and an
-endpoint MUST NOT import another endpoint module; both sides reach the other only
-through the bus.
+between its own wire format and a bridge message, its channel policy when one is
+needed, and its registration with the bus all live there. Shared code and shared
+scripts stay outside the endpoint folders and are reused rather than copied: the
+bridge client, the bus, the message store, the channel protocol, the state
+buffers, the reply cache, the configuration boundary, and the start and test
+helpers. The core MUST NOT import an endpoint module, and an endpoint MUST NOT
+import another endpoint module; an endpoint reaches the core only through these
+protocols.
 
 Error behavior: an unregistered destination, a missing source, or a failed
 delivery is reported to the caller and never reported as success. A delivery
 failure leaves the message with its source intact, so a retry is attributable.
 
 Ownership: the bridge owns the source vocabulary, the endpoint registry, the
-routing decision, the delivery call, and the message store. An endpoint owns its
-transport, its identity, and its translation between its own wire format and a
-bridge message. The agent owns its turn lifecycle, as S-01 already states.
+routing decision, the stable socket request/reply shape, the policy invocation
+points, the delivery call, and the message store. An endpoint owns its
+transport, its identity, its translation, and every channel-specific policy
+decision or state object. The agent owns its turn lifecycle, as S-01 already
+states.
 
-Forbidden crossings: an endpoint MUST NOT address another endpoint directly, MUST
-NOT route by message text, and MUST NOT invent a source identifier outside the
-vocabulary. The bus MUST NOT deliver to an unregistered destination, and MUST NOT
-let a new endpoint type require a change to the routing core. A channel MUST NOT
-suppress another channel's delivery, and the store MUST NOT be read or written
-by an endpoint directly.
+Forbidden crossings: an endpoint MUST NOT address another endpoint directly,
+route by message text, or invent a source identifier outside the vocabulary. The
+bus MUST NOT deliver to an unregistered destination or let a new endpoint type
+require a routing-core change. `BridgeServer` MUST NOT import a channel module,
+name a channel in a direction label or refusal, or read channel state directly;
+it invokes only `ChannelPolicy`. A channel MUST NOT suppress another channel's
+delivery, and an endpoint MUST NOT read or write the store directly.
 
 ## Ownership and invariants
 

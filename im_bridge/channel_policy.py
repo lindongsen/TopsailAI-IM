@@ -1,0 +1,93 @@
+'''
+Author: DawsonLin
+Email: lin_dongsen@126.com
+Created: 2026-12-28
+Purpose: Channel-policy seam used by the bridge socket core.
+
+The bridge owns request validation, action dispatch, and reply shapes. A channel
+owns every rule that depends on its transport: recipient reachability, pending
+reply targeting, fallback selection, refusal wording, media restrictions,
+message decoration, retry, and caching. The core imports only this protocol and
+therefore does not change when a new channel is added.
+'''
+
+from collections.abc import Awaitable, Callable
+from typing import Protocol
+
+SendText = Callable[[str, str], Awaitable[None]]
+
+
+class ChannelPolicy(Protocol):
+    """Channel-owned behavior invoked by the bridge socket core."""
+
+    direction_label: str
+    destination: str
+
+    def recipient_refusal(self, recipient: str, *, explicit: bool) -> str:
+        """Return a channel refusal for a recipient, or an empty string."""
+
+    def pending_target(
+        self, *, consume: bool = False, allow_fallback: bool = False
+    ) -> str:
+        """Resolve a pending target, optionally consuming or falling back."""
+
+    def restore_pending_target(self, recipient: str) -> None:
+        """Restore a consumed target after a failed delivery."""
+
+    def missing_pending_reason(self) -> str:
+        """Return the stable reason used when no pending target exists."""
+
+    def media_refusal(self, kind: str, fallback_as_file: bool) -> str:
+        """Return a channel-specific media refusal, or an empty string."""
+
+    def decorate_reply(self, text: str) -> str:
+        """Decorate a mid-turn reply for this channel."""
+
+    async def deliver(
+        self, send: SendText, recipient: str, text: str
+    ) -> None:
+        """Deliver text using this channel's retry and cache policy."""
+
+
+class NoOpChannelPolicy:
+    """Default policy for channels with no reachability or pending state.
+
+    Explicit recipients are always reachable and delivery calls the supplied
+    transport directly. Recipient-less actions have no pending target. This
+    implementation lets a simple or future channel use the bridge without
+    implementing hooks it does not need.
+    """
+
+    direction_label = "direct"
+    destination = ""
+
+    def recipient_refusal(self, recipient: str, *, explicit: bool) -> str:
+        """Accept every explicit recipient."""
+        return ""
+
+    def pending_target(
+        self, *, consume: bool = False, allow_fallback: bool = False
+    ) -> str:
+        """Return no target because this policy owns no pending state."""
+        return ""
+
+    def restore_pending_target(self, recipient: str) -> None:
+        """Do nothing because this policy never consumes a target."""
+
+    def missing_pending_reason(self) -> str:
+        """Return the channel-neutral missing-target reason."""
+        return "no pending channel reply"
+
+    def media_refusal(self, kind: str, fallback_as_file: bool) -> str:
+        """Accept every media combination already accepted by the core."""
+        return ""
+
+    def decorate_reply(self, text: str) -> str:
+        """Return an undecorated mid-turn reply."""
+        return text
+
+    async def deliver(
+        self, send: SendText, recipient: str, text: str
+    ) -> None:
+        """Call the supplied transport directly."""
+        await send(recipient, text)

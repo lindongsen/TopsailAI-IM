@@ -60,7 +60,11 @@ PAYLOAD_LISTENER := \
 	endpoints/agent/topsailai_cli_agent.py \
 	endpoints/weixin/user_wechat_endpoint.py \
 	endpoints/weixin/weixin_adapter.py \
+	endpoints/weixin/weixin_channel_policy.py \
+	endpoints/weixin/weixin_channel_state.py \
 	endpoints/weixin/weixin_media.py \
+	im_bridge/bridge_state.py \
+	im_bridge/channel_policy.py \
 	im_bridge/im_bridge.py \
 	im_bridge/message_store.py \
 	listener/ac_command.py \
