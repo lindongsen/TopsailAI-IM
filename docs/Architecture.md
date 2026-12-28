@@ -246,7 +246,7 @@ bridge only through the socket.
 |---|---|---|---|
 | `hooks/weixin_reply.py` | after every final answer | `reply_agent` | `hooks/weixin_reply.py:315` |
 | `hooks/weixin_notice.py` | before an input prompt | `notify_pending` | `hooks/weixin_notice.py:322` |
-| `hooks/weixin_tool_notify.py` | around a mutating tool call | `send` | `hooks/weixin_tool_notify.py:742` |
+| `hooks/weixin_tool_notify.py` | around a mutating tool call | `send` | `hooks/weixin_tool_notify.py:774` |
 | `hooks/weixin_summary_notify.py` | around a context summary | `send` | `hooks/weixin_summary_notify.py:411` |
 
 The first two are short-lived scripts; the last two are Hook Point Modules that

@@ -58,6 +58,8 @@ Environment:
     TOPSAILAI_WEIXIN_STATE_DIR: Optional state directory override.
     TOPSAILAI_WEIXIN_BRIDGE_SOCKET: Optional socket path override.
     TOPSAILAI_WEIXIN_TIMEOUT_MS: Optional bridge timeout override.
+    TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED: Set to 0 to stop sending tool-call
+        notices; the default is on, which is the behaviour before the switch.
 """
 
 import json
@@ -104,6 +106,13 @@ WAIT_EMOJI = "⏳"
 NOTICE_TAG = "[Tool call]"
 UNKNOWN_LABEL = "unknown"
 WAIT_SENTENCE = "waiting for a task message"
+
+# The switch that turns every tool-call notice off. It is on by default, which
+# is the behaviour before the switch existed, and only an explicit false
+# spelling turns it off, so a typo cannot silently silence the notices.
+DEFAULT_TOOL_NOTIFY_ENABLED = True
+TOOL_NOTIFY_ENABLED_ENV = "TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED"
+FALSE_SPELLINGS = frozenset({"0", "false", "no", "off"})
 
 
 def _phase(payload: dict) -> str:
@@ -615,6 +624,23 @@ def resolve_timeout_s() -> float:
     return min(value, MAX_TIMEOUT_MS) / 1000.0
 
 
+def resolve_tool_notify_enabled() -> bool:
+    """Return whether tool-call notices are sent at all.
+
+    The switch covers every notice this Module builds, so one key silences the
+    whole class. It is on by default, which is the behaviour before the switch
+    existed, and only an explicit false spelling turns it off: a typo must not
+    silently silence the notices.
+
+    Returns:
+        bool: True when the notices may be sent.
+    """
+    raw = (os.environ.get(TOOL_NOTIFY_ENABLED_ENV) or "").strip().lower()
+    if not raw:
+        return DEFAULT_TOOL_NOTIFY_ENABLED
+    return raw not in FALSE_SPELLINGS
+
+
 def clamp_text(text: str) -> str:
     """Keep the text within the bridge limit without losing the marker.
 
@@ -722,6 +748,13 @@ def main(**payload) -> dict:
             break the tool call.
     """
     try:
+        if not resolve_tool_notify_enabled():
+            sys.stderr.write(
+                "[weixin-tool-notify] disabled by "
+                f"{TOOL_NOTIFY_ENABLED_ENV}\n"
+            )
+            return {"sent": False, "reason": "disabled"}
+
         text = build_notice(payload)
         if not text:
             return {"sent": False, "reason": "not a mutating call"}

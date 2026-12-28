@@ -47,6 +47,7 @@ def isolate_env(monkeypatch):
         "TOPSAILAI_WEIXIN_STATE_DIR",
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET",
         "TOPSAILAI_WEIXIN_TIMEOUT_MS",
+        "TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -386,3 +387,100 @@ def test_control_start_notice_reports_the_launch_parameters(hook, monkeypatch):
     reverted = hook.build_notice(payload)
     assert "ignored" in reverted
     assert ".../work/workspace" not in reverted
+
+
+def _all_mutating_payloads():
+    """Return one payload for every notice the Module can build.
+
+    The switch must cover the whole class, so the list names every mutating
+    action of both tools: operate_task_pool submit, btw, cancel and wait, and
+    ac start, stop, btw and send.
+    """
+    submit = _task_pool(
+        "submit", requests=[{"member_id": "wx-dev", "task": "do the thing"}]
+    )
+    submit["duration_sec"] = 0.1
+    btw = _task_pool("btw", task_id="task-7")
+    btw["duration_sec"] = 0.1
+    cancel = _task_pool("cancel", task_ids=["task-7"])
+    cancel["duration_sec"] = 0.1
+    wait = _task_pool("wait")
+    start = _ac([
+        "start", "ac.topsail", "ignored",
+        "--profile", "res_x", "--folder", "/opt/git/ai/lindongsen/work/workspace",
+        "--task", "optimize the tool call notice", "--yes",
+    ])
+    start["duration_sec"] = 0.1
+    stop = _ac(["stop", "ac.topsail", "res_abc"])
+    stop["duration_sec"] = 0.1
+    ac_btw = _ac(["btw", "ac.topsail", "res_abc", "hello world"])
+    ac_btw["duration_sec"] = 0.1
+    ac_send = _ac(["send", "ac.topsail", "res_abc", "hello world"])
+    ac_send["duration_sec"] = 0.1
+    return [submit, btw, cancel, wait, start, stop, ac_btw, ac_send]
+
+
+def test_switch_off_sends_nothing_for_every_notice_in_the_class(hook, monkeypatch):
+    """One switch silences every tool-call notice, not only operate_task_pool."""
+    calls = []
+
+    def fake_call(payload, socket_path, timeout_s):
+        calls.append(payload)
+        return {"ok": True}
+
+    monkeypatch.setattr(hook, "call_bridge", fake_call)
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED", "0")
+
+    for payload in _all_mutating_payloads():
+        result = hook.main(**payload)
+        assert result["sent"] is False
+        assert result["reason"] == "disabled"
+    assert calls == []
+
+
+def test_switch_on_sends_every_notice_as_before(hook, monkeypatch):
+    """With the switch on, every notice in the class is still sent."""
+    calls = []
+
+    def fake_call(payload, socket_path, timeout_s):
+        calls.append(payload)
+        return {"ok": True}
+
+    monkeypatch.setattr(hook, "call_bridge", fake_call)
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED", "1")
+
+    for payload in _all_mutating_payloads():
+        result = hook.main(**payload)
+        assert result["sent"] is True
+    assert len(calls) == len(_all_mutating_payloads())
+    assert all(call["action"] == "send" for call in calls)
+
+
+def test_switch_defaults_to_on_when_unset(hook):
+    """The default preserves the behaviour before the switch existed."""
+    assert hook.resolve_tool_notify_enabled() is True
+
+
+def test_switch_false_spellings_disable_and_a_typo_does_not(hook, monkeypatch):
+    """Only an explicit false spelling turns the notices off."""
+    for spelling in ("0", "false", "FALSE", "no", "off", " Off "):
+        monkeypatch.setenv("TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED", spelling)
+        assert hook.resolve_tool_notify_enabled() is False
+    for spelling in ("1", "true", "yes", "on", "ture", "enabled"):
+        monkeypatch.setenv("TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED", spelling)
+        assert hook.resolve_tool_notify_enabled() is True
+
+
+def test_weixin_env_template_declares_the_tool_notify_switch():
+    """The template carries the switch with its default."""
+    project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    env_path = os.path.join(project_dir, "config", "weixin.env")
+    with open(env_path, "r", encoding="utf-8") as handle:
+        env_file = handle.read()
+    assert (
+        'TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED="${TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED:-1}"'
+    ) in env_file
