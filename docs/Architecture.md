@@ -401,7 +401,11 @@ recent view through `recent` with `include_outbound`, `include_meta`, and
 the listener's own bounded deque of 200 messages per direction
 (`listener/state.py:29`), and the bridge caps one read at 50
 (`listener/bridge_server.py:1103`), which is also the channel's default
-(`endpoints/im_web/im_web_config.py:33`). The page keeps a cursor: `refresh`
+(`endpoints/im_web/im_web_config.py:33`). A read is bounded by the request's
+`limit` query parameter, resolved by `_effective_limit`
+(`endpoints/im_web/im_web_server.py:117`): the configured maximum stays the
+ceiling, an absent value keeps it, and the same bound is passed to the durable
+fallback read. The page keeps a cursor: `refresh`
 asks for messages after the newest id it holds
 (`endpoints/im_web/im_web_page_script.py:299`) and `loadOlder` asks for messages
 before the oldest (`endpoints/im_web/im_web_page_script.py:318`), both through

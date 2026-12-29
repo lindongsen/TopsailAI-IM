@@ -448,3 +448,35 @@ def upload_served_by_message_id(harness, context):
     )
     assert status == 200, body
     assert body == PNG_BYTES
+
+
+@when(parsers.parse("the page asks for the recent messages with limit {limit:d}"))
+def page_asks_recent_with_limit(harness, context, limit):
+    """Read the message list the page would render, bounded by a page size.
+
+    Args:
+        harness (Harness): The running listener harness.
+        context (dict): The per-scenario scratch dictionary.
+        limit (int): The page size the page asks for.
+    """
+    channel = _channel(harness, context)
+    status, body = _request(
+        harness, lambda: channel.get(f"/api/messages?limit={limit}")
+    )
+    context["messages_status"] = status
+    context["messages_body"] = json.loads(body)
+
+
+@then(parsers.parse("the page shows exactly {count:d} message"))
+def page_shows_exactly(harness, context, count):
+    """Assert the page received no more than the page size it asked for.
+
+    Args:
+        harness (Harness): The running listener harness.
+        context (dict): The per-scenario scratch dictionary.
+        count (int): The expected number of messages.
+    """
+    harness.wait_until(
+        lambda: len(context["messages_body"].get("messages", [])) == count,
+        f"the page showing exactly {count} messages",
+    )

@@ -296,6 +296,7 @@ Must have.
 - Given the ledger CLI fails or returns malformed data, then the page reports an explicit error instead of an empty folder.
 - Given the operator quotes a message on the im_web page, then the composer shows the quoted body, the sent text carries the quoted body ahead of the operator's own text, and the resulting bubble shows the quoted summary; the quote is cleared once the message is sent.
 - Given the page loads, then it shows the persisted message history and pages backward through older messages without reloading the whole list, and new messages arrive through a cursor rather than a full re-read.
+- Given the page asks for a page of messages with a `limit`, then the channel reads no more than that many, never more than the configured maximum, and an absent `limit` keeps the configured maximum, so the page can tell a full page from the end of the history.
 - Given a listener progress or rejection notice is recorded, then its source is `system`; given a slash-command reply is recorded, then its source is `command`; given a cached command reply is flushed later, then it keeps the `command` source.
 - Given the connect marker file exists when the listener starts, then the listener skips WeChat login and polling, keeps the bridge socket, watcher, and agent delivery running, and refuses outbound sends with an explicit marker reason.
 - Given the connect marker file is absent, then the listener connects to WeChat as before.

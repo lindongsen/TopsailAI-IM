@@ -40,3 +40,12 @@ Feature: Local im_web channel
     Then the image is sent to the operator
     And the uploaded file is kept for the page to show
     And the page serves the uploaded image by its message id
+
+  Scenario: The page asks for one page of messages
+    Given the bridge is running with an allowlist of the operator
+    And the im_web channel is running against the bridge socket
+    When the operator sends the text "first message"
+    And the operator sends the text "second message"
+    And the page asks for the recent messages with limit 1
+    Then the page shows exactly 1 message
+    And the page shows "second message"

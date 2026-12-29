@@ -1441,3 +1441,112 @@ def test_a_recorded_upload_whose_wechat_leg_failed_is_kept_and_shown(tmp_path):
     assert served_status == 200
     assert served_body == b"png-bytes"
     assert any("media recorded but not delivered" in line for line in log.lines)
+
+
+def test_messages_endpoint_forwards_the_limit(channel):
+    """A page that asks for a page of messages gets that many, not the ceiling."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for("recent", {"ok": True, "messages": []})
+
+    channel.get("/api/messages?limit=5")
+
+    recent_requests = [
+        request
+        for request in channel.bridge.bridge.requests
+        if request.get("action") == "recent"
+    ]
+    assert recent_requests
+    assert recent_requests[0].get("limit") == 5
+
+
+def test_messages_endpoint_uses_the_configured_maximum_when_limit_is_absent(channel):
+    """A read without a limit keeps the configured maximum."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for("recent", {"ok": True, "messages": []})
+
+    channel.get("/api/messages")
+
+    recent_requests = [
+        request
+        for request in channel.bridge.bridge.requests
+        if request.get("action") == "recent"
+    ]
+    assert recent_requests
+    assert recent_requests[0].get("limit") == channel.config.max_messages
+
+
+def test_messages_endpoint_clamps_the_limit_to_the_configured_maximum(tmp_path):
+    """A limit above the configured maximum cannot widen the read."""
+    channel = Channel(tmp_path, max_messages=20)
+    try:
+        channel.bridge.bridge.reply_for(
+            "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+        )
+        channel.bridge.bridge.reply_for("recent", {"ok": True, "messages": []})
+
+        channel.get("/api/messages?limit=100")
+
+        recent_requests = [
+            request
+            for request in channel.bridge.bridge.requests
+            if request.get("action") == "recent"
+        ]
+        assert recent_requests
+        assert recent_requests[0].get("limit") == 20
+    finally:
+        channel.close()
+
+
+def test_messages_endpoint_clamps_a_non_positive_limit_to_one(channel):
+    """A zero or negative limit reads one message rather than none."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for("recent", {"ok": True, "messages": []})
+
+    channel.get("/api/messages?limit=0")
+
+    recent_requests = [
+        request
+        for request in channel.bridge.bridge.requests
+        if request.get("action") == "recent"
+    ]
+    assert recent_requests
+    assert recent_requests[0].get("limit") == 1
+
+
+def test_messages_endpoint_refuses_a_non_integer_limit(channel):
+    """A malformed limit is a 400, not a silent full list."""
+    status, body = channel.get("/api/messages?limit=abc")
+
+    payload = json.loads(body)
+    assert status == 400
+    assert payload["ok"] is False
+
+
+def test_messages_endpoint_durable_read_honours_the_limit(tmp_path):
+    """The listener-down fallback reads no more than the requested page."""
+    store_url = f"sqlite:///{tmp_path / 'messages.db'}"
+    for index in range(3):
+        weixin_direct_store.record_im_web_message(
+            store_url, f"answer {index}", user_id="operator@im.wechat"
+        )
+    config = _config(
+        tmp_path,
+        bridge_socket=str(tmp_path / "absent.sock"),
+        message_store_url=store_url,
+    )
+    channel = im_web_server.ImWebChannel(config)
+
+    result = channel.messages(limit=2)
+
+    assert result["ok"] is True
+    assert result["durable"] is True
+    assert [message["text"] for message in result["messages"]] == [
+        "answer 1",
+        "answer 2",
+    ]
