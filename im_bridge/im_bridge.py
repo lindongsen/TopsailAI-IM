@@ -66,6 +66,63 @@ DELIVERY_FAILED = "failed"
 # Direction labels, matching the in-memory recent-message buffers.
 DIRECTION_IN = "in"
 DIRECTION_OUT = "out"
+# The WeChat side keeps its own delivery queue, and a message that reached that
+# queue is delivered even when the answer never came back. Only an error that
+# proves the platform refused the message may be recorded as a delivery
+# failure; an error that merely lost the answer must not be.
+#
+# The classification is duck-typed on purpose: the core owns the outcome
+# vocabulary and must not import a transport, so an error is recognised by the
+# attributes it carries rather than by its class.
+_AMBIGUOUS_ERROR_NAMES = frozenset(
+    {
+        "TimeoutError",
+        "ConnectionError",
+        "ConnectionResetError",
+        "ServerDisconnectedError",
+        "ClientConnectorError",
+        "ClientOSError",
+        "ClientPayloadError",
+        "ServerTimeoutError",
+        "SocketTimeoutError",
+    }
+)
+
+
+def is_ambiguous_delivery(error: BaseException) -> bool:
+    """Return whether an error leaves the delivery outcome unknown.
+
+    A message the WeChat platform accepted into its own queue is delivered, so
+    an error that cannot prove a refusal must not be recorded as a delivery
+    failure. A transport timeout, a broken connection, a server error, or an
+    unparseable answer all leave the outcome unknown: the request may already
+    have been queued. A refusal is proved by the platform itself, either by a
+    client error status or by a business error code in the answer, and then the
+    message never entered the queue.
+
+    Args:
+        error (BaseException): The error one delivery attempt raised.
+
+    Returns:
+        bool: True when the outcome is unknown, False when the platform
+            provably refused the message.
+    """
+    if isinstance(error, (TimeoutError, OSError)):
+        return True
+    if type(error).__name__ in _AMBIGUOUS_ERROR_NAMES:
+        return True
+    # A business error code is the platform's own verdict on the message, and
+    # it outranks the transport status: a 200 answer carrying `ret != 0` is a
+    # refusal, not a lost answer.
+    code = getattr(error, "code", None)
+    if isinstance(code, int) and code != 0:
+        return False
+    status = getattr(error, "status", None)
+    if isinstance(status, int):
+        # A 4xx status is the platform's own refusal. A 5xx, or no usable
+        # status at all, says nothing about whether the message was queued.
+        return status < 400 or status >= 500
+    return False
 
 
 def normalize_source(value: Any, default: str = SOURCE_HOOK) -> str:
@@ -365,6 +422,16 @@ class ImBridge:
                 await endpoint.deliver(message)
             except Exception as error:
                 reason = f"{type(error).__name__}: {error}"
+                if is_ambiguous_delivery(error):
+                    # The platform may already have queued this message, so the
+                    # outcome is unknown rather than refused. Recording a
+                    # failure here would report a delivered message as lost.
+                    delivered.append(endpoint.name)
+                    self._log(
+                        f"message {row_id} delivery to {endpoint.name} outcome "
+                        f"unknown, counted as delivered into the queue: {reason}"
+                    )
+                    continue
                 failed[endpoint.name] = reason
                 self._log(
                     f"message {row_id} delivery to {endpoint.name} failed: {reason}"

@@ -72,6 +72,7 @@ from im_bridge import (
     SOURCE_USER_WECHAT,
     BridgeMessage,
     ImBridge,
+    is_ambiguous_delivery,
 )
 from message_index import MessageIndex
 from message_store import MessageStore, default_store_url
@@ -1465,12 +1466,20 @@ class Listener:
         )
         try:
             await self._adapter.send_text(user_id, context_token, text)
-        except Exception:
-            self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
-            record.id = self._record_outbound(
-                user_id, text, "text", DELIVERY_FAILED, source
-            ) or 0
-            raise
+        except Exception as error:
+            if not is_ambiguous_delivery(error):
+                self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
+                record.id = self._record_outbound(
+                    user_id, text, "text", DELIVERY_FAILED, source
+                ) or 0
+                raise
+            # The platform may already have queued this message, so the outcome
+            # is unknown rather than refused. Counting it as delivered keeps a
+            # message that reached the WeChat queue from being reported lost.
+            self._log.write(
+                "outbound send outcome unknown, counted as delivered into the "
+                f"queue: user={user_id} error={type(error).__name__}: {error}"
+            )
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
         record.id = self._record_outbound(
             user_id, text, "text", source=source
@@ -1615,11 +1624,21 @@ class Listener:
             self._mark_outbound_delivery(row_id, DELIVERY_FAILED)
             raise
         except Exception as error:
-            self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
-            self._mark_outbound_delivery(row_id, DELIVERY_FAILED)
             reason = f"{type(error).__name__}: {error}"
-            self._log.write(f"media send failed: kind={kind} error={reason}")
-            return MediaSendResult(row_id=row_id, sent=False, reason=reason)
+            if is_ambiguous_delivery(error):
+                # The platform may already have queued this item, so the
+                # outcome is unknown rather than refused. Counting it as
+                # delivered keeps a message that reached the WeChat queue from
+                # being reported as lost.
+                self._log.write(
+                    "media send outcome unknown, counted as delivered into the "
+                    f"queue: kind={kind} error={reason}"
+                )
+            else:
+                self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
+                self._mark_outbound_delivery(row_id, DELIVERY_FAILED)
+                self._log.write(f"media send failed: kind={kind} error={reason}")
+                return MediaSendResult(row_id=row_id, sent=False, reason=reason)
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
         self._mark_outbound_delivery(row_id, DELIVERY_SENT)
         return MediaSendResult(row_id=row_id, sent=True)

@@ -22,6 +22,10 @@ class RecordingEndpoint:
 
     async def deliver(self, message):
         if self.fail:
+            # A supplied exception instance is raised as-is, so a test can name
+            # the exact failure class the delivery outcome depends on.
+            if isinstance(self.fail, BaseException):
+                raise self.fail
             raise RuntimeError(f"{self.name} is down")
         self.received.append(message)
 
@@ -210,6 +214,58 @@ def test_dispatch_marks_a_failed_delivery_on_the_same_row():
     assert not result.ok
     assert store.updates == [(1, im_bridge.DELIVERY_FAILED)]
 
+
+
+class _StatusError(Exception):
+    """An error that carries an HTTP-like status, as the transport does."""
+
+    def __init__(self, status, code=None):
+        super().__init__(f"status {status}")
+        self.status = status
+        self.code = code
+
+
+def test_an_ambiguous_error_leaves_the_delivery_outcome_unknown():
+    """A lost answer is not a refusal: the platform may have queued it."""
+    assert im_bridge.is_ambiguous_delivery(TimeoutError("timed out")) is True
+    assert im_bridge.is_ambiguous_delivery(OSError("connection reset")) is True
+    assert im_bridge.is_ambiguous_delivery(_StatusError(503)) is True
+    assert im_bridge.is_ambiguous_delivery(_StatusError(0)) is True
+
+
+def test_a_provable_refusal_is_not_ambiguous():
+    """Only an error that proves refusal may be recorded as a failure."""
+    assert im_bridge.is_ambiguous_delivery(RuntimeError("transport down")) is False
+    assert im_bridge.is_ambiguous_delivery(_StatusError(400)) is False
+    assert im_bridge.is_ambiguous_delivery(_StatusError(404)) is False
+
+
+def test_a_business_error_code_outranks_a_successful_transport_status():
+    """A 200 answer carrying `ret != 0` is a refusal, not a lost answer."""
+    assert im_bridge.is_ambiguous_delivery(_StatusError(200, code=-1)) is False
+    assert im_bridge.is_ambiguous_delivery(_StatusError(200, code=0)) is True
+
+
+def test_dispatch_counts_an_ambiguous_failure_as_delivered_into_the_queue():
+    """A message the platform may have queued is not a delivery failure."""
+    store = RecordingStore()
+    bus = im_bridge.ImBridge(store=store)
+    bus.register(RecordingEndpoint("agent", fail=TimeoutError("timed out")))
+    message = im_bridge.BridgeMessage(source="user_wechat", text="hello")
+    result = asyncio.run(bus.dispatch(message))
+    assert result.ok
+    assert store.updates == [(1, im_bridge.DELIVERY_SENT)]
+
+
+def test_dispatch_still_fails_on_a_provable_refusal():
+    """A refusal is recorded as a failure, so the diagnostic stays visible."""
+    store = RecordingStore()
+    bus = im_bridge.ImBridge(store=store)
+    bus.register(RecordingEndpoint("agent", fail=_StatusError(200, code=-1)))
+    message = im_bridge.BridgeMessage(source="user_wechat", text="hello")
+    result = asyncio.run(bus.dispatch(message))
+    assert not result.ok
+    assert store.updates == [(1, im_bridge.DELIVERY_FAILED)]
 
 class _HistoryRow:
     """One persisted row as the store returns it."""

@@ -602,13 +602,19 @@ listener's own command and rejection replies use the same call
 (`listener/weixin_listener.py:1346`, `listener/weixin_listener.py:1389`).
 
 `_send_text` records the outbound message **before** the send is attempted
-(`listener/weixin_listener.py:1454`) and marks its delivery outcome afterwards
-(`listener/weixin_listener.py:1469`, `listener/weixin_listener.py:1474`), so a
+(`listener/weixin_listener.py:1454`) and marks its delivery outcome afterwards, so a
 failed WeChat send still appears on the im_web page labelled with the channel
 that failed. Media follows the same shape through `_send_media`
 (`listener/weixin_listener.py:1554`).
 
-On failure, `deliver_or_cache` releases the claim and re-raises
+The outcome is classified by `is_ambiguous_delivery`
+(`im_bridge/im_bridge.py:69`). Only a provable platform refusal — an HTTP 2xx
+carrying a non-zero business `ret`, or any 4xx — records `failed`. A timeout, a
+connection reset, a 5xx, or an unparseable response records `sent`, because the
+WeChat platform may already hold the message in its own cache queue and only the
+answer was lost. The classification never authorizes a resend.
+
+On a provable refusal, `deliver_or_cache` releases the claim and re-raises
 (`listener/reply_cache.py:560`). The failure is final: the text is not cached,
 queued, or retried by a later send.
 

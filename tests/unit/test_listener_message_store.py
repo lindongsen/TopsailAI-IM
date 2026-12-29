@@ -11,6 +11,8 @@ still visible, and a store that cannot be opened never stops the listener.
 
 import asyncio
 
+import pytest
+
 import config as listener_config
 import im_bridge
 from rotating_log import RotatingLog
@@ -271,4 +273,41 @@ def test_a_bridge_dispatched_outbound_text_reuses_the_row_without_duplicating(tm
     assert result.row_id == rows[0].id
     assert len(rows) == 1
     assert messages[0]["id"] == rows[0].id
+    listener._message_store.close()
+
+
+def test_an_ambiguous_send_failure_is_recorded_as_delivered(tmp_path):
+    """A lost answer is not a refusal: the platform may have queued the text."""
+    listener = _listener(tmp_path)
+    listener._state.remember_context(SENDER, "ctx-1")
+
+    async def time_out(user_id: str, context_token: str, text: str) -> None:
+        raise TimeoutError("sendmessage timed out")
+
+    listener._adapter.send_text = time_out
+
+    asyncio.run(listener._send_text(SENDER, "reply text"))
+
+    rows = listener._message_store.recent(limit=10)
+    assert len(rows) == 1
+    assert rows[0].delivery == im_bridge.DELIVERY_SENT
+    listener._message_store.close()
+
+
+def test_a_provable_refusal_is_still_recorded_as_failed(tmp_path):
+    """A refusal proves the message never entered the queue."""
+    listener = _listener(tmp_path)
+    listener._state.remember_context(SENDER, "ctx-1")
+
+    async def refuse(user_id: str, context_token: str, text: str) -> None:
+        raise RuntimeError("prepare failed")
+
+    listener._adapter.send_text = refuse
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(listener._send_text(SENDER, "reply text"))
+
+    rows = listener._message_store.recent(limit=10)
+    assert len(rows) == 1
+    assert rows[0].delivery == im_bridge.DELIVERY_FAILED
     listener._message_store.close()
