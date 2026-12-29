@@ -127,7 +127,7 @@ def test_custom_channel_policy_plugs_in_without_core_changes():
         server._dispatch(b'{"action":"reply_now","text":"working"}\n')
     )
 
-    assert reply == {"ok": True, "sent": True, "to": "custom-user"}
+    assert reply == {"ok": True, "accepted": True, "sent": True, "to": "custom-user"}
     assert policy.deliveries == [("custom-user", "custom: working")]
     assert recorder.calls == [("custom-user", "custom: working")]
 

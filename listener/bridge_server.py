@@ -996,7 +996,7 @@ class BridgeServer:
             self._state.set_error(f"{label} failed: {type(error).__name__}: {error}")
             return {"ok": False, "error": f"{label} failed: {error}", "to": user_id}
 
-        return {"ok": True, "sent": True, "to": user_id}
+        return {"ok": True, "accepted": True, "sent": True, "to": user_id}
 
     async def _action_inject_inbound(self, request: dict[str, Any]) -> dict[str, Any]:
         """Feed one synthetic message through the listener's inbound intake.
