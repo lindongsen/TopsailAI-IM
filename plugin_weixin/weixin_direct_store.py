@@ -280,7 +280,7 @@ def read_recent(store_url: str, limit: int = 50, session_id: str = "") -> list[d
         }
         session_column = "session_id" if "session_id" in columns else "'' AS session_id"
         statement = (
-            "SELECT user_id, text, kind, timestamp_ms, source, destination, "
+            "SELECT id, user_id, text, kind, timestamp_ms, source, destination, "
             f"direction, delivery, {session_column}, created_at_ms FROM bridge_messages "
         )
         parameters: tuple = ()
@@ -294,15 +294,16 @@ def read_recent(store_url: str, limit: int = 50, session_id: str = "") -> list[d
         connection.close()
     messages = [
         {
-            "user_id": row[0],
-            "text": row[1],
-            "kind": row[2],
-            "timestamp_ms": row[3] or row[9],
-            "source": row[4],
-            "destination": row[5],
-            "direction": row[6],
-            "delivery": row[7],
-            "session_id": row[8],
+            "id": row[0],
+            "user_id": row[1],
+            "text": row[2],
+            "kind": row[3],
+            "timestamp_ms": row[4] or row[10],
+            "source": row[5],
+            "destination": row[6],
+            "direction": row[7],
+            "delivery": row[8],
+            "session_id": row[9],
         }
         for row in rows
     ]

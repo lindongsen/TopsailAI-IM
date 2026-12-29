@@ -97,6 +97,7 @@ def test_read_recent_returns_the_newest_rows_oldest_first(tmp_path):
     assert messages[0]["destination"] == "im_web"
     assert messages[0]["direction"] == "out"
     assert messages[0]["delivery"] == "sent"
+    assert [message["id"] for message in messages] == [1, 2]
 
 
 def test_read_recent_raises_when_the_store_is_missing(tmp_path):
