@@ -9,8 +9,10 @@ bounded message view through the existing `recent` action and shows source,
 destination and kind without directional chat sides. Text from the page enters
 the listener's own inbound intake through `inject_inbound`; the bridge routes it
 to the default agent destination, and the channel does not copy it to WeChat.
-An explicitly selected upload still uses `send_media` to reach WeChat. The
-channel never owns the bot token, polls WeChat, or reads listener state files.
+An explicitly selected upload still uses `send_media` to reach WeChat, and a
+recorded upload is also injected into the listener's inbound intake so the
+agent sees the media the operator sent. The channel never owns the bot token,
+polls WeChat, or reads listener state files.
 
 There is no user identity: no login, no account, no user id in the page or in
 its API. The single recipient is the configured operator, resolved by the
@@ -330,7 +332,7 @@ class ImWebChannel:
         return ""
 
     def send_media(self, name, stream, length):
-        """Store one upload and ask the bridge to send it to WeChat.
+        """Store one upload, send it to WeChat, and feed it to the agent.
 
         The durable im_bridge record is the success boundary: once the bridge
         reports the message was recorded, the upload is kept for a bounded
@@ -338,9 +340,15 @@ class ImWebChannel:
         show the media it sent. A failed WeChat leg is a service-layer
         diagnostic and does not turn a recorded message into a refused send.
         A refused or unrecorded send deletes its file at once, because nothing
-        will ever display it. Media goes to WeChat only and is not injected
-        into the agent's intake, because the operator asked to send it to the
-        conversation, not to start an agent turn.
+        will ever display it.
+
+        A recorded upload is also injected into the listener's inbound intake,
+        because an image the operator sends through the page is a message the
+        agent must be able to see, not only an outbound WeChat item. The
+        injected text mirrors the WeChat inbound media format so the agent
+        receives the stored path and can open the file. A refused injection is
+        logged and does not turn a recorded send into a failure, because the
+        WeChat leg already succeeded.
 
         Args:
             name (str): The uploaded file name.
@@ -349,7 +357,8 @@ class ImWebChannel:
 
         Returns:
             dict: `ok`, `sent`, `kind`, `message_id` when the bridge reported
-                one, and `error` when the send failed.
+                one, `injected` when the agent intake accepted the media, and
+                `error` when the send failed.
         """
         refusal = self.media_refusal(name, length)
         if refusal:
@@ -388,14 +397,49 @@ class ImWebChannel:
                     f"message_id={message_id} "
                     f"reason={reply.get('reason') or 'unknown'}"
                 )
-            return {
+            injected = self._inject_media(kind, path)
+            result = {
                 "ok": True,
                 "sent": True,
                 "kind": kind,
                 "message_id": message_id,
+                "injected": injected,
             }
+            return result
         self._uploads.remove(path)
         return {"ok": True, "sent": True, "kind": kind}
+
+    def _inject_media(self, kind, path):
+        """Feed one stored upload into the listener's inbound intake.
+
+        The injected text mirrors the WeChat inbound media format so the agent
+        sees the same `[<kind> message]` header and the stored path it would
+        get from a real WeChat media item. A non-text kind bypasses the
+        listener's short-message guard, so the injection is accepted even
+        though the text is short.
+
+        Args:
+            kind (str): The media kind, one of image, video, voice, or file.
+            path (str): Absolute path of the stored upload.
+
+        Returns:
+            bool: True when the bridge accepted the injection, False otherwise.
+        """
+        text = f"[{kind} message]\n[{kind} saved at {path}]"
+        try:
+            injected = im_web_bridge.inject_inbound(
+                self._config, self._config.operator_user, text, kind=kind
+            )
+        except im_web_bridge.BridgeError as error:
+            self._write_log(f"media intake injection failed: kind={kind} error={error}")
+            return False
+        if not injected.get("ok"):
+            self._write_log(
+                f"media intake injection refused: kind={kind} "
+                f"reason={injected.get('reason') or injected.get('error') or 'unknown'}"
+            )
+            return False
+        return True
 
 
 class ImWebHandler(BaseHTTPRequestHandler):

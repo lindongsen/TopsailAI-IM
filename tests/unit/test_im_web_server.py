@@ -1348,9 +1348,49 @@ def test_a_delivered_upload_is_kept_and_named_by_the_message_id(channel):
         "sent": True,
         "kind": "image",
         "message_id": 7,
+        "injected": True,
     }
     sent = channel.bridge.bridge.requests[0]
     assert os.path.exists(sent["media_path"]), "a delivered upload is kept"
+
+
+def test_a_delivered_upload_is_injected_into_the_agent_intake(channel):
+    """A recorded upload must also reach the agent through inject_inbound."""
+    channel.bridge.bridge.reply_for("send_media", {"ok": True, "message_id": 7})
+
+    status, body = channel.post(
+        "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+    )
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["injected"] is True
+    requests = channel.bridge.bridge.requests
+    assert [request["action"] for request in requests] == ["send_media", "inject_inbound"]
+    injected = requests[1]
+    assert injected["kind"] == "image"
+    assert injected["source"] == "im_web"
+    assert injected["user_id"] == "operator@im.wechat"
+    assert "[image message]" in injected["text"]
+    assert "shot.png" in injected["text"]
+
+
+def test_a_refused_injection_does_not_fail_a_recorded_send(channel):
+    """A refused intake injection is logged but does not turn a send into a failure."""
+    channel.bridge.bridge.reply_for("send_media", {"ok": True, "message_id": 7})
+    channel.bridge.bridge.reply_for(
+        "inject_inbound", {"ok": False, "reason": "intake refused"}
+    )
+
+    status, body = channel.post(
+        "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+    )
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["sent"] is True
+    assert payload["injected"] is False
 
 
 def test_a_delivered_upload_is_served_by_its_message_id(channel):
@@ -1487,6 +1527,7 @@ def test_a_recorded_upload_whose_wechat_leg_failed_is_kept_and_shown(tmp_path):
         "sent": True,
         "kind": "image",
         "message_id": 9,
+        "injected": True,
     }
     assert kept, "a recorded upload is kept for the page"
     assert served_status == 200
