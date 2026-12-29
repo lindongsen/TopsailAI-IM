@@ -134,6 +134,101 @@ PAGE_PARSER = r'''
       /^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line);
   }
 
+  // A list marker carries its own indentation, so a nested list can be told
+  // apart from a sibling item. The top-level check stays at three spaces, the
+  // CommonMark limit, while a nested marker may be indented further.
+  function listMarkerOf(line) {
+    var match = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (!match) { return null; }
+    return {
+      indent: match[1].length,
+      ordered: /\d/.test(match[2]),
+      text: match[3]
+    };
+  }
+
+  // A pipe table row is split on the pipes that are not escaped, and the outer
+  // pipes are optional, so `a | b` and `| a | b |` describe the same row.
+  function splitTableRow(line) {
+    var trimmed = line.trim();
+    if (trimmed.charAt(0) === "|") { trimmed = trimmed.slice(1); }
+    if (trimmed.charAt(trimmed.length - 1) === "|") {
+      trimmed = trimmed.slice(0, -1);
+    }
+    return trimmed.split("|").map(function (cell) { return cell.trim(); });
+  }
+
+  function isTableDelimiter(line) {
+    if (line.indexOf("-") === -1) { return false; }
+    var cells = splitTableRow(line);
+    if (!cells.length) { return false; }
+    for (var index = 0; index < cells.length; index += 1) {
+      if (!/^:?-+:?$/.test(cells[index])) { return false; }
+    }
+    return true;
+  }
+
+  function isTableStart(lines, index) {
+    return lines[index].indexOf("|") !== -1 &&
+      index + 1 < lines.length &&
+      isTableDelimiter(lines[index + 1]);
+  }
+
+  function tableAlignment(cell) {
+    var left = cell.charAt(0) === ":";
+    var right = cell.charAt(cell.length - 1) === ":";
+    if (left && right) { return "center"; }
+    if (right) { return "right"; }
+    if (left) { return "left"; }
+    return "";
+  }
+
+  // One list block is read by indentation: a marker at the base indent starts a
+  // sibling item, a deeper marker starts a nested list inside the current item,
+  // and an indented non-marker line continues the current item's text.
+  function parseListBlock(lines, startIndex) {
+    var base = listMarkerOf(lines[startIndex]);
+    var items = [];
+    var current = null;
+    var index = startIndex;
+    while (index < lines.length) {
+      var line = lines[index];
+      if (!line.trim()) { break; }
+      var marker = listMarkerOf(line);
+      // A marker shallower than this block's base indent belongs to an outer
+      // list, so the nested block ends here instead of swallowing it.
+      if (marker && marker.indent < base.indent) { break; }
+      if (marker && marker.indent === base.indent) {
+        if (marker.ordered !== base.ordered) { break; }
+        current = { children: [], sublists: [] };
+        items.push(current);
+        current.text = marker.text;
+        index += 1;
+        continue;
+      }
+      if (marker && marker.indent > base.indent) {
+        var nested = parseListBlock(lines, index);
+        current.sublists.push(nested.block);
+        index = nested.next;
+        continue;
+      }
+      if (/^\s+/.test(line) && !isBlockStart(line)) {
+        current.text += "\n" + line.trim();
+        index += 1;
+        continue;
+      }
+      break;
+    }
+    items.forEach(function (item) {
+      item.children = parseInline(item.text);
+      delete item.text;
+    });
+    return {
+      block: { type: "list", ordered: base.ordered, items: items },
+      next: index
+    };
+  }
+
   function parseMarkdown(text, depth) {
     var level = depth || 0;
     var lines = String(text == null ? "" : text).replace(/\r\n?/g, "\n").split("\n");
@@ -195,21 +290,30 @@ PAGE_PARSER = r'''
 
       var listMarker = /^\s{0,3}([-*+]|\d+[.)])\s+/.exec(line);
       if (listMarker) {
-        var ordered = /\d/.test(listMarker[1]);
-        var items = [];
-        while (index < lines.length) {
-          var itemMarker = /^\s{0,3}([-*+]|\d+[.)])\s+(.*)$/.exec(lines[index]);
-          if (!itemMarker) { break; }
-          var itemText = itemMarker[2];
+        var parsedList = parseListBlock(lines, index);
+        blocks.push(parsedList.block);
+        index = parsedList.next;
+        continue;
+      }
+
+      if (isTableStart(lines, index)) {
+        var header = splitTableRow(line);
+        var alignments = splitTableRow(lines[index + 1]).map(tableAlignment);
+        var rows = [];
+        index += 2;
+        while (index < lines.length && lines[index].trim() &&
+               lines[index].indexOf("|") !== -1) {
+          rows.push(splitTableRow(lines[index]).map(function (cell) {
+            return parseInline(cell);
+          }));
           index += 1;
-          while (index < lines.length && lines[index].trim() &&
-                 /^\s+/.test(lines[index]) && !isBlockStart(lines[index])) {
-            itemText += "\n" + lines[index].trim();
-            index += 1;
-          }
-          items.push(parseInline(itemText));
         }
-        blocks.push({ type: "list", ordered: ordered, items: items });
+        blocks.push({
+          type: "table",
+          header: header.map(function (cell) { return parseInline(cell); }),
+          alignments: alignments,
+          rows: rows
+        });
         continue;
       }
 

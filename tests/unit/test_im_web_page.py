@@ -109,6 +109,13 @@ function makeElement(tag) {
     listeners: {},
     style: {},
     appendChild: function (child) { this.children.push(child); return child; },
+    insertBefore: function (child, reference) {
+      if (!reference) { this.children.push(child); return child; }
+      var index = this.children.indexOf(reference);
+      if (index < 0) { this.children.push(child); return child; }
+      this.children.splice(index, 0, child);
+      return child;
+    },
     removeChild: function (child) {
       var index = this.children.indexOf(child);
       if (index >= 0) { this.children.splice(index, 1); }
@@ -131,6 +138,11 @@ function makeElement(tag) {
     set: function (value) { text = value; if (value === "") { el.children = []; } }
   });
   return el;
+}
+function messageRows() {
+  return elements.messages.children.filter(function (child) {
+    return (" " + child.className + " ").indexOf(" message ") >= 0;
+  });
 }
 var elements = {};
 [
@@ -204,7 +216,7 @@ _DOM_PROBE = """
 (async function () {
   await new Promise(function (resolve) { setTimeout(resolve, 0); });
   var first = {
-    classes: elements.messages.children.map(function (child) { return child.className; }),
+    classes: messageRows().map(function (child) { return child.className; }),
     scrollTop: elements.messages.scrollTop,
     hintHidden: elements["scroll-hint"].hidden
   };
@@ -212,7 +224,7 @@ _DOM_PROBE = """
   intervalFn();
   await new Promise(function (resolve) { setTimeout(resolve, 0); });
   var second = {
-    classes: elements.messages.children.map(function (child) { return child.className; }),
+    classes: messageRows().map(function (child) { return child.className; }),
     scrollTop: elements.messages.scrollTop,
     hintHidden: elements["scroll-hint"].hidden
   };
@@ -371,7 +383,7 @@ def test_meta_text_sits_inside_the_message_box():
             + """
 (async function () {
   await new Promise(function (resolve) { setTimeout(resolve, 0); });
-  var item = elements.messages.children[0];
+  var item = messageRows()[0];
   var meta = item.children.filter(function (child) { return child.className === "meta"; });
   process.stdout.write(JSON.stringify({
     childClasses: item.children.map(function (child) { return child.className; }),
@@ -445,7 +457,7 @@ def test_the_id_label_is_the_first_meta_label():
             + """
 (async function () {
   await new Promise(function (resolve) { setTimeout(resolve, 0); });
-  var meta = elements.messages.children[0].children.filter(function (child) {
+  var meta = messageRows()[0].children.filter(function (child) {
     return child.className === "meta";
   })[0];
   process.stdout.write(JSON.stringify({

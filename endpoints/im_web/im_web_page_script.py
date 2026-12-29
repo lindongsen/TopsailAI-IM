@@ -11,10 +11,39 @@ PAGE_SCRIPT = (
     r'''
 (function () {
   "use strict";
+  // The page is one self-contained document with no build step, so its script
+  // is an IIFE. The test harness unwraps the IIFE and exposes the handful of
+  // functions it drives directly; the page itself keeps them private.
+  var __imweb = {};
 
   var messagesBox = document.getElementById("messages");
   var stateBox = document.getElementById("state");
   var noticeBox = document.getElementById("notice");
+  var noticeDismiss = document.getElementById("notice-dismiss");
+  var sending = false;
+  var noticeExpiresAt = 0;
+  var noticeTimer = 0;
+  // A notice is a transient status line: it clears itself after a few seconds
+  // and the operator can dismiss it at once, so a stale "sent" never sits on
+  // screen forever.
+  function showNotice(text, ttlMs) {
+    noticeBox.textContent = text || "";
+    if (noticeDismiss) { noticeDismiss.hidden = !text; }
+    if (noticeTimer) { clearTimeout(noticeTimer); noticeTimer = 0; }
+    noticeExpiresAt = text ? Date.now() + (ttlMs || 8000) : 0;
+    if (text && ttlMs !== 0) {
+      noticeTimer = setTimeout(clearNotice, ttlMs || 8000);
+    }
+  }
+  function clearNotice() {
+    noticeBox.textContent = "";
+    if (noticeDismiss) { noticeDismiss.hidden = true; }
+    if (noticeTimer) { clearTimeout(noticeTimer); noticeTimer = 0; }
+    noticeExpiresAt = 0;
+  }
+  function expireNotice() {
+    if (noticeExpiresAt && Date.now() >= noticeExpiresAt) { clearNotice(); }
+  }
   var form = document.getElementById("send-form");
   var textBox = document.getElementById("text");
   var fileBox = document.getElementById("file");
@@ -133,10 +162,44 @@ PAGE_SCRIPT = (
         var list = document.createElement(block.ordered ? "ol" : "ul");
         block.items.forEach(function (item) {
           var entry = document.createElement("li");
-          renderInline(item, entry);
+          renderInline(item.children, entry);
+          (item.sublists || []).forEach(function (sublist) {
+            renderBlocks([sublist], entry);
+          });
           list.appendChild(entry);
         });
         parent.appendChild(list);
+        return;
+      }
+      if (block.type === "table") {
+        var table = document.createElement("table");
+        var head = document.createElement("thead");
+        var headRow = document.createElement("tr");
+        block.header.forEach(function (cell, column) {
+          var th = document.createElement("th");
+          renderInline(cell, th);
+          if (block.alignments && block.alignments[column]) {
+            th.style.textAlign = block.alignments[column];
+          }
+          headRow.appendChild(th);
+        });
+        head.appendChild(headRow);
+        table.appendChild(head);
+        var body = document.createElement("tbody");
+        block.rows.forEach(function (row) {
+          var tr = document.createElement("tr");
+          row.forEach(function (cell, column) {
+            var td = document.createElement("td");
+            renderInline(cell, td);
+            if (block.alignments && block.alignments[column]) {
+              td.style.textAlign = block.alignments[column];
+            }
+            tr.appendChild(td);
+          });
+          body.appendChild(tr);
+        });
+        table.appendChild(body);
+        parent.appendChild(table);
         return;
       }
       if (block.type === "hr") {
@@ -151,10 +214,45 @@ PAGE_SCRIPT = (
     return fragment;
   }
 
+  // A timestamp is shown in the reader's own locale, but with a relative form
+  // for the recent past so a chat reads naturally, and a date separator is
+  // inserted when the calendar day changes.
   function formatTime(ms) {
     if (!ms) { return ""; }
     var date = new Date(ms);
-    return isNaN(date.getTime()) ? "" : date.toLocaleString();
+    if (isNaN(date.getTime())) { return ""; }
+    var now = Date.now();
+    var delta = now - ms;
+    if (delta >= 0 && delta < 60000) { return "just now"; }
+    if (delta >= 0 && delta < 3600000) {
+      return Math.floor(delta / 60000) + " min ago";
+    }
+    if (delta >= 0 && delta < 86400000) {
+      return Math.floor(delta / 3600000) + " h ago";
+    }
+    var sameYear = date.getFullYear() === new Date(now).getFullYear();
+    var month = String(date.getMonth() + 1).padStart(2, "0");
+    var day = String(date.getDate()).padStart(2, "0");
+    var hours = String(date.getHours()).padStart(2, "0");
+    var minutes = String(date.getMinutes()).padStart(2, "0");
+    var clock = hours + ":" + minutes;
+    return sameYear
+      ? month + "-" + day + " " + clock
+      : date.getFullYear() + "-" + month + "-" + day + " " + clock;
+  }
+
+  function dayKey(ms) {
+    var date = new Date(ms);
+    if (isNaN(date.getTime())) { return ""; }
+    return date.getFullYear() + "-" + (date.getMonth() + 1) + "-" + date.getDate();
+  }
+
+  function formatDay(ms) {
+    var date = new Date(ms);
+    if (isNaN(date.getTime())) { return ""; }
+    var month = String(date.getMonth() + 1).padStart(2, "0");
+    var day = String(date.getDate()).padStart(2, "0");
+    return date.getFullYear() + "-" + month + "-" + day;
   }
 
   // The fallback key names one message by its content when no persisted id is
@@ -222,6 +320,73 @@ PAGE_SCRIPT = (
     if (textBox.focus) { textBox.focus(); }
   }
 
+  // One rendered row is reused across polls by its key, so a poll that adds a
+  // message keeps the existing nodes in place: the reader's text selection and
+  // focus survive instead of being wiped by a full rebuild.
+  var renderedRows = {};
+
+  function messageKey(message) {
+    return message.id ? "id:" + message.id : "fb:" + messageFallbackKey(message);
+  }
+
+  function buildMessageRow(message) {
+    var item = document.createElement("div");
+    item.className = "message";
+    if (message.delivery === "failed") { item.className += " undelivered"; }
+    if (SOURCE_CLASSES[message.source]) { item.className += " " + SOURCE_CLASSES[message.source]; }
+    if (USER_SOURCES[message.source]) { item.className += " user-source"; }
+    var meta = document.createElement("span");
+    meta.className = "meta";
+    function appendLabel(name, value, className) {
+      var label = document.createElement("span");
+      label.className = "label " + className;
+      label.textContent = (name ? name + ": " : "") + (value || "unknown");
+      meta.appendChild(label);
+    }
+    if (message.id) { appendLabel("", "#" + message.id, "label-id"); }
+    appendLabel("source", message.source, "label-source");
+    appendLabel("destination", message.destination, "label-destination");
+    appendLabel("kind", message.kind, "label-kind");
+    if (message.direction) { appendLabel("direction", message.direction, "label-secondary"); }
+    // An inbound record was never delivered anywhere, so its delivery label
+    // says nothing; only an outbound record or a failed one carries meaning.
+    if (message.delivery && (message.direction !== "in" || message.delivery === "failed")) {
+      appendLabel("delivery", message.delivery, "label-secondary");
+    }
+    var time = document.createElement("span");
+    time.className = "time";
+    time.textContent = formatTime(message.timestamp_ms);
+    meta.appendChild(time);
+    var quoteButton = document.createElement("button");
+    quoteButton.type = "button";
+    quoteButton.className = "quote-action";
+    quoteButton.textContent = "Quote";
+    quoteButton.addEventListener("click", function () { chooseQuote(message); });
+    meta.appendChild(quoteButton);
+    var body = document.createElement("div");
+    body.className = "body";
+    var parts = quoteParts(message.text);
+    if (parts) {
+      var quoted = document.createElement("div");
+      quoted.className = "quoted-summary";
+      quoted.textContent = summary(parts.quoted);
+      body.appendChild(quoted);
+      body.appendChild(renderMarkdown(parts.reply));
+    } else {
+      body.appendChild(renderMarkdown(message.text || ""));
+    }
+    item.appendChild(meta);
+    item.appendChild(body);
+    return item;
+  }
+
+  function buildDayRow(ms) {
+    var row = document.createElement("div");
+    row.className = "day-separator";
+    row.textContent = formatDay(ms);
+    return row;
+  }
+
   function render(current) {
     var key = JSON.stringify(current);
     if (key === lastKey) { return; }
@@ -229,8 +394,9 @@ PAGE_SCRIPT = (
     lastKey = key;
     var follow = first || isAtBottom();
     var previousTop = messagesBox.scrollTop;
-    messagesBox.textContent = "";
     if (!current.length) {
+      renderedRows = {};
+      messagesBox.textContent = "";
       var empty = document.createElement("p");
       empty.className = "empty";
       empty.textContent = sessionActive()
@@ -239,52 +405,41 @@ PAGE_SCRIPT = (
       messagesBox.appendChild(empty);
       return;
     }
+    var wanted = [];
+    var seenDays = {};
     current.forEach(function (message) {
-      var item = document.createElement("div");
-      item.className = "message";
-      if (message.delivery === "failed") { item.className += " undelivered"; }
-      if (SOURCE_CLASSES[message.source]) { item.className += " " + SOURCE_CLASSES[message.source]; }
-      if (USER_SOURCES[message.source]) { item.className += " user-source"; }
-      var meta = document.createElement("span");
-      meta.className = "meta";
-      function appendLabel(name, value, className) {
-        var label = document.createElement("span");
-        label.className = "label " + className;
-        label.textContent = (name ? name + ": " : "") + (value || "unknown");
-        meta.appendChild(label);
+      var day = dayKey(message.timestamp_ms);
+      if (day && !seenDays[day]) {
+        seenDays[day] = true;
+        wanted.push({ key: "day:" + day, build: function () { return buildDayRow(message.timestamp_ms); } });
       }
-      if (message.id) { appendLabel("", "#" + message.id, "label-id"); }
-      appendLabel("source", message.source, "label-source");
-      appendLabel("destination", message.destination, "label-destination");
-      appendLabel("kind", message.kind, "label-kind");
-      if (message.direction) { appendLabel("direction", message.direction, "label-secondary"); }
-      if (message.delivery) { appendLabel("delivery", message.delivery, "label-secondary"); }
-      var time = document.createElement("span");
-      time.className = "time";
-      time.textContent = formatTime(message.timestamp_ms);
-      meta.appendChild(time);
-      var quoteButton = document.createElement("button");
-      quoteButton.type = "button";
-      quoteButton.className = "quote-action";
-      quoteButton.textContent = "Quote";
-      quoteButton.addEventListener("click", function () { chooseQuote(message); });
-      meta.appendChild(quoteButton);
-      var body = document.createElement("div");
-      body.className = "body";
-      var parts = quoteParts(message.text);
-      if (parts) {
-        var quoted = document.createElement("div");
-        quoted.className = "quoted-summary";
-        quoted.textContent = summary(parts.quoted);
-        body.appendChild(quoted);
-        body.appendChild(renderMarkdown(parts.reply));
-      } else {
-        body.appendChild(renderMarkdown(message.text || ""));
-      }
-      item.appendChild(meta);
-      item.appendChild(body);
-      messagesBox.appendChild(item);
+      wanted.push({ key: messageKey(message), build: function () { return buildMessageRow(message); } });
     });
+    var nextRows = {};
+    var ordered = [];
+    wanted.forEach(function (entry) {
+      var row = renderedRows[entry.key] || entry.build();
+      nextRows[entry.key] = row;
+      ordered.push(row);
+    });
+    var existing = messagesBox.children || [];
+    var sameOrder = existing.length === ordered.length &&
+      ordered.every(function (row, index) { return existing[index] === row; });
+    if (!sameOrder) {
+      // Reconcile the children in place instead of clearing the box: a poll
+      // that appends or prepends a row must not destroy the nodes the reader
+      // has selected text in.
+      existing.slice().forEach(function (row) {
+        if (ordered.indexOf(row) === -1) { messagesBox.removeChild(row); }
+      });
+      ordered.forEach(function (row, index) {
+        var current = messagesBox.children[index];
+        if (current === row) { return; }
+        if (current) { messagesBox.insertBefore(row, current); }
+        else { messagesBox.appendChild(row); }
+      });
+    }
+    renderedRows = nextRows;
     if (follow) { scrollToBottom(); return; }
     messagesBox.scrollTop = previousTop;
     hintBox.hidden = false;
@@ -296,21 +451,39 @@ PAGE_SCRIPT = (
     return message.id ? name + "=" + encodeURIComponent(message.id) : "";
   }
 
+  // The state line names what the page can see and, in its title, what the
+  // operator can do about it, so "bridge not logged in" is not a dead end.
+  function setState(text, explanation) {
+    stateBox.textContent = text;
+    stateBox.title = explanation || "";
+  }
+
   function refresh(initial) {
     var suffix = queryString([initial ? "" : cursor("after_id"), sessionQuery()]);
     fetch("api/messages" + suffix, { cache: "no-store" })
       .then(function (response) { return response.json(); })
       .then(function (payload) {
-        if (!payload.ok) { stateBox.textContent = payload.error || "bridge unavailable"; return; }
+        if (!payload.ok) {
+          setState(payload.error || "bridge unavailable",
+            "The im_web channel could not read the bridge; check that the listener is running.");
+          return;
+        }
         if (payload.durable) {
-          stateBox.textContent = "listener down — showing stored history";
+          setState("listener down — showing stored history",
+            "The bridge socket is unreachable, so this is the stored history. Start the listener service to send and receive again.");
+        } else if (payload.logged_in === false) {
+          setState("bridge not logged in",
+            "The WeChat bridge has no active login, so WeChat delivery is disabled. Run scripts/login.sh on the host and scan the QR code, then reload this page.");
         } else {
-          stateBox.textContent = payload.logged_in === false ? "bridge not logged in" : "connected";
+          setState("connected", "The bridge is reachable and logged in.");
         }
         mergeMessages(payload.messages || [], false);
         render(messages);
       })
-      .catch(function (error) { stateBox.textContent = "im_web channel unreachable: " + error; });
+      .catch(function (error) {
+        setState("im_web channel unreachable: " + error,
+          "The page cannot reach the im_web channel; check that the service is running.");
+      });
   }
 
   var loadingOlder = false;
@@ -368,7 +541,13 @@ PAGE_SCRIPT = (
       headers: { "Content-Type": "application/json", "X-Requested-With": "topsailai-weixin-im-web" },
       body: JSON.stringify({ text: text })
     }).then(function (response) { return response.json(); }).then(function (payload) {
-      if (!payload.ok) { throw new Error(payload.error || "send failed"); }
+      if (!payload.ok) {
+        // The listener can refuse a message after the bridge accepted it, so
+        // the refusal reason is shown instead of a blanket success.
+        var reason = payload.detail || payload.error || "send failed";
+        if (payload.reason) { reason = reason + " (" + payload.reason + ")"; }
+        throw new Error(reason);
+      }
     });
   }
 
@@ -380,17 +559,31 @@ PAGE_SCRIPT = (
 
   form.addEventListener("submit", function (event) {
     event.preventDefault();
+    // One send at a time: a second Enter while the first is in flight would
+    // post the same text twice.
+    if (sending) { return; }
     var text = textBox.value;
     if (selectedQuote && text.trim()) {
       text = "[Quoted message]\n" + selectedQuote.text + "\n[End quote]\n\n" + text;
     }
     if (!text.trim() && !selectedFiles.length) {
-      noticeBox.textContent = "Type a message or attach a file first.";
+      showNotice("Type a message or attach a file first.");
       return;
     }
-    noticeBox.textContent = "sending…";
+    sending = true;
+    showNotice("sending…", 0);
+    var files = selectedFiles.slice();
+    var failures = [];
     var chain = Promise.resolve();
-    selectedFiles.slice().forEach(function (file) { chain = chain.then(function () { return sendFile(file); }); });
+    // Every selected file is attempted even when one fails, so a single bad
+    // file does not stop the rest of the batch.
+    files.forEach(function (file) {
+      chain = chain.then(function () {
+        return sendFile(file).catch(function (error) {
+          failures.push(file.name + ": " + (error && error.message ? error.message : "send failed"));
+        });
+      });
+    });
     chain.then(function () { return sendText(text); }).then(function () {
       textBox.value = "";
       selectedFiles = [];
@@ -398,12 +591,16 @@ PAGE_SCRIPT = (
       quotePreview.hidden = true;
       fileBox.value = "";
       renderAttachments();
-      noticeBox.textContent = "sent";
+      if (failures.length) {
+        showNotice("not sent: " + failures.join("; "));
+      } else {
+        showNotice("sent");
+      }
       refresh(false);
     }).catch(function (error) {
       var message = error && error.message ? error.message : "send failed";
-      noticeBox.textContent = /send failed/.test(message) ? message : "send failed: " + message;
-    });
+      showNotice(/send failed/.test(message) ? message : "not sent: " + message);
+    }).then(function () { sending = false; });
   });
 
   fileBox.addEventListener("change", function () {
@@ -582,9 +779,26 @@ PAGE_SCRIPT = (
     if (ledgerModal && !ledgerModal.hidden) { closeLedgerModal(); return; }
     if (ledgerPanel && ledgerPanel.className === "open") { setLedgerOpen(false); }
   });
+  if (noticeDismiss) {
+    noticeDismiss.addEventListener("click", clearNotice);
+  }
+  // Expose the internals the unit-test harness drives; the page keeps them
+  // private and the harness reads them from this object.
+  globalThis.__imweb = __imweb;
+  __imweb.showNotice = showNotice;
+  __imweb.clearNotice = clearNotice;
+  __imweb.expireNotice = expireNotice;
+  __imweb.setState = setState;
+  __imweb.refresh = refresh;
+  __imweb.render = render;
+  __imweb.messageRows = function () {
+    return Array.prototype.filter.call(messagesBox.children, function (row) {
+      return (" " + row.className + " ").indexOf(" message ") >= 0;
+    });
+  };
   refresh(true);
   loadLedgerFolder(".", ledgerTree);
-  setInterval(function () { refresh(false); }, 2000);
+  setInterval(function () { expireNotice(); refresh(false); }, 2000);
 })();
 '''
 )

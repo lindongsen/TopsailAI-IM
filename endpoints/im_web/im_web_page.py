@@ -20,22 +20,22 @@ PAGE_BODY = r'''<!DOCTYPE html>
 <title>__TITLE__</title>
 </head>
 <body>
-<header><h1>__TITLE__</h1><span id="state">connecting…</span><label class="session-filter">Session <input id="session-filter" type="text" placeholder="all sessions"></label><button type="button" id="session-clear" hidden aria-label="Clear session filter">×</button><button type="button" id="ledger-toggle" aria-label="Show task ledger">Ledger</button></header>
+<header><h1>__TITLE__</h1><span id="state" role="status" aria-live="polite">connecting…</span><label class="session-filter">Session <input id="session-filter" type="text" placeholder="all sessions" aria-label="Filter by session"></label><button type="button" id="session-clear" hidden aria-label="Clear session filter">×</button><button type="button" id="ledger-toggle" aria-label="Show task ledger">Ledger</button></header>
 <main>
-  <section id="chat-panel">
+  <section id="chat-panel" aria-label="Chat">
     <div class="messages-wrap">
-      <div id="messages"><p class="empty">No messages yet.</p></div>
+      <div id="messages" role="log" aria-live="polite" aria-label="Messages"><p class="empty">No messages yet.</p></div>
       <button type="button" id="scroll-hint" hidden>New messages below</button>
     </div>
-    <form id="send-form">
-      <div id="quote-preview" hidden><span id="quote-text"></span><button type="button" id="quote-clear">×</button></div>
-      <textarea id="text" placeholder="Type a message; Enter sends, Shift+Enter adds a newline" rows="2"></textarea>
+    <form id="send-form" aria-label="Send a message">
+      <div id="quote-preview" hidden><span id="quote-text"></span><button type="button" id="quote-clear" aria-label="Clear quote">×</button></div>
+      <textarea id="text" placeholder="Type a message; Enter sends, Shift+Enter adds a newline" rows="2" aria-label="Message"></textarea>
       <div id="attachments"></div>
-      <div class="composer-actions"><label class="file-picker">Attach<input type="file" id="file" multiple></label><button type="submit">Send</button></div>
+      <div class="composer-actions"><label class="file-picker" for="file">Attach<input type="file" id="file" multiple aria-label="Attach files"></label><button type="submit" aria-label="Send message">Send</button></div>
     </form>
-    <div id="notice"></div>
+    <div id="notice-row"><span id="notice" role="status" aria-live="polite"></span><button type="button" id="notice-dismiss" hidden aria-label="Dismiss notice">×</button></div>
   </section>
-  <aside id="ledger-panel">
+  <aside id="ledger-panel" aria-label="Task ledger">
     <div class="ledger-head"><h2>Task ledger</h2><button type="button" id="ledger-refresh">Refresh</button><button type="button" id="ledger-close" aria-label="Close task ledger">×</button></div>
     <input id="ledger-filter" type="search" placeholder="Filter ledger" aria-label="Filter ledger entries">
     <div id="ledger-tree"></div>
