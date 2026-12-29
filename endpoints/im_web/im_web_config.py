@@ -37,6 +37,10 @@ DEFAULT_TIMEOUT_MS = 15000
 # loopback port through DNS rebinding and read the conversation.
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "::1")
 
+# The small message metadata line is hidden by default: the bubble colour and
+# the message body already say who spoke, so the provenance labels are opt-in.
+DEFAULT_SHOW_META = False
+
 # The channel keys, and the legacy spelling each one replaced. The legacy name
 # is read only when the new one is unset or empty, so an operator who already
 # edited the old conffile keeps their value after the rename.
@@ -45,6 +49,7 @@ ENV_PORT = "TOPSAILAI_WEIXIN_IM_WEB_PORT"
 ENV_MAX_MESSAGES = "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES"
 ENV_ALLOWED_HOSTS = "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS"
 ENV_UPLOAD_DIR = "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR"
+ENV_SHOW_META = "TOPSAILAI_WEIXIN_IM_WEB_SHOW_META"
 ENV_LEDGER_OBJECT = "TOPSAILAI_WEIXIN_LEDGER_OBJECT"
 LEGACY_ENV_HOST = "TOPSAILAI_WEIXIN_WEB_HOST"
 LEGACY_ENV_PORT = "TOPSAILAI_WEIXIN_WEB_PORT"
@@ -74,6 +79,10 @@ class ImWebConfig:
     # unreachable so the page can show the durable recent history. Empty keeps
     # the default derived from the state directory.
     message_store_url: str = ""
+    # Whether the page shows the small message metadata line (source,
+    # destination, kind, direction, delivery, and the compact id). Off by
+    # default: the bubble colour already names the source.
+    show_meta: bool = DEFAULT_SHOW_META
 
 
 def _read_env(name: str, legacy_name: str) -> str:
@@ -246,6 +255,27 @@ def _read_message_store_url(state_dir: str) -> str:
     return f"sqlite:///{os.path.join(state_dir, 'messages.db')}"
 
 
+def _read_bool(name: str, default: bool) -> bool:
+    """Read a boolean flag from the environment.
+
+    A flag is off only for an explicit false spelling, so a typo cannot silently
+    disable a feature the operator expected to be on.
+
+    Args:
+        name (str): Environment variable name.
+        default (bool): Value used when unset.
+
+    Returns:
+        bool: The resolved value.
+    """
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return True
+
+
 def load_config() -> ImWebConfig:
     """Build the im_web channel configuration from the environment.
 
@@ -276,4 +306,5 @@ def load_config() -> ImWebConfig:
         upload_dir=_read_upload_dir(state_dir),
         ledger_object=(os.environ.get(ENV_LEDGER_OBJECT) or "").strip(),
         message_store_url=_read_message_store_url(state_dir),
+        show_meta=_read_bool(ENV_SHOW_META, DEFAULT_SHOW_META),
     )

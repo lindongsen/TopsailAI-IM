@@ -52,10 +52,17 @@ PAGE_BODY = r'''<!DOCTYPE html>
 '''
 
 
-def render_page() -> str:
-    """Return the complete self-contained HTML document."""
+def render_page(show_meta: bool = False) -> str:
+    """Return the complete self-contained HTML document.
+
+    Args:
+        show_meta (bool): Whether the page shows the small message metadata
+            line. Off by default, because the bubble colour already names the
+            source.
+    """
+    script = PAGE_SCRIPT.replace("__SHOW_META__", "true" if show_meta else "false")
     return (
         PAGE_BODY.replace("__TITLE__", PAGE_TITLE)
         .replace("</head>", f"<style>{PAGE_STYLE}</style></head>")
-        .replace("</body>", f"<script>{PAGE_SCRIPT}</script></body>")
+        .replace("</body>", f"<script>{script}</script></body>")
     )

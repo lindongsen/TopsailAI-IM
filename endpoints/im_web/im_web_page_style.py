@@ -100,7 +100,7 @@ PAGE_STYLE = '''
     gap: 0.6rem;
   }
   .message {
-    max-width: min(100%, 72%);
+    max-width: min(100%, 52rem);
     width: fit-content;
     box-sizing: border-box;
     padding: 0.55rem 0.85rem;
@@ -128,8 +128,6 @@ PAGE_STYLE = '''
     gap: 0.3rem;
     margin-bottom: 0.35rem;
     font-size: 0.7rem;
-    width: 0;
-    min-width: 100%;
   }
   .message .label {
     padding: 0.08rem 0.35rem;

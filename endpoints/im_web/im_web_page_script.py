@@ -12,6 +12,10 @@ PAGE_SCRIPT = (
 (function () {
   "use strict";
 
+  // Whether the small message metadata line is shown. The server injects this
+  // from TOPSAILAI_WEIXIN_IM_WEB_SHOW_META, and it is off by default: the
+  // bubble colour already names the source.
+  var SHOW_META = __SHOW_META__;
   var messagesBox = document.getElementById("messages");
   var stateBox = document.getElementById("state");
   var noticeBox = document.getElementById("notice");
@@ -274,12 +278,14 @@ PAGE_SCRIPT = (
         label.textContent = (name ? name + ": " : "") + (value || "unknown");
         meta.appendChild(label);
       }
-      if (message.id) { appendLabel("", "#" + message.id, "label-id"); }
-      appendLabel("source", message.source, "label-source");
-      appendLabel("destination", message.destination, "label-destination");
-      appendLabel("kind", message.kind, "label-kind");
-      if (message.direction) { appendLabel("direction", message.direction, "label-secondary"); }
-      if (message.delivery) { appendLabel("delivery", message.delivery, "label-secondary"); }
+      if (SHOW_META) {
+        if (message.id) { appendLabel("", "#" + message.id, "label-id"); }
+        appendLabel("source", message.source, "label-source");
+        appendLabel("destination", message.destination, "label-destination");
+        appendLabel("kind", message.kind, "label-kind");
+        if (message.direction) { appendLabel("direction", message.direction, "label-secondary"); }
+        if (message.delivery) { appendLabel("delivery", message.delivery, "label-secondary"); }
+      }
       var time = document.createElement("span");
       time.className = "time";
       time.textContent = formatTime(message.timestamp_ms);
