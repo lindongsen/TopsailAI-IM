@@ -565,3 +565,40 @@ def test_ledger_close_button_hides_the_panel_again():
 
     assert result["className"] == ""
     assert result["toggleHidden"] is False
+
+
+def test_an_empty_submit_says_what_is_missing():
+    """Submitting with no text and no file explains what to do."""
+    result = probe(
+        """
+  elements["text"].value = "   ";
+  elements["send-form"].dispatch("submit", { preventDefault: function () {} });
+  process.stdout.write(JSON.stringify({ notice: elements["notice"].textContent }));
+"""
+    )
+
+    assert result["notice"] == "Type a message or attach a file first."
+
+
+def test_a_refused_upload_does_not_repeat_the_send_failed_prefix():
+    """A bridge error that already says send failed is not prefixed twice."""
+    result = probe(
+        """
+  global.fetch = function (url) {
+    if (url.indexOf("api/media") === 0) {
+      return Promise.resolve({ json: function () {
+        return Promise.resolve({ ok: false, error: "media send failed: prepare failed" });
+      } });
+    }
+    return Promise.resolve({ json: function () { return Promise.resolve({ ok: true }); } });
+  };
+  elements["text"].value = "hi";
+  elements["file"].files = [{ name: "a.txt" }];
+  elements["file"].dispatch("change");
+  elements["send-form"].dispatch("submit", { preventDefault: function () {} });
+  await new Promise(function (resolve) { setTimeout(resolve, 10); });
+  process.stdout.write(JSON.stringify({ notice: elements["notice"].textContent }));
+"""
+    )
+
+    assert result["notice"] == "media send failed: prepare failed"

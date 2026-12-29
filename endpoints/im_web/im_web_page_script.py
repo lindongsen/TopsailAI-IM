@@ -384,7 +384,10 @@ PAGE_SCRIPT = (
     if (selectedQuote && text.trim()) {
       text = "[Quoted message]\n" + selectedQuote.text + "\n[End quote]\n\n" + text;
     }
-    if (!text.trim() && !selectedFiles.length) { return; }
+    if (!text.trim() && !selectedFiles.length) {
+      noticeBox.textContent = "Type a message or attach a file first.";
+      return;
+    }
     noticeBox.textContent = "sending…";
     var chain = Promise.resolve();
     selectedFiles.slice().forEach(function (file) { chain = chain.then(function () { return sendFile(file); }); });
@@ -397,7 +400,10 @@ PAGE_SCRIPT = (
       renderAttachments();
       noticeBox.textContent = "sent";
       refresh(false);
-    }).catch(function (error) { noticeBox.textContent = "send failed: " + error.message; });
+    }).catch(function (error) {
+      var message = error && error.message ? error.message : "send failed";
+      noticeBox.textContent = /send failed/.test(message) ? message : "send failed: " + message;
+    });
   });
 
   fileBox.addEventListener("change", function () {
