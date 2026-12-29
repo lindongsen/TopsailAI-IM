@@ -568,6 +568,27 @@ def _stdin_text(values: dict) -> str:
     return text if isinstance(text, str) else ""
 
 
+def _has_stdin_sentinel(argv: list, command: str) -> bool:
+    """Return whether the argv carries the lone "-" stdin sentinel.
+
+    The CLI reads the text from standard input when the text slot is a lone
+    "-". The positional walk skips every token that starts with "-", so the
+    sentinel never appears in the positional list and must be looked for in
+    the raw argv.
+
+    Args:
+        argv (list): The ac argv list.
+        command (str): The command word.
+
+    Returns:
+        bool: True when a lone "-" follows the command word.
+    """
+    index = _ac_command_index(argv, command)
+    if index < 0:
+        return False
+    return "-" in argv[index + 1:]
+
+
 def _manager_content_lines(command: str, argv: list, positionals: list,
                            values: dict) -> list:
     """Return the content lines of one Manager ac start, btw or stop call.
@@ -575,9 +596,12 @@ def _manager_content_lines(command: str, argv: list, positionals: list,
     The Manager is the agent the operator follows from the phone, so its
     dispatch notices name what was sent: the task of a start, the message of a
     btw, and the reason of a stop. The text is read from the option the command
-    uses and from the positional the CLI accepts, in that order, and is bounded
-    to one line of MANAGER_CONTENT_CHARS characters. A text the core already
-    replaced with its truncation marker is dropped rather than forwarded.
+    uses, from the positional the CLI accepts, and from the stdin payload when
+    the text slot is the lone "-" sentinel, in that order. It is bounded to one
+    line of MANAGER_CONTENT_CHARS characters. A text the core already replaced
+    with its truncation marker is dropped rather than forwarded, and a stdin
+    payload the core truncated is named as such so the operator still learns
+    that a text was sent.
 
     Args:
         command (str): The command word.
@@ -592,11 +616,16 @@ def _manager_content_lines(command: str, argv: list, positionals: list,
     text = options.get("--task", "")
     if not text and len(positionals) >= 3:
         text = positionals[2]
-    if command == "start" and text == "-":
+    from_stdin = text == "-" or (not text and _has_stdin_sentinel(argv, command))
+    if from_stdin:
         text = _stdin_text(values)
     label = {"start": "task", "btw": "message", "stop": "reason"}[command]
     summary = _task_summary(text, MANAGER_CONTENT_CHARS)
-    return [f"   {label}: {summary}"] if summary else []
+    if summary:
+        return [f"   {label}: {summary}"]
+    if from_stdin and text == CORE_TRUNCATED_MARKER:
+        return [f"   {label} from stdin (too long to show)"]
+    return []
 
 
 def _ac_summary(command: str, argv: list, values: dict,
@@ -646,6 +675,35 @@ def _manager_ac_content(command: str, argv: list, values: dict) -> list:
         return []
     return _manager_content_lines(command, argv, _ac_positionals(argv, command),
                                   values)
+
+
+def is_manager_ac_content_call(payload: dict) -> bool:
+    """Return whether this payload is a Manager ac start, btw or stop call.
+
+    The Manager's dispatch notices are their own class: the operator asked to
+    see what the Manager dispatched even while the general tool-call notice
+    switch is off, because the general switch exists to silence the noisy
+    task-pool notices. The class is bounded by the same rules the content
+    lines use: the ac tool, the after phase, one of the three commands, the
+    Manager identity, and the content switch.
+
+    Args:
+        payload (dict): The Hook Point payload.
+
+    Returns:
+        bool: True when the payload is a Manager ac content notice.
+    """
+    if payload.get("tool_name") != AC_TOOL:
+        return False
+    if _phase(payload) != "after":
+        return False
+    argv = _ac_argv(_argument_values(payload))
+    command = _ac_command(argv)
+    if command not in MANAGER_CONTENT_COMMANDS:
+        return False
+    if not is_manager_agent():
+        return False
+    return resolve_manager_content_enabled()
 
 
 def resolve_identity_label() -> str:
@@ -903,7 +961,11 @@ def main(**payload) -> dict:
             break the tool call.
     """
     try:
-        if not resolve_tool_notify_enabled():
+        # The Manager's ac start/btw/stop notices are their own class: the
+        # operator asked to see what the Manager dispatched even while the
+        # general tool-call switch is off, because that switch exists to
+        # silence the noisy task-pool notices.
+        if not is_manager_ac_content_call(payload) and not resolve_tool_notify_enabled():
             sys.stderr.write(
                 "[weixin-tool-notify] disabled by "
                 f"{TOOL_NOTIFY_ENABLED_ENV}\n"

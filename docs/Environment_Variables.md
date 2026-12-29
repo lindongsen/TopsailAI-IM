@@ -333,26 +333,34 @@ bridge timeout is capped at 3000 ms so the Hook Point's five second aggregate
 deadline is not consumed. `TOPSAILAI_HOOK_POINTS` is read once at agent
 startup, so a running session must be restarted to pick up the change.
 
-`TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED` (bool, default `1`) turns the whole class
-of tool-call notices off: set it to `0` and the Module returns before it builds
-any notice, so no `operate_task_pool` or `ac` notice is sent. It is on by
-default, which is the behaviour before the switch existed, and only an explicit
-false spelling (`0`, `false`, `no`, `off`) disables it, so a typo cannot silently
-silence the notices. The Module runs inside the agent process, so the value
-reaches it through the listener's environment and a running agent must be
+`TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED` (bool, default `1`) turns the tool-call
+notice class off: set it to `0` and the Module returns before it builds any
+notice, so no `operate_task_pool` or `ac` notice is sent. One exception is the
+Manager's `ac` start, btw and stop notice, which is its own class and is still
+sent while this switch is off, because the switch exists to silence the noisy
+task-pool notices and the operator asked to see what the Manager dispatched. It
+is on by default, which is the behaviour before the switch existed, and only an
+explicit false spelling (`0`, `false`, `no`, `off`) disables it, so a typo cannot
+silently silence the notices. The Module runs inside the agent process, so the
+value reaches it through the listener's environment and a running agent must be
 restarted to pick up a change.
 
 `TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY` (bool, default `1`) controls
-whether the Manager's `ac` start, btw and stop notices carry the call content —
-the task of a start, the message of a btw, and the reason of a stop — in
+whether the Manager's `ac` start, btw and stop notices carry the call content -
+the task of a start, the message of a btw, and the reason of a stop - in
 addition to the endpoint and target. The Manager is recognised by the absence of
 `TOPSAILAI_TASK_ID`, the same discriminator the reply and summary hooks use; a
 member agent always keeps the metadata-only notice, because the Manager reports
 the member's result and a second copy of its text would only duplicate it. The
-text is bounded to one line of 240 characters and a payload string the core
-already replaced with its truncation marker is dropped rather than forwarded.
-It is on by default and only an explicit false spelling (`0`, `false`, `no`,
-`off`) turns the content off while keeping the metadata-only notice.
+text is read from the option the command uses, from the positional the CLI
+accepts, and from the stdin payload when the text slot is the lone `-` sentinel,
+in that order. It is bounded to one line of 240 characters; a payload string the
+core already replaced with its truncation marker is not forwarded, and a stdin
+payload the core truncated is named as `from stdin (too long to show)` so the
+operator still learns that a text was sent. The `stop` command carries no reason
+in the CLI, so its notice names the endpoint and the target only. It is on by
+default and only an explicit false spelling (`0`, `false`, `no`, `off`) turns the
+content off while keeping the metadata-only notice.
 
 ### Summary WeChat notification
 
