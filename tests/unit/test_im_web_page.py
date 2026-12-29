@@ -518,3 +518,11 @@ def test_the_id_label_is_the_first_meta_label():
     assert result["texts"][0] == "#1"
     assert result["classes"][1] == "label label-source"
     assert result["texts"][1] == "source: user_wechat"
+
+
+def test_bubble_is_wide_enough_for_the_meta_row_to_stay_on_one_line():
+    """The bubble may grow to hold the whole meta row, so the row does not wrap."""
+    document = im_web_page.render_page()
+
+    assert ".message {\n    max-width: min(100%, 52rem);" in document
+    assert "width: 0;\n    min-width: 100%;" not in document
