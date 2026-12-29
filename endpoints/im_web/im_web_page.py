@@ -20,25 +20,33 @@ PAGE_BODY = r'''<!DOCTYPE html>
 <title>__TITLE__</title>
 </head>
 <body>
-<header><h1>__TITLE__</h1><span id="state">connecting…</span></header>
+<header><h1>__TITLE__</h1><span id="state">connecting…</span><label class="session-filter">Session <input id="session-filter" type="text" placeholder="all sessions"></label><button type="button" id="session-clear" hidden aria-label="Clear session filter">×</button><button type="button" id="ledger-toggle" aria-label="Show task ledger">Ledger</button></header>
 <main>
   <section id="chat-panel">
-    <div id="messages"><p class="empty">No messages yet.</p></div>
-    <button type="button" id="scroll-hint" hidden>New messages below</button>
+    <div class="messages-wrap">
+      <div id="messages"><p class="empty">No messages yet.</p></div>
+      <button type="button" id="scroll-hint" hidden>New messages below</button>
+    </div>
     <form id="send-form">
       <div id="quote-preview" hidden><span id="quote-text"></span><button type="button" id="quote-clear">×</button></div>
-      <textarea id="text" placeholder="Type a message; Enter sends, Shift+Enter adds a newline" rows="5"></textarea>
+      <textarea id="text" placeholder="Type a message; Enter sends, Shift+Enter adds a newline" rows="2"></textarea>
       <div id="attachments"></div>
       <div class="composer-actions"><label class="file-picker">Attach<input type="file" id="file" multiple></label><button type="submit">Send</button></div>
     </form>
     <div id="notice"></div>
   </section>
   <aside id="ledger-panel">
-    <h2>Task ledger</h2>
+    <div class="ledger-head"><h2>Task ledger</h2><button type="button" id="ledger-refresh">Refresh</button><button type="button" id="ledger-close" aria-label="Close task ledger">×</button></div>
+    <input id="ledger-filter" type="search" placeholder="Filter ledger" aria-label="Filter ledger entries">
     <div id="ledger-tree"></div>
-    <article id="ledger-document"><p class="empty">Select a ledger file.</p></article>
   </aside>
 </main>
+<div id="ledger-modal" hidden role="dialog" aria-modal="true" aria-labelledby="ledger-modal-title">
+  <div class="ledger-modal-box">
+    <div class="ledger-modal-head"><h3 id="ledger-modal-title"></h3><button type="button" id="ledger-modal-close" aria-label="Close">×</button></div>
+    <article id="ledger-document"></article>
+  </div>
+</div>
 </body>
 </html>
 '''

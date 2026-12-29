@@ -30,11 +30,15 @@ class ChannelPolicy(Protocol):
         """Return a channel refusal for a recipient, or an empty string."""
 
     def pending_target(
-        self, *, consume: bool = False, allow_fallback: bool = False
+        self,
+        *,
+        consume: bool = False,
+        allow_fallback: bool = False,
+        session_id: str = "",
     ) -> str:
         """Resolve a pending target, optionally consuming or falling back."""
 
-    def restore_pending_target(self, recipient: str) -> None:
+    def restore_pending_target(self, recipient: str, session_id: str = "") -> None:
         """Restore a consumed target after a failed delivery."""
 
     def missing_pending_reason(self) -> str:
@@ -73,12 +77,16 @@ class NoOpChannelPolicy:
         return ""
 
     def pending_target(
-        self, *, consume: bool = False, allow_fallback: bool = False
+        self,
+        *,
+        consume: bool = False,
+        allow_fallback: bool = False,
+        session_id: str = "",
     ) -> str:
         """Return no target because this policy owns no pending state."""
         return ""
 
-    def restore_pending_target(self, recipient: str) -> None:
+    def restore_pending_target(self, recipient: str, session_id: str = "") -> None:
         """Do nothing because this policy never consumes a target."""
 
     def missing_pending_reason(self) -> str:

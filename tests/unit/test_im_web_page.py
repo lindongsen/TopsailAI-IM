@@ -136,6 +136,7 @@ var elements = {};
 [
   "messages", "state", "notice", "send-form", "text", "file", "attachments",
   "quote-preview", "quote-text", "quote-clear", "ledger-tree", "ledger-document",
+  "ledger-refresh", "ledger-modal", "ledger-modal-title", "ledger-modal-close",
   "scroll-hint"
 ].forEach(function (id) {
   elements[id] = makeElement("div");
@@ -144,7 +145,16 @@ global.document = {
   getElementById: function (id) { return elements[id]; },
   createElement: function (tag) { return makeElement(tag); },
   createTextNode: function (text) { return { textContent: text }; },
-  createDocumentFragment: function () { return makeElement("fragment"); }
+  createDocumentFragment: function () { return makeElement("fragment"); },
+  addEventListener: function (name, fn) {
+    if (!this.listeners) { this.listeners = {}; }
+    if (!this.listeners[name]) { this.listeners[name] = []; }
+    this.listeners[name].push(fn);
+  },
+  dispatch: function (name, event) {
+    var list = (this.listeners || {})[name] || [];
+    list.forEach(function (fn) { fn(event || {}); });
+  }
 };
 var stored = {};
 global.localStorage = {
@@ -333,6 +343,52 @@ def test_user_source_messages_sit_on_the_right_and_colour_the_bubble():
     assert 'appendLabel("kind", message.kind, "label-kind")' in document
 
 
+def test_bubble_background_is_prominent_and_covers_the_small_text():
+    """The bubble colour is strong and the small labels do not paint over it."""
+    document = im_web_page.render_page()
+
+    assert ".message.source-user-wechat { background: #2563eb55; }" in document
+    assert ".message.source-im-web { background: #7c3aed55; }" in document
+    assert ".message.source-agent { background: #04785755; }" in document
+    assert ".message.source-scheduler { background: #b4530955; }" in document
+    assert ".message.source-hook { background: #a21caf55; }" in document
+    assert ".message.source-system { background: #47556955; }" in document
+    assert ".message.source-command { background: #0369a155; }" in document
+    assert ".message .label-source { color: inherit; background: transparent; }" in document
+    assert ".message .label-destination { color: inherit; background: transparent; }" in document
+    assert ".message .label-kind { color: inherit; background: transparent; }" in document
+    assert ".message .label-secondary { color: inherit; background: transparent; }" in document
+
+
+def test_meta_text_sits_inside_the_message_box():
+    """The small meta text is a child of the message element, not a sibling."""
+    result = json.loads(
+        _run_node(
+            _DOM_HARNESS
+            + "\n"
+            + _page_script()
+            + "\n"
+            + """
+(async function () {
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var item = elements.messages.children[0];
+  var meta = item.children.filter(function (child) { return child.className === "meta"; });
+  process.stdout.write(JSON.stringify({
+    childClasses: item.children.map(function (child) { return child.className; }),
+    metaCount: meta.length,
+    metaLabels: meta.length ? meta[0].children.map(function (c) { return c.className; }) : []
+  }));
+})();
+"""
+        )
+    )
+
+    assert result["childClasses"] == ["meta", "body"]
+    assert result["metaCount"] == 1
+    assert "label label-source" in result["metaLabels"]
+    assert "time" in result["metaLabels"]
+
+
 def test_render_places_user_sources_right_and_keeps_the_reader_scroll():
     """Rendered classes follow the source, and a scrolled-up reader keeps position."""
     result = json.loads(
@@ -366,3 +422,42 @@ def test_enter_sends_and_shift_enter_keeps_a_newline():
     assert 'event.key !== "Enter" || event.shiftKey || event.isComposing' in document
     assert "event.preventDefault();" in document
     assert "form.requestSubmit();" in document
+
+
+def test_page_shows_a_short_id_when_the_message_has_one():
+    """The page renders the persisted id as a compact label at the meta start."""
+    document = im_web_page.render_page()
+
+    assert 'appendLabel("", "#" + message.id, "label-id")' in document
+    assert "if (message.id)" in document
+    assert ".message .label-id { color: inherit;" in document
+    assert "id / 编号" not in document
+
+
+def test_the_id_label_is_the_first_meta_label():
+    """The id chip leads the meta line, ahead of source and the other labels."""
+    result = json.loads(
+        _run_node(
+            _DOM_HARNESS
+            + "\n"
+            + _page_script()
+            + "\n"
+            + """
+(async function () {
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var meta = elements.messages.children[0].children.filter(function (child) {
+    return child.className === "meta";
+  })[0];
+  process.stdout.write(JSON.stringify({
+    classes: meta.children.map(function (child) { return child.className; }),
+    texts: meta.children.map(function (child) { return child.textContent; })
+  }));
+})();
+"""
+        )
+    )
+
+    assert result["classes"][0] == "label label-id"
+    assert result["texts"][0] == "#1"
+    assert result["classes"][1] == "label label-source"
+    assert result["texts"][1] == "source: user_wechat"

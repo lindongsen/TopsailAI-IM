@@ -206,3 +206,69 @@ def test_a_store_that_cannot_be_read_seeds_nothing(tmp_path):
     listener._seed_outbound_from_store()
 
     assert listener._state.recent(10, include_outbound=True) == []
+
+
+def test_an_inbound_message_record_carries_the_persisted_row_id(tmp_path):
+    """The recent record names the same row the store wrote."""
+    listener = _listener(tmp_path)
+
+    asyncio.run(listener._handle_inbound(_inbound("hello agent")))
+
+    rows = listener._message_store.recent(limit=10)
+    messages = listener._state.recent(10, include_meta=True)
+    assert messages[0]["id"] == rows[0].id
+    listener._message_store.close()
+
+
+def test_a_handled_command_record_carries_the_persisted_row_id(tmp_path):
+    """A command is recorded directly, and its recent record names that row."""
+    listener = _listener(tmp_path)
+
+    asyncio.run(listener._handle_inbound(_inbound("/list")))
+
+    rows = listener._message_store.recent(limit=10)
+    inbound = [row for row in rows if row.direction == im_bridge.DIRECTION_IN]
+    messages = listener._state.recent(10, include_meta=True)
+    assert messages[0]["id"] == inbound[0].id
+    listener._message_store.close()
+
+
+def test_an_outbound_text_record_carries_the_persisted_row_id(tmp_path):
+    """A direct outbound send records one row and the recent record names it."""
+    listener = _listener(tmp_path)
+    listener._state.remember_context(SENDER, "ctx-1")
+
+    asyncio.run(listener._send_text(SENDER, "reply text"))
+
+    rows = listener._message_store.recent(limit=10)
+    messages = listener._state.recent(
+        10, include_outbound=True, include_meta=True
+    )
+    assert len(rows) == 1
+    assert messages[0]["id"] == rows[0].id
+    listener._message_store.close()
+
+
+def test_a_bridge_dispatched_outbound_text_reuses_the_row_without_duplicating(tmp_path):
+    """The bridge already persisted the row, so delivery must not write a second."""
+    listener = _listener(tmp_path)
+    listener._state.remember_context(SENDER, "ctx-1")
+    message = im_bridge.BridgeMessage(
+        source=im_bridge.SOURCE_AGENT,
+        text="reply text",
+        user_id=SENDER,
+        destination=im_bridge.SOURCE_USER_WECHAT,
+        direction=im_bridge.DIRECTION_OUT,
+        delivery=im_bridge.DELIVERY_PENDING,
+    )
+
+    result = asyncio.run(listener._bridge_bus.dispatch(message))
+
+    rows = listener._message_store.recent(limit=10)
+    messages = listener._state.recent(
+        10, include_outbound=True, include_meta=True
+    )
+    assert result.row_id == rows[0].id
+    assert len(rows) == 1
+    assert messages[0]["id"] == rows[0].id
+    listener._message_store.close()

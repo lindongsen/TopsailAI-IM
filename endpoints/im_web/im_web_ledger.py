@@ -45,6 +45,30 @@ def _safe_path(path: str, allow_root: bool = True) -> str:
     return normalized
 
 
+def _natural_key(name: str) -> tuple:
+    """Split a name into digit and text runs so `853.` sorts above `100.`.
+
+    Args:
+        name (str): One entry name.
+
+    Returns:
+        tuple: Alternating text and integer parts, comparable across names.
+    """
+    parts = []
+    digits = ""
+    for character in name:
+        if character.isdigit():
+            digits += character
+            continue
+        if digits:
+            parts.append((1, int(digits), ""))
+            digits = ""
+        parts.append((0, 0, character))
+    if digits:
+        parts.append((1, int(digits), ""))
+    return tuple(parts)
+
+
 class LedgerReader:
     """Bounded, read-only access to one topsailai-data object."""
 
@@ -117,7 +141,11 @@ class LedgerReader:
         for entry in entries:
             if isinstance(entry, str) and entry.startswith("Error:"):
                 raise LedgerError(entry)
-        names = sorted(str(entry) for entry in entries if isinstance(entry, str))
+        names = sorted(
+            (str(entry) for entry in entries if isinstance(entry, str)),
+            key=_natural_key,
+            reverse=True,
+        )
         files = set()
         if names:
             # `list-dirs` names both files and folders. Ask `file list` for the
@@ -131,9 +159,14 @@ class LedgerReader:
             if not isinstance(listed, dict):
                 raise LedgerError("ledger CLI returned invalid file data")
             files = set(listed.get("files") or [])
+        # The sidebar lists newest first: folders stay above files so the tree
+        # stays navigable, and each group is in descending name order.
+        folders = [name for name in names if name not in files]
+        regular = [name for name in names if name in files]
         return {
             "path": folder,
-            "entries": [{"name": name, "folder": name not in files} for name in names],
+            "entries": [{"name": name, "folder": True} for name in folders]
+            + [{"name": name, "folder": False} for name in regular],
         }
 
     def read_file(self, path: str) -> dict:

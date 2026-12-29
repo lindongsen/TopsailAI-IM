@@ -234,7 +234,7 @@ def test_im_web_modules_import_under_python_38():
         "sys.path.insert(0, sys.argv[1]); "
         "sys.path.insert(0, sys.argv[2]); "
         "import im_web_config, im_web_bridge, im_web_ledger, im_web_media, im_web_page, "
-        "im_web_page_script, im_web_page_style, im_web_server; "
+        "im_web_page_parser, im_web_page_script, im_web_page_style, im_web_server; "
         "print(sys.version.split()[0])"
     )
     result = subprocess.run(
@@ -554,6 +554,7 @@ def test_makefile_im_web_payload_carries_the_channel_and_its_bridge_client():
         "endpoints/im_web/im_web_ledger.py",
         "endpoints/im_web/im_web_media.py",
         "endpoints/im_web/im_web_page.py",
+        "endpoints/im_web/im_web_page_parser.py",
         "endpoints/im_web/im_web_page_script.py",
         "endpoints/im_web/im_web_page_style.py",
         "endpoints/im_web/im_web_server.py",

@@ -254,6 +254,24 @@ def call_bridge(payload: dict, socket_path: str, timeout_s: float) -> dict:
     return json.loads(raw.decode("utf-8"))
 
 
+def resolve_session_id() -> str:
+    """Return the session id that produced this answer, or an empty string.
+
+    Multi-user mode keeps one pending-reply slot per session, so the bridge
+    needs to know which session this answer belongs to. TopsailAI sets
+    TOPSAILAI_SESSION_ID for every agent process and forwards it to every hook
+    by default, so the value arrives with no configuration change. An empty
+    value keeps the shared single-user slot, which is what single-user mode
+    uses.
+
+    Returns:
+        str: The session id, or an empty string when absent.
+    """
+    return (
+        os.environ.get("TOPSAILAI_SESSION_ID", "").strip()
+        or os.environ.get("SESSION_ID", "").strip()
+    )
+
 
 def resolve_agent_id() -> str:
     """Return a stable identity for the agent that produced this answer.
@@ -367,14 +385,18 @@ def main() -> int:
 
     socket_path = resolve_socket_path()
     timeout_s = resolve_timeout_s()
+    payload = {
+        "action": "reply_agent",
+        "text": clamp_text(text),
+        "agent_id": resolve_agent_id(),
+    }
+    session_id = resolve_session_id()
+    if session_id:
+        payload["session_id"] = session_id
 
     try:
         reply = call_bridge(
-            {
-                "action": "reply_agent",
-                "text": clamp_text(text),
-                "agent_id": resolve_agent_id(),
-            },
+            payload,
             socket_path,
             timeout_s,
         )

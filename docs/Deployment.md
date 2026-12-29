@@ -455,9 +455,12 @@ each use their requested representation once; a failed upload or final send is
 final and is not retried. The bridge still accepts `fallback_as_file=false` from
 other callers, which makes voice return unsupported.
 
-Voice-to-MP3 fallback requires `ffmpeg` on the listener host. The Debian package
-declares `ffmpeg` as a runtime dependency; source-based installations must
-provide it separately before voice fallback is used.
+`ffmpeg` is optional on the listener host. The Debian package declares it as a
+recommendation (`Recommends: ffmpeg`), so the package installs and the listener
+runs without it. When it is absent, inbound voice and video payloads are stored
+under their original extension and the delivered text says the conversion was
+skipped, and outbound voice is sent as the original file under its own name; the
+skip is logged. Install `ffmpeg` to get converted MP3/WAV/MP4 media instead.
 
 Outbound media uses the same conversation context-token rule as text: a user
 who has never messaged the bot cannot receive a proactive media message. A tool
@@ -556,7 +559,7 @@ sudo systemctl status topsailai-weixin-im-web
 journalctl -u topsailai-weixin-im-web -f
 ```
 
-It binds `127.0.0.1:8787` by default and serves the page at `/`. Messages appear in one arrival-ordered flow; a message whose source belongs to the user (`user_wechat` or `im_web`) sits on the right and every other source sits on the left, the bubble background colour names the source, and the small source, destination, and kind labels stay neutral; direction and delivery appear only as secondary metadata. A new message scrolls the view only when the reader is already at the bottom; otherwise the scroll position is preserved and a hint offers to jump to the newest message. Text typed on the page enters the normal inbound intake as source `im_web` and is routed by the bridge to the default `agent` destination; it is not copied to external WeChat. Enter submits the text, while Shift+Enter inserts a newline. The title is `TopsailAI IM`.
+It binds `127.0.0.1:8787` by default and serves the page at `/`. Messages appear in one arrival-ordered flow; a message whose source belongs to the user (`user_wechat` or `im_web`) sits on the right and every other source sits on the left, a prominent bubble background colour names the source and carries the small source, destination, and kind labels inside the same box; direction and delivery appear only as secondary metadata. A new message scrolls the view only when the reader is already at the bottom; otherwise the scroll position is preserved and a hint offers to jump to the newest message. Text typed on the page enters the normal inbound intake as source `im_web` and is routed by the bridge to the default `agent` destination; it is not copied to external WeChat. Enter submits the text, while Shift+Enter inserts a newline. The title is `TopsailAI IM`.
 
 An explicitly selected image, video, or file is still sent to external WeChat through `send_media`. The upload is stored only for the duration of that request and is deleted after the bridge answers. There is no login or user identity in the page. The first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS` supplies the existing intake and media context; an empty value is refused rather than guessed.
 

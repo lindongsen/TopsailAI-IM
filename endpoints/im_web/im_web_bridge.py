@@ -102,7 +102,15 @@ def status(config):
     return _call(config, {"action": "status"})
 
 
-def recent(config, limit, include_outbound=True, include_meta=True, after_id=None, before_id=None):
+def recent(
+    config,
+    limit,
+    include_outbound=True,
+    include_meta=True,
+    after_id=None,
+    before_id=None,
+    session_id="",
+):
     """Read the newest messages the bridge has observed.
 
     The page asks for both bounded record buffers so it can show one
@@ -117,6 +125,10 @@ def recent(config, limit, include_outbound=True, include_meta=True, after_id=Non
         include_outbound (bool): Whether to merge the outbound messages in.
         include_meta (bool): Whether to add the source, destination and
             delivery labels.
+        after_id (int | None): Select rows newer than this id.
+        before_id (int | None): Select rows older than this id.
+        session_id (str): Optional session filter; a non-empty value selects
+            only the records that belong to that session.
 
     Returns:
         list[dict]: The messages, oldest first.
@@ -135,6 +147,7 @@ def recent(config, limit, include_outbound=True, include_meta=True, after_id=Non
             "persisted": True,
             **({"after_id": after_id} if after_id is not None else {}),
             **({"before_id": before_id} if before_id is not None else {}),
+            **({"session_id": session_id} if session_id else {}),
         },
     )
     if not reply.get("ok"):
@@ -147,7 +160,7 @@ def recent(config, limit, include_outbound=True, include_meta=True, after_id=Non
     return [message for message in messages if isinstance(message, dict)]
 
 
-def durable_recent(config, limit):
+def durable_recent(config, limit, session_id=""):
     """Read the newest messages from the durable store, oldest first.
 
     This is the one recorded exception to the channel's socket-only rule: when
@@ -158,6 +171,8 @@ def durable_recent(config, limit):
     Args:
         config (im_web_config.ImWebConfig): Resolved im_web channel configuration.
         limit (int): How many messages to ask for, 1 to 50.
+        session_id (str): Optional session filter; a non-empty value selects
+            only the rows that belong to that session.
 
     Returns:
         list[dict]: The newest messages, oldest first.
@@ -169,7 +184,7 @@ def durable_recent(config, limit):
     bounded = max(1, min(int(limit), MAX_RECENT_LIMIT))
     store_url = getattr(config, "message_store_url", "")
     try:
-        return weixin_direct_store.read_recent(store_url, bounded)
+        return weixin_direct_store.read_recent(store_url, bounded, session_id)
     except (OSError, ValueError) as error:
         raise BridgeError(f"error: durable message store unavailable: {error}") from error
 

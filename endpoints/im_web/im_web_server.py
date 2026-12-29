@@ -66,10 +66,11 @@ SEND_HEADER = "X-Requested-With"
 SEND_HEADER_VALUE = "topsailai-weixin-im-web"
 # The fields the page is allowed to see. `user_id` is deliberately absent: the
 # channel has no user concept and must not disclose the transport identity.
-# Source, destination and kind are the page's primary labels. Direction and
-# delivery are secondary labels retained when the bridge reported them.
+# Source, destination and kind are the page's primary labels. The persisted id,
+# direction, and delivery are secondary labels retained when the bridge reported
+# them.
 VISIBLE_FIELDS = ("text", "kind", "timestamp_ms", "source", "destination")
-OPTIONAL_VISIBLE_FIELDS = ("id", "direction", "delivery")
+OPTIONAL_VISIBLE_FIELDS = ("id", "direction", "delivery", "session_id")
 
 
 def _visible(message):
@@ -113,9 +114,8 @@ class ImWebChannel:
         if self._log is not None:
             self._log.write("im_web: " + text)
 
-    def messages(self, after_id=None, before_id=None):
+    def messages(self, after_id=None, before_id=None, session_id=""):
         """Read the newest messages in both directions and the login state.
-
         When the bridge socket is unreachable the listener is not running, so
         the read falls back to the durable message store and reports that the
         listener is down. A store that cannot be read is still an explicit
@@ -128,10 +128,14 @@ class ImWebChannel:
         try:
             state = im_web_bridge.status(self._config)
             messages = im_web_bridge.recent(
-                self._config, self._config.max_messages, after_id=after_id, before_id=before_id
+                self._config,
+                self._config.max_messages,
+                after_id=after_id,
+                before_id=before_id,
+                session_id=session_id,
             )
         except im_web_bridge.BridgeError as error:
-            return self._durable_messages(str(error))
+            return self._durable_messages(str(error), session_id)
         return {
             "ok": True,
             "logged_in": bool(state.get("logged_in")),
@@ -187,11 +191,12 @@ class ImWebChannel:
         except im_web_ledger.LedgerError as error:
             return {"ok": False, "error": str(error)}
         return {"ok": True, **document}
-    def _durable_messages(self, bridge_error):
+    def _durable_messages(self, bridge_error, session_id=""):
         """Read the durable store after the bridge socket was unreachable.
 
         Args:
             bridge_error (str): The bridge failure that triggered the fallback.
+            session_id (str): Optional session filter forwarded to the store.
 
         Returns:
             dict: The durable read result, or the bridge error when the store
@@ -199,7 +204,7 @@ class ImWebChannel:
         """
         try:
             messages = im_web_bridge.durable_recent(
-                self._config, self._config.max_messages
+                self._config, self._config.max_messages, session_id
             )
         except im_web_bridge.BridgeError as error:
             return {
@@ -434,7 +439,13 @@ class ImWebHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self._send_json(400, {"ok": False, "error": "message cursor must be an integer"})
                 return
-            self._send_json(200, self.channel.messages(after_id=after_id, before_id=before_id))
+            session_id = (query.get("session_id") or [""])[0]
+            self._send_json(
+                200,
+                self.channel.messages(
+                    after_id=after_id, before_id=before_id, session_id=session_id
+                ),
+            )
             return
         if path.startswith("/api/media/"):
             self._get_media(path[len("/api/media/"):])

@@ -29,6 +29,7 @@ This document defines the boundary between the WeChat iLink bridge and TopsailAI
 | S-09 | Local im_web channel | WeChat iLink bridge | im_web channel to bridge | WeChat bridge |
 | S-10 | Operator or failover component | WeChat iLink bridge | Marker file to listener | WeChat bridge |
 | S-11 | Any endpoint | im_bridge message bus | Endpoint to bridge, bridge to destination | im_bridge |
+| S-12 | WeChat user | TopsailAI agent session | User to session, session to user | WeChat bridge |
 
 ## S-01 TopsailAI CLI boundary
 
@@ -119,8 +120,11 @@ content the operator sent.
   the bounded media location, and named by absolute path. The bridge MUST name
   the file with an extension the agent's multimodal tool maps to a MIME type,
   because that tool selects the reader from the extension. A payload whose
-  extension is not accepted MUST be converted first, and when no converter is
-  available the placeholder is kept rather than a path the agent cannot open.
+  extension is not accepted MUST be converted first. ffmpeg is optional: when no
+  converter is installed the original bytes are stored under their real
+  extension and the delivered text states that the conversion was skipped, so
+  the message is never dropped; when a converter is installed but fails, the
+  placeholder is kept rather than a path the agent cannot open.
 - Voice and video carry separate size caps. A video is larger than an image, so
   it MUST NOT inherit the image cap, and neither cap may be unbounded: one
   message must not be able to exhaust memory or disk.
@@ -276,7 +280,7 @@ Direction: bridge to WeChat. Transport class: authenticated iLink JSON requests 
 
 Source authorization is fail-closed. Approved roots are configured at startup. The bridge resolves the path and every root, requires the source to remain below one root, rejects a root itself, and requires a regular non-empty file. Image, video, and voice use extension allowlists appropriate to their kind; file accepts any safe basename. Image, file, and voice share a bounded media cap and video has its own larger bounded cap. Validation occurs before file contents are read or any upload request is made.
 
-Outbound native voice rendering is unavailable at the external iLink boundary: WeChat accepts a bot `voice_item` and may return a message identifier but does not render the message in clients. The Boolean `fallback_as_file` remains accepted for compatibility. For voice it selects the only supported representation before delivery: true converts the bounded source to MP3 and sends one file item, while false rejects voice before upload. Image, video, and file each use their requested representation once; a native image or video failure never triggers a file send. The bridge cannot observe whether a client rendered an API-accepted item, so it never speculatively sends a second representation.
+Outbound native voice rendering is unavailable at the external iLink boundary: WeChat accepts a bot `voice_item` and may return a message identifier but does not render the message in clients. The Boolean `fallback_as_file` remains accepted for compatibility. For voice it selects the only supported representation before delivery: true converts the bounded source to MP3 and sends one file item, while false rejects voice before upload. ffmpeg is optional: when no converter is installed the original file is sent unchanged under its own name and the skip is logged, so the operator still receives the audio. Image, video, and file each use their requested representation once; a native image or video failure never triggers a file send. The bridge cannot observe whether a client rendered an API-accepted item, so it never speculatively sends a second representation.
 
 The CDN upload uses a fresh random file key and AES key per message. The `CDNMedia.aes_key` field carries Base64 of the AES key's lowercase hexadecimal text, matching the client-visible media convention verified by the deployed iLink implementations. The upload-URL request carries the plaintext size and MD5 plus the padded ciphertext size. Only the encrypted bytes are uploaded. Every upload request is attempted once; any HTTP, transport, server, malformed-response, or missing-`x-encrypted-param` failure is final and is reported to the caller. A send is successful only after the final iLink message request succeeds.
 
@@ -359,13 +363,13 @@ Direction: im_web channel to bridge. The channel is the only caller; the bridge 
 Transport class: the same JSON-line protocol over the bridge Unix socket that every other client uses, through the shared client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of the socket call and its failure wording. The channel adds no bridge action: it uses the existing `recent`, `status`, `inject_inbound` and `send_media` actions, because the dispatch table is pinned by the skill document guard and the skill belongs to another ledger. The page reads the bridge records through `recent` with the optional `include_outbound` and `include_meta` parameters; a caller that omits them keeps the inbound-only reply shape. The page also asks `recent` for the persisted message-bus history through the opt-in `persisted` parameter, and pages through it with the `after_id` and `before_id` cursors, which are mutually exclusive positive integers; a caller that omits `persisted` keeps the in-memory bounded view, so the persisted history is an im_web-only read and never changes another caller's reply shape.
 Transport class: the same JSON-line protocol over the bridge Unix socket that every other client uses, through the shared client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of the socket call and its failure wording. The channel adds no bridge action: it uses the existing `recent`, `status`, `inject_inbound` and `send_media` actions, because the dispatch table is pinned by the skill document guard and the skill belongs to another ledger. The page reads the bridge records through `recent` with the optional `include_outbound` and `include_meta` parameters; a caller that omits them keeps the inbound-only reply shape. One recorded exception: when the bridge socket is unreachable, the page reads the same bounded recent history directly from the configured im_bridge message store through the shared stdlib reader in `plugin_weixin/weixin_direct_store.py`, so an im_web-only message written while the listener was down stays visible. That read is limited to the message store, is used only after the socket call fails, and gives the channel no conversation state.
 
-Exchanged semantics: the page reads one arrival-ordered list of the messages the listener has recorded in its bounded inbound and outbound views. Every visible message carries its source, destination and kind labels, with direction and delivery retained when the bridge reported them. The page places a message whose source belongs to the user (`user_wechat` or `im_web`) on the right and every other source on the left, and names the source through the bubble background colour while the small labels stay neutral; colour is never the only distinction. A new message scrolls the view only when the reader is already at the bottom; otherwise the scroll position is preserved and a hint offers to jump to the newest message. A text message submitted by the page enters the listener's existing inbound intake through `inject_inbound`, with source `im_web`; the bridge routes the resulting message to the default `agent` destination. The channel MUST NOT call `send` to copy that text to external WeChat, because im_web and `user_wechat` are independent endpoints and only the destination selected by the bridge receives the message. The configured operator from the first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS` supplies the user context required by the existing inbound intake; an empty allowlist leaves no context and the channel refuses instead of guessing one. Enter submits the text and Shift+Enter inserts a newline. The page carries no user identity: no login, account, or user id appears in its document or API.
+Exchanged semantics: the page reads one arrival-ordered list of the messages the listener has recorded in its bounded inbound and outbound views. Every visible message carries its source, destination and kind labels, with direction and delivery retained when the bridge reported them; when the bridge reported a persisted message id, the page also shows a compact short id (`#<id>`) beside those labels, and a message that was never persisted carries no id. The page places a message whose source belongs to the user (`user_wechat` or `im_web`) on the right and every other source on the left, and names the source through a prominent bubble background colour that also carries the small labels, which paint no chip of their own; colour is never the only distinction. A new message scrolls the view only when the reader is already at the bottom; otherwise the scroll position is preserved and a hint offers to jump to the newest message. A text message submitted by the page enters the listener's existing inbound intake through `inject_inbound`, with source `im_web`; the bridge routes the resulting message to the default `agent` destination. The channel MUST NOT call `send` to copy that text to external WeChat, because im_web and `user_wechat` are independent endpoints and only the destination selected by the bridge receives the message. The configured operator from the first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS` supplies the user context required by the existing inbound intake; an empty allowlist leaves no context and the channel refuses instead of guessing one. Enter submits the text and Shift+Enter inserts a newline. The page carries no user identity: no login, account, or user id appears in its document or API.
 
 The page also lets the operator quote one message. A quote is a reference to a message the page already shows, never a second copy of the conversation: the composer displays the quoted body, the submitted text carries the quoted body ahead of the operator's own text in the same readable form the WeChat intake uses, and the resulting bubble shows the quoted summary above the reply. A quote is cleared once the message is sent, and the page never invents quoted content it did not receive.
 
 The page also offers an explicit media-to-WeChat operation. When the operator selects an image, video, or file, the channel writes the uploaded bytes into its own upload directory, which defaults to `<state>/media/im-web-uploads` inside the listener's default outbound-media root, and asks the bridge's `send_media` action to deliver the file to `user_wechat`. This is an explicitly selected destination, not a copy of an im_web message. The channel repeats the bridge's extension sets and size caps locally because it must not import the listener, while the bridge remains authoritative. The bridge's reply names the persisted message id, and on success the channel keeps the stored file for a bounded display window, indexed by that id, so the page can show the image or link the message refers to; a refused or failed send deletes the file at once, and any leftover is pruned by age and by a count cap. The channel serves a kept upload only through its own media route, only to an allowed host, and only for a message id it indexed. The page renders Markdown through DOM nodes built with `textContent`, never markup; only http, https and mailto links become anchors.
 
-The page also offers a read-only ledger browser in its right sidebar. The ledger is one topsailai-data object named by `TOPSAILAI_WEIXIN_LEDGER_OBJECT`, which is configuration and never a hardcoded object id; an empty value disables the browser instead of guessing one. The channel reads the object only through the topsailai-data CLI, never the filesystem, and only the object-relative paths the CLI reports: an absolute path, a traversal, or a non-Markdown file is refused before any read, and a file read is bounded so one large document cannot exhaust the channel. The browser is a read-only view: it never writes, moves, or deletes an object file, and a CLI failure is reported to the page as an explicit error rather than an empty folder.
+The page also offers a read-only ledger browser in its right sidebar. The ledger is one topsailai-data object named by `TOPSAILAI_WEIXIN_LEDGER_OBJECT`, which is configuration and never a hardcoded object id; an empty value disables the browser instead of guessing one. The channel reads the object only through the topsailai-data CLI, never the filesystem, and only the object-relative paths the CLI reports: an absolute path, a traversal, or a non-Markdown file is refused before any read, and a file read is bounded so one large document cannot exhaust the channel. The browser is a read-only view: it never writes, moves, or deletes an object file, and a CLI failure is reported to the page as an explicit error rather than an empty folder. The sidebar lists each folder newest name first with folders above files, reloads the root listing from a refresh button, and opens a selected Markdown file in a modal that renders the Markdown through the page's existing textContent-only parser instead of showing raw text.
 
 Error behavior: an unreachable bridge or a refused injection or media send is reported to the page as an explicit error and never as success. A successful text injection reports only that the bridge accepted the message for the agent; it makes no claim about WeChat delivery.
 Error behavior: an unreachable bridge or a refused injection or media send is reported to the page as an explicit error and never as success. When the bridge socket is unreachable, the message read falls back to the durable store and reports that the listener is down; a store that cannot be read is still an explicit error, never an empty success. A successful text injection reports only that the bridge accepted the message for the agent; it makes no claim about WeChat delivery.
@@ -464,7 +468,10 @@ column type — and it makes provenance and destination unambiguous: `source` na
 the endpoint that produced the message, `destination` names the registered
 endpoint or comma-separated endpoints the message was addressed to, and
 `delivery` names the outcome of the delivery
-(`sent` or `failed`). A message is persisted before delivery is attempted, so a
+(`sent` or `failed`). Every persisted message also carries a stable id — the
+store's own row id — and the bridge stamps that id on the message before delivery,
+so a reader can name the same record the sender wrote. A message is persisted
+before delivery is attempted, so a
 failed delivery is still attributable and still visible. Retention is
 configurable: a message older than the configured retention period is pruned, and
 a non-positive retention falls back to the default so the table can never grow
@@ -521,11 +528,65 @@ answer, because the listener that owns the store is not running. That module is
 shared code outside every endpoint folder, it opens only the configured message
 store, and it never carries conversation state or a WeChat credential.
 
+## S-12 Per-user session boundary
+
+Multi-user mode gives each WeChat user their own agent session instead of one
+shared session for every user. It is off by default, so a deployment that sets
+nothing keeps the single-session behaviour described by S-01.
+
+Direction: WeChat user to agent session, and the session's answer back to that
+user. The listener is the only party that maps a user to a session; no endpoint
+and no hook invents a mapping.
+
+Transport class: the existing bridge socket protocol. The dispatch table stays
+at eleven actions: `session_id` is an optional field on the existing request and
+reply shapes, never a new action. A caller that omits it keeps the single-user
+behaviour.
+
+Exchanged semantics: the listener owns a bounded `user_id -> session_id` registry.
+The session identifier is derived from the user id and is valid for the public
+CLI (`[A-Za-z0-9_-]{1,128}`), so a WeChat user id that carries a dot is
+sanitized rather than passed through. The first accepted message from a user
+creates that user's session and launches it through the public CLI with
+`--session-id`; a later message from the same user reuses the recorded session.
+The session identifier travels on the bridge message, so a stored record names
+the session that produced it, and the reply hook and the tool-call notice carry
+the session identity the CLI forwards to hooks. Each session has its own delivery
+queue, its own worker, and its own pending-reply slot, so one user's backlog or
+pending question never blocks or answers another user's. The registry is bounded;
+when it is full the oldest entry is dropped and that user's next message starts a
+new session.
+
+Workspace: `TOPSAILAI_WEIXIN_PER_USER_WORKSPACE` decides whether users share the
+configured workspace or each user gets a folder under it named by the user id.
+The folder is created before the launch, because the public CLI refuses a folder
+that does not exist. A user id that is not a safe single path component is never
+used as a folder name.
+
+im_web: the page stays a global view with no user concept. It filters by session
+through the existing `recent` action's optional `session_id` parameter, which
+narrows both the bounded in-memory view and the persisted history; the session
+label is shown only when the caller asks for metadata.
+
+Error behavior: a session that cannot be launched is reported to the user and
+never recorded as a live session; a scoped pending-target lookup never falls back
+to the operator, because answering the wrong user is worse than answering nobody.
+
+Ownership: the listener owns the registry, the session identifier derivation, the
+per-session queues and pending slots, and the workspace folder. TopsailAI owns
+session identity, process lifecycle, and the `--session-id` launch contract.
+
+Forbidden crossings: the bridge MUST NOT launch a session without a session
+identifier in multi-user mode, MUST NOT reuse one user's session for another
+user, and MUST NOT let a scoped pending-target lookup fall back to the operator.
+The im_web channel MUST NOT gain a user concept or a user id.
+
 ## Ownership and invariants
 
 - TopsailAI owns agent lifecycle, session identity, process trees, runtime transport, and control semantics.
 - The WeChat bridge owns WeChat authentication, inbound allowlisting, conversation routing, and translation between WeChat messages and public CLI requests.
 - The bridge stores exactly one latest session identity as its exclusive launch authority, and separately keeps a bounded observation history of the sessions it launched.
+- In multi-user mode the latest-session record is per user: each user has their own session identity, target record, delivery queue, and pending-reply slot, and one user's session is never reused for another user. In single-user mode the record stays the one shared session described above.
 - The observation history is read-only with respect to lifecycle: it never authorizes a launch, never blocks one, and never substitutes for the latest-session record. A missing or broken history is reported and ignored, never treated as evidence about a running process.
 - A new session MUST NOT be launched while the latest session has a running process or its process state is uncertain.
 - A different positive PID or generation under the latest session is a live replacement to adopt, not evidence that permits a new session.

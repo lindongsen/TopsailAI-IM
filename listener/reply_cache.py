@@ -565,6 +565,7 @@ async def deliver_or_cache(
     direction: str = DIRECTION_WECHAT,
     source: str = "agent",
     reachable=None,
+    row_id: int | None = None,
 ) -> None:
     """Send one reply once and report any failure without scheduling a retry.
 
@@ -579,7 +580,8 @@ async def deliver_or_cache(
 
     Args:
         state (ListenerState): Shared state holding duplicate-send claims.
-        send: Coroutine that sends one text to one user; raises on failure.
+        send: Coroutine that sends one text to one user; raises on failure. When
+            `row_id` is present, the direct send receives it as a keyword.
         user_id (str): The WeChat user the reply is addressed to.
         text (str): The reply text.
         direction (str): The delivery direction whose queue this send belongs
@@ -591,6 +593,9 @@ async def deliver_or_cache(
             whose transport needs a per-conversation token supplies its own
             test, so this module never has to know the channel. None falls back
             to the built-in direction test.
+        row_id (int | None): Id of a row already persisted by im_bridge. It is
+            forwarded only to this direct send; a later cache retry has no row
+            ownership and records a new attempt.
 
     Raises:
         Exception: The send failure, unchanged, so the caller still reports it.
@@ -599,7 +604,10 @@ async def deliver_or_cache(
     if not cache.claim(user_id, text):
         return
     try:
-        await send(user_id, text, source=source)
+        if row_id is None:
+            await send(user_id, text, source=source)
+        else:
+            await send(user_id, text, source=source, row_id=row_id)
     finally:
         cache.release(user_id, text)
     state.note_reply_delivered(user_id, text, direction)

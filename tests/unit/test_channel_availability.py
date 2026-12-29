@@ -139,6 +139,7 @@ def test_reply_now_records_im_web_only_when_wechat_is_not_connected(tmp_path):
     assert store.rows[0].source == "agent"
     assert store.rows[0].destination == "im_web"
     assert store.rows[0].delivery == "sent"
+    assert store.rows[0].timestamp_ms > 0
 
 
 def test_reply_now_records_im_web_only_when_wechat_is_not_configured(tmp_path):
@@ -224,6 +225,7 @@ def test_reply_agent_records_im_web_only_when_wechat_is_unavailable(tmp_path):
     assert store.rows[0].source == "agent"
     assert store.rows[0].destination == "im_web"
     assert store.rows[0].delivery == "sent"
+    assert store.rows[0].timestamp_ms > 0
 
 
 def test_reply_agent_im_web_only_fails_when_persistence_fails(tmp_path):

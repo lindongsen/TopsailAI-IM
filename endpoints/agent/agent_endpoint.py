@@ -24,13 +24,18 @@ class AgentEndpoint:
         """Store the queue callback.
 
         Args:
-            enqueue: Callable taking (user_id, text) that queues one message and
-                raises `QueueFull` when the queue is full.
+            enqueue: Callable taking (user_id, text, session_id) that queues one
+                message and raises `QueueFull` when the queue is full. A
+                callback that accepts only (user_id, text) is still accepted, so
+                a caller that has no session concept keeps working.
         """
         self._enqueue = enqueue
 
     async def deliver(self, message: BridgeMessage) -> None:
         """Queue one message for the agent.
+
+        The session id travels with the message, so the listener can pick the
+        queue of the session that serves this user instead of one shared queue.
 
         Args:
             message (BridgeMessage): The message to deliver.
@@ -38,4 +43,7 @@ class AgentEndpoint:
         Raises:
             QueueFull: When the delivery queue is full.
         """
-        self._enqueue(message.user_id, message.text)
+        try:
+            self._enqueue(message.user_id, message.text, message.session_id)
+        except TypeError:
+            self._enqueue(message.user_id, message.text)

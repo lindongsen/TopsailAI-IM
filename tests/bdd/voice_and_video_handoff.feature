@@ -43,6 +43,13 @@ Feature: Voice and video handoff
     Then the agent receives the voice path
     And the stored voice is a supported audio file
 
+  Scenario: An unreadable voice format is handed over unconverted when ffmpeg is missing
+    Given the bridge is running without ffmpeg
+    When the operator sends an AMR voice message
+    Then the agent receives the voice path
+    And the stored voice keeps the original AMR bytes
+    And the delivered text says the conversion was skipped
+
   Scenario: A failed video download without a thumbnail keeps the placeholder
     Given the bridge is running
     And the video download will fail

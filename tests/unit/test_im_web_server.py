@@ -708,56 +708,6 @@ def test_a_bridge_refusal_is_reported_and_the_upload_is_deleted(channel):
     assert not os.path.exists(sent["media_path"])
 
 
-
-class _RecordingLog:
-    """Record channel log lines in memory."""
-
-    def __init__(self) -> None:
-        self.lines = []
-
-    def write(self, message: str) -> None:
-        """Record one line."""
-        self.lines.append(message)
-
-
-def test_a_refused_upload_writes_one_log_line(tmp_path):
-    """A refused upload must leave a diagnosable line in the channel log."""
-    log = _RecordingLog()
-    channel = Channel(tmp_path, log_sink=log, operator_user="")
-    try:
-        status, body = channel.post(
-            "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
-        )
-    finally:
-        channel.close()
-
-    assert status == 400
-    refused = [line for line in log.lines if "media upload refused" in line]
-    assert len(refused) == 1
-    assert refused[0].startswith("im_web: media upload refused: name=shot.png")
-
-
-def test_a_bridge_refusal_writes_one_log_line(tmp_path):
-    """A bridge refusal must leave a diagnosable line in the channel log."""
-    log = _RecordingLog()
-    channel = Channel(tmp_path, log_sink=log)
-    channel.bridge.bridge.reply_for(
-        "send_media", {"ok": False, "error": "media path is outside the approved directories"}
-    )
-    try:
-        status, body = channel.post(
-            "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
-        )
-    finally:
-        channel.close()
-
-    assert status == 400
-    failed = [line for line in log.lines if "media send failed" in line]
-    assert failed == [
-        "im_web: media send failed: kind=image "
-        "error=media path is outside the approved directories"
-    ]
-
 def test_upload_requires_the_octet_stream_content_type(channel):
     """A form post cannot reach the upload endpoint."""
     status, body = channel.post(
@@ -1061,6 +1011,204 @@ def test_messages_endpoint_refuses_a_non_integer_cursor(channel):
     payload = json.loads(body)
     assert status == 400
     assert payload["ok"] is False
+
+
+def test_messages_endpoint_forwards_the_session_filter(channel):
+    """A session query narrows the bridge read to that session only."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for("recent", {"ok": True, "messages": []})
+
+    channel.get("/api/messages?session_id=s-a")
+
+    recent_requests = [
+        request
+        for request in channel.bridge.bridge.requests
+        if request.get("action") == "recent"
+    ]
+    assert recent_requests
+    assert recent_requests[0].get("session_id") == "s-a"
+
+
+def test_messages_endpoint_omits_the_session_filter_when_absent(channel):
+    """Without a session query the bridge read stays unfiltered."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for("recent", {"ok": True, "messages": []})
+
+    channel.get("/api/messages")
+
+    recent_requests = [
+        request
+        for request in channel.bridge.bridge.requests
+        if request.get("action") == "recent"
+    ]
+    assert recent_requests
+    assert "session_id" not in recent_requests[0]
+
+
+def test_messages_endpoint_shows_the_session_label_when_the_bridge_reports_it(channel):
+    """The session label is visible so the page can tell sessions apart."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for(
+        "recent",
+        {
+            "ok": True,
+            "messages": [
+                {
+                    "text": "hello",
+                    "kind": "text",
+                    "timestamp_ms": 1700000000000,
+                    "source": "user_wechat",
+                    "destination": "agent",
+                    "session_id": "s-a",
+                }
+            ],
+        },
+    )
+
+    status, body = channel.get("/api/messages")
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["messages"][0]["session_id"] == "s-a"
+
+
+def test_messages_endpoint_reports_the_persisted_id_when_the_bridge_has_one(channel):
+    """The page API carries the id and still never carries a user id."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for(
+        "recent",
+        {
+            "ok": True,
+            "messages": [
+                {
+                    "user_id": "operator@im.wechat",
+                    "id": 42,
+                    "text": "hello from wechat",
+                    "kind": "text",
+                    "timestamp_ms": 1700000000000,
+                    "source": "user_wechat",
+                    "destination": "agent",
+                    "direction": "in",
+                }
+            ],
+        },
+    )
+
+    status, body = channel.get("/api/messages")
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["messages"][0]["id"] == 42
+    assert "user_id" not in body
+    assert "operator@im.wechat" not in body
+
+
+def test_messages_endpoint_omits_an_absent_id(channel):
+    """A message the bridge never persisted carries no id key."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for(
+        "recent",
+        {
+            "ok": True,
+            "messages": [
+                {
+                    "text": "hello from wechat",
+                    "kind": "text",
+                    "timestamp_ms": 1700000000000,
+                    "source": "user_wechat",
+                    "destination": "agent",
+                }
+            ],
+        },
+    )
+
+    status, body = channel.get("/api/messages")
+
+    payload = json.loads(body)
+    assert status == 200
+    assert "id" not in payload["messages"][0]
+
+
+def test_messages_endpoint_filters_the_durable_store_by_session(tmp_path):
+    """A listener-down read honours the session filter on the stored rows."""
+    store_url = f"sqlite:///{tmp_path / 'messages.db'}"
+    weixin_direct_store.record_im_web_message(
+        store_url, "answer a", user_id="operator@im.wechat", session_id="s-a"
+    )
+    weixin_direct_store.record_im_web_message(
+        store_url, "answer b", user_id="operator@im.wechat", session_id="s-b"
+    )
+    config = _config(
+        tmp_path,
+        bridge_socket=str(tmp_path / "absent.sock"),
+        message_store_url=store_url,
+    )
+    channel = im_web_server.ImWebChannel(config)
+
+    result = channel.messages(session_id="s-a")
+
+    assert result["ok"] is True
+    assert [message["text"] for message in result["messages"]] == ["answer a"]
+
+
+class _RecordingLog:
+    """Record channel log lines in memory."""
+
+    def __init__(self) -> None:
+        self.lines = []
+
+    def write(self, message: str) -> None:
+        """Record one line."""
+        self.lines.append(message)
+
+
+def test_a_refused_upload_writes_one_log_line(tmp_path):
+    """A refused upload must leave a diagnosable line in the channel log."""
+    log = _RecordingLog()
+    channel = Channel(tmp_path, log_sink=log, operator_user="")
+    try:
+        status, body = channel.post(
+            "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+        )
+    finally:
+        channel.close()
+
+    assert status == 400
+    refused = [line for line in log.lines if "media upload refused" in line]
+    assert len(refused) == 1
+    assert refused[0].startswith("im_web: media upload refused: name=shot.png")
+
+
+def test_a_bridge_refusal_writes_one_log_line(tmp_path):
+    """A bridge refusal must leave a diagnosable line in the channel log."""
+    log = _RecordingLog()
+    channel = Channel(tmp_path, log_sink=log)
+    channel.bridge.bridge.reply_for(
+        "send_media", {"ok": False, "error": "media path is outside the approved directories"}
+    )
+    try:
+        status, body = channel.post(
+            "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+        )
+    finally:
+        channel.close()
+
+    assert status == 400
+    failed = [line for line in log.lines if "media send failed" in line]
+    assert failed == [
+        "im_web: media send failed: kind=image "
+        "error=media path is outside the approved directories"
+    ]
 
 
 def _get_bytes(channel, path: str, host: str | None = None):

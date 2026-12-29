@@ -58,9 +58,18 @@ CREATE TABLE IF NOT EXISTS bridge_messages (
     direction VARCHAR(8) NOT NULL,
     delivery VARCHAR(16) NOT NULL,
     created_at_ms BIGINT NOT NULL,
+    session_id VARCHAR(128) NOT NULL DEFAULT '',
     PRIMARY KEY (id)
 )
 """
+
+# Columns added after the table first shipped. `CREATE TABLE IF NOT EXISTS`
+# leaves an existing table untouched, so a database written by an older build
+# would keep the old shape and every insert would fail on the unknown column.
+# Each entry is added only when the column is absent.
+ADDED_COLUMNS = (
+    ("session_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
+)
 
 
 def default_store_url(state_dir: str) -> str:
@@ -133,7 +142,23 @@ def _connect(path: str) -> sqlite3.Connection:
         os.makedirs(directory, exist_ok=True)
     connection = sqlite3.connect(path, timeout=5.0)
     connection.execute(CREATE_TABLE_SQL)
+    _migrate_columns(connection)
     return connection
+
+
+def _migrate_columns(connection: sqlite3.Connection) -> None:
+    """Add the columns a database created by an older build is missing.
+
+    Args:
+        connection (sqlite3.Connection): An open connection with the table.
+    """
+    existing = {
+        row[1] for row in connection.execute("PRAGMA table_info(bridge_messages)").fetchall()
+    }
+    for name, definition in ADDED_COLUMNS:
+        if name in existing:
+            continue
+        connection.execute(f"ALTER TABLE bridge_messages ADD COLUMN {name} {definition}")
 
 
 def _prune(connection: sqlite3.Connection, now_ms: int, retention_days: int) -> int:
@@ -161,6 +186,7 @@ def record_im_web_message(
     kind: str = "text",
     now_ms: int | None = None,
     retention_days: int = DEFAULT_RETENTION_DAYS,
+    session_id: str = "",
 ) -> int | None:
     """Persist one agent answer as an im_web-only record.
 
@@ -176,6 +202,8 @@ def record_im_web_message(
         kind (str): The message kind, normally `text`.
         now_ms (int | None): The current time in milliseconds, or None.
         retention_days (int): Days a row is kept before it is pruned.
+        session_id (str): The agent session the answer belongs to, empty in
+            single-session mode.
 
     Returns:
         int | None: The new row id, or None when the row was not written.
@@ -194,8 +222,8 @@ def record_im_web_message(
             cursor = connection.execute(
                 "INSERT INTO bridge_messages "
                 "(source, destination, user_id, text, kind, timestamp_ms, "
-                "direction, delivery, created_at_ms) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "direction, delivery, created_at_ms, session_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     SOURCE_AGENT,
                     SOURCE_IM_WEB,
@@ -206,6 +234,7 @@ def record_im_web_message(
                     DIRECTION_OUT,
                     DELIVERY_SENT,
                     moment,
+                    session_id or "",
                 ),
             )
             row_id = int(cursor.lastrowid)
@@ -217,7 +246,7 @@ def record_im_web_message(
     return row_id
 
 
-def read_recent(store_url: str, limit: int = 50) -> list[dict]:
+def read_recent(store_url: str, limit: int = 50, session_id: str = "") -> list[dict]:
     """Return the newest stored messages, oldest first.
 
     The shape matches what the bridge's `recent` action returns with
@@ -227,6 +256,8 @@ def read_recent(store_url: str, limit: int = 50) -> list[dict]:
     Args:
         store_url (str): The configured message store URL.
         limit (int): Maximum number of rows to return.
+        session_id (str): Optional session filter; a non-empty value restricts
+            the page to the rows that belong to that session.
 
     Returns:
         list[dict]: The newest messages, oldest first.
@@ -243,24 +274,36 @@ def read_recent(store_url: str, limit: int = 50) -> list[dict]:
     bounded = max(1, int(limit))
     connection = sqlite3.connect(path, timeout=5.0)
     try:
-        rows = connection.execute(
-            "SELECT user_id, text, kind, timestamp_ms, source, destination, "
-            "direction, delivery FROM bridge_messages "
-            "ORDER BY id DESC LIMIT ?",
-            (bounded,),
-        ).fetchall()
+        columns = {
+            row[1]
+            for row in connection.execute("PRAGMA table_info(bridge_messages)").fetchall()
+        }
+        session_column = "session_id" if "session_id" in columns else "'' AS session_id"
+        statement = (
+            "SELECT id, user_id, text, kind, timestamp_ms, source, destination, "
+            f"direction, delivery, {session_column}, created_at_ms FROM bridge_messages "
+        )
+        parameters: tuple = ()
+        if session_id:
+            statement += "WHERE session_id = ? "
+            parameters = (session_id,)
+        statement += "ORDER BY id DESC LIMIT ?"
+        parameters = parameters + (bounded,)
+        rows = connection.execute(statement, parameters).fetchall()
     finally:
         connection.close()
     messages = [
         {
-            "user_id": row[0],
-            "text": row[1],
-            "kind": row[2],
-            "timestamp_ms": row[3],
-            "source": row[4],
-            "destination": row[5],
-            "direction": row[6],
-            "delivery": row[7],
+            "id": row[0],
+            "user_id": row[1],
+            "text": row[2],
+            "kind": row[3],
+            "timestamp_ms": row[4] or row[10],
+            "source": row[5],
+            "destination": row[6],
+            "direction": row[7],
+            "delivery": row[8],
+            "session_id": row[9],
         }
         for row in rows
     ]
