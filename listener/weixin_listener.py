@@ -949,7 +949,7 @@ class Listener:
 
     async def _inject_inbound(
         self, user_id: str, text: str, kind: str, source: str = ""
-    ) -> None:
+    ) -> dict:
         """Feed one synthetic message through the normal inbound intake.
 
         A local producer such as a scheduled task needs to reach the agent the
@@ -970,6 +970,10 @@ class Listener:
             source (str): The endpoint that produced the message. Empty means
                 the caller named none, so the record is attributed to the
                 delivering endpoint (`hook`).
+
+        Returns:
+            dict: The intake outcome: `accepted`, plus the `reason` and `detail`
+                of a refusal.
         """
         message = InboundMessage(
             user_id=user_id,
@@ -980,7 +984,7 @@ class Listener:
             source=source or SOURCE_HOOK,
         )
         self._log.write(f"injecting synthetic inbound message from {user_id}")
-        await self._handle_inbound(message)
+        return await self._handle_inbound(message)
 
     async def _inject_btw(self, text: str, sender_session_id: str | None = None) -> bool:
         """Queue one message into the running agent's injection queue.
@@ -1104,7 +1108,7 @@ class Listener:
         self._watcher.own_session_id = self._supervisor.latest_session_id
         return await self._inject_btw(text)
 
-    async def _handle_inbound(self, message: InboundMessage) -> None:
+    async def _handle_inbound(self, message: InboundMessage) -> dict:
         """Filter, record and enqueue one inbound message.
 
         The message is queued rather than written here, so the poll loop never
@@ -1115,13 +1119,26 @@ class Listener:
         starts, so the operator knows the message arrived even when the agent
         takes a long time to answer.
 
+        The outcome is returned so a caller that injected the message can tell
+        the operator what the intake decided. A gate that drops the message
+        would otherwise look like success to the producer, because the message
+        never reaches the agent and nothing else reports it.
+
         Args:
             message (InboundMessage): The normalised inbound message.
+
+        Returns:
+            dict: `accepted` plus the `reason` and `detail` of a refusal, or an
+                empty reason when the message was queued for the agent.
         """
         if not self._is_allowed(message.user_id):
             self._log.write(f"dropped message from non-allowlisted user {message.user_id}")
             self._progress.notify(message.user_id, format_stage("rejected"))
-            return
+            return {
+                "accepted": False,
+                "reason": "not-allowlisted",
+                "detail": "the sender is not on the allowlist",
+            }
 
         # A lone punctuation or symbol is an accidental keystroke, not a command.
         # This check must precede dispatch so a stray `、` is silently ignored
@@ -1137,7 +1154,11 @@ class Listener:
                 f"ignored single special character from {message.user_id}: "
                 f"length={len(message.text.strip())} kind={message.kind}"
             )
-            return
+            return {
+                "accepted": False,
+                "reason": "single-special-character",
+                "detail": "a lone punctuation mark is not a message",
+            }
 
         # The context token is cached before dispatch because a command reply is
         # sent over the same conversation and needs it.
@@ -1151,7 +1172,7 @@ class Listener:
         )
         if reply is not None:
             await self._answer_command(message, reply)
-            return
+            return {"accepted": True, "reason": "", "detail": ""}
 
         # A remaining message that is only one character or one word is almost
         # always an accidental send, and a configured text such as `cd` is a shell
@@ -1165,7 +1186,15 @@ class Listener:
             )
             if reason is not None:
                 await self._reject_message(message, reason)
-                return
+                return {
+                    "accepted": False,
+                    "reason": reason,
+                    "detail": reply_for_reason(
+                        reason,
+                        self._config.short_message_reply,
+                        self._config.blocked_text_reply,
+                    ),
+                }
 
         # In multi-user mode the message carries the session that serves this
         # user, so the queue, the pending-reply slot and the reply hook all
@@ -1206,6 +1235,21 @@ class Listener:
         # without a store leaves the record with no id, which is what the read
         # reports as an absent key rather than a zero.
         record.id = result.row_id or 0
+        # A refused endpoint, such as a full delivery queue, drops the message
+        # after the record was kept. The outcome is reported to the producer so
+        # a dropped message never looks accepted, and the record carries the
+        # failed delivery the persisted row already has.
+        if result.failed:
+            record.delivery = DELIVERY_FAILED
+            detail = "; ".join(
+                f"{name}: {reason}" for name, reason in result.failed.items()
+            )
+            return {
+                "accepted": False,
+                "reason": "queue-full" if "QueueFull" in detail else "delivery-failed",
+                "detail": detail,
+            }
+        return {"accepted": True, "reason": "", "detail": ""}
 
     def _session_for_user(self, user_id: str) -> str:
         """Return the session id that serves one user, or an empty string.

@@ -79,8 +79,14 @@ class InjectInbound(Protocol):
 
     async def __call__(
         self, user_id: str, text: str, kind: str, *, source: str = ...
-    ) -> None:
-        """Feed one synthetic message through the listener's intake."""
+    ) -> dict | None:
+        """Feed one synthetic message through the listener's intake.
+
+        Returns:
+            dict | None: The intake outcome (`accepted`, `reason`, `detail`), or
+                None when the callback reports no outcome, which is read as
+                accepted so a three-argument callback keeps working.
+        """
 
 # Feeds one message into the running agent's injection queue through the
 # standard `runtime btw` CLI path, without ever launching a process. The
@@ -988,16 +994,33 @@ class BridgeServer:
 
         try:
             if named_source:
-                await self._inject_inbound(
+                outcome = await self._inject_inbound(
                     user_id, text, kind, source=named_source
                 )
             else:
-                await self._inject_inbound(user_id, text, kind)
+                outcome = await self._inject_inbound(user_id, text, kind)
         except Exception as error:
             self._state.set_error(
                 f"inbound injection failed: {type(error).__name__}: {error}"
             )
             return {"ok": False, "error": f"inbound injection failed: {error}"}
+
+        # A gate inside the intake can drop the message after the callback
+        # returns, so the outcome is reported instead of a blanket success: a
+        # producer that only sees `ok:true` would believe the agent received a
+        # message the listener refused. A callback that reports no outcome is
+        # read as accepted, which keeps a three-argument callback working.
+        if isinstance(outcome, dict) and outcome.get("accepted") is False:
+            reason = str(outcome.get("reason") or "refused")
+            detail = str(outcome.get("detail") or "")
+            return {
+                "ok": False,
+                "injected": False,
+                "reason": reason,
+                "detail": detail,
+                "error": detail or f"the listener refused the message ({reason})",
+                "user_id": user_id,
+            }
 
         return {"ok": True, "injected": True, "user_id": user_id}
 

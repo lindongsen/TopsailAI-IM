@@ -229,6 +229,22 @@ class Channel:
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode("utf-8")
 
+    def head(self, path: str):
+        """Perform one HEAD request.
+
+        Args:
+            path (str): The request path.
+
+        Returns:
+            tuple: The status code, the headers, and the body length.
+        """
+        request = urllib.request.Request(self.url(path), method="HEAD")
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, dict(response.headers), len(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, dict(error.headers), len(error.read())
+
 
 @pytest.fixture
 def channel(tmp_path):
@@ -479,6 +495,41 @@ def test_refused_injection_sends_nothing_else(channel):
     assert "listener refused" in payload["error"]
     actions = [request["action"] for request in channel.bridge.bridge.requests]
     assert actions == ["inject_inbound"]
+
+
+def test_send_surfaces_the_intake_refusal_reason(channel):
+    """A refusal from the listener's intake reaches the page with its reason."""
+    channel.bridge.bridge.reply_for(
+        "inject_inbound",
+        {
+            "ok": False,
+            "injected": False,
+            "reason": "single-word",
+            "detail": "Message rejected: it was too short to be a real request.",
+            "error": "Message rejected: it was too short to be a real request.",
+        },
+    )
+
+    status, body = channel.post("/api/send", {"text": "hello"}, SEND_HEADERS)
+
+    payload = json.loads(body)
+    assert status == 400
+    assert payload["ok"] is False
+    assert payload["reason"] == "single-word"
+    assert payload["detail"] == (
+        "Message rejected: it was too short to be a real request."
+    )
+    assert "too short" in payload["error"]
+
+
+def test_head_answers_with_the_get_headers_and_no_body(channel):
+    """A HEAD probe must not receive 501, and must carry no body."""
+    status, headers, length = channel.head("/")
+
+    assert status == 200
+    assert headers.get("Content-Type") == "text/html; charset=utf-8"
+    assert int(headers.get("Content-Length", "0")) > 0
+    assert length == 0
 
 
 def test_send_without_an_operator_is_refused(tmp_path):
