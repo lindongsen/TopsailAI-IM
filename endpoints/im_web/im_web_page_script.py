@@ -450,7 +450,9 @@ PAGE_SCRIPT = (
       nextRows[entry.key] = row;
       ordered.push(row);
     });
-    var existing = messagesBox.children || [];
+    // A real browser exposes children as an HTMLCollection, which has no array
+    // methods, so copy it before reconciling the rows.
+    var existing = Array.prototype.slice.call(messagesBox.children || []);
     var sameOrder = existing.length === ordered.length &&
       ordered.every(function (row, index) { return existing[index] === row; });
     if (!sameOrder) {
