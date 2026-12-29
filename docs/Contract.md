@@ -120,8 +120,11 @@ content the operator sent.
   the bounded media location, and named by absolute path. The bridge MUST name
   the file with an extension the agent's multimodal tool maps to a MIME type,
   because that tool selects the reader from the extension. A payload whose
-  extension is not accepted MUST be converted first, and when no converter is
-  available the placeholder is kept rather than a path the agent cannot open.
+  extension is not accepted MUST be converted first. ffmpeg is optional: when no
+  converter is installed the original bytes are stored under their real
+  extension and the delivered text states that the conversion was skipped, so
+  the message is never dropped; when a converter is installed but fails, the
+  placeholder is kept rather than a path the agent cannot open.
 - Voice and video carry separate size caps. A video is larger than an image, so
   it MUST NOT inherit the image cap, and neither cap may be unbounded: one
   message must not be able to exhaust memory or disk.
@@ -277,7 +280,7 @@ Direction: bridge to WeChat. Transport class: authenticated iLink JSON requests 
 
 Source authorization is fail-closed. Approved roots are configured at startup. The bridge resolves the path and every root, requires the source to remain below one root, rejects a root itself, and requires a regular non-empty file. Image, video, and voice use extension allowlists appropriate to their kind; file accepts any safe basename. Image, file, and voice share a bounded media cap and video has its own larger bounded cap. Validation occurs before file contents are read or any upload request is made.
 
-Outbound native voice rendering is unavailable at the external iLink boundary: WeChat accepts a bot `voice_item` and may return a message identifier but does not render the message in clients. The Boolean `fallback_as_file` remains accepted for compatibility. For voice it selects the only supported representation before delivery: true converts the bounded source to MP3 and sends one file item, while false rejects voice before upload. Image, video, and file each use their requested representation once; a native image or video failure never triggers a file send. The bridge cannot observe whether a client rendered an API-accepted item, so it never speculatively sends a second representation.
+Outbound native voice rendering is unavailable at the external iLink boundary: WeChat accepts a bot `voice_item` and may return a message identifier but does not render the message in clients. The Boolean `fallback_as_file` remains accepted for compatibility. For voice it selects the only supported representation before delivery: true converts the bounded source to MP3 and sends one file item, while false rejects voice before upload. ffmpeg is optional: when no converter is installed the original file is sent unchanged under its own name and the skip is logged, so the operator still receives the audio. Image, video, and file each use their requested representation once; a native image or video failure never triggers a file send. The bridge cannot observe whether a client rendered an API-accepted item, so it never speculatively sends a second representation.
 
 The CDN upload uses a fresh random file key and AES key per message. The `CDNMedia.aes_key` field carries Base64 of the AES key's lowercase hexadecimal text, matching the client-visible media convention verified by the deployed iLink implementations. The upload-URL request carries the plaintext size and MD5 plus the padded ciphertext size. Only the encrypted bytes are uploaded. Every upload request is attempted once; any HTTP, transport, server, malformed-response, or missing-`x-encrypted-param` failure is final and is reported to the caller. A send is successful only after the final iLink message request succeeds.
 

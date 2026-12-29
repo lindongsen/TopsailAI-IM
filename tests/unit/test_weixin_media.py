@@ -500,8 +500,8 @@ def test_fetch_voice_transcodes_an_unsupported_format(tmp_path):
         assert handle.read() == converted
 
 
-def test_fetch_voice_keeps_the_placeholder_when_conversion_is_unavailable(tmp_path):
-    """An unreadable format must not become a path the agent cannot open."""
+def test_fetch_voice_keeps_the_placeholder_when_conversion_fails(tmp_path):
+    """A failed conversion must not become a path the agent cannot open."""
     logged = []
     key = bytes(range(16))
     plaintext = b"\x02#!SILK_V3" + b"voice-body"
@@ -643,10 +643,42 @@ def test_fetch_image_uses_the_media_size_cap(tmp_path):
     assert seen == [10]
 
 
-def test_transcode_media_returns_none_without_ffmpeg(monkeypatch):
-    """No converter means no path, never a file the agent cannot read."""
+def test_transcode_media_raises_when_ffmpeg_is_missing(monkeypatch):
+    """A missing converter is reported as unavailable, not as a failed convert."""
     monkeypatch.setattr(weixin_media.shutil, "which", lambda name: None)
-    assert weixin_media.transcode_media(b"payload", ".silk", "voice") is None
+    with pytest.raises(weixin_media.ConverterUnavailable):
+        weixin_media.transcode_media(b"payload", ".silk", "voice")
+
+
+def test_fetch_voice_keeps_the_original_bytes_when_ffmpeg_is_missing(
+    tmp_path, monkeypatch
+):
+    """Without ffmpeg the original payload is stored, never dropped."""
+    monkeypatch.setattr(weixin_media.shutil, "which", lambda name: None)
+    logged = []
+    key = bytes(range(16))
+    plaintext = b"\x02#!SILK_V3" + b"voice-body"
+
+    async def fake_download(reference, max_bytes=None):
+        return _encrypt(plaintext, key)
+
+    store = weixin_media.MediaStore(str(tmp_path), log=logged.append)
+    store._download = fake_download
+
+    path = asyncio.run(
+        store.fetch_voice(
+            {
+                "encrypt_query_param": "ref",
+                "aes_key": base64.b64encode(key).decode(),
+            }
+        )
+    )
+
+    assert path is not None
+    assert path.endswith(".silk")
+    with open(path, "rb") as handle:
+        assert handle.read() == plaintext
+    assert any("conversion skipped" in message for message in logged)
 
 
 def test_transcode_media_returns_none_when_ffmpeg_fails(monkeypatch):

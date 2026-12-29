@@ -455,9 +455,12 @@ each use their requested representation once; a failed upload or final send is
 final and is not retried. The bridge still accepts `fallback_as_file=false` from
 other callers, which makes voice return unsupported.
 
-Voice-to-MP3 fallback requires `ffmpeg` on the listener host. The Debian package
-declares `ffmpeg` as a runtime dependency; source-based installations must
-provide it separately before voice fallback is used.
+`ffmpeg` is optional on the listener host. The Debian package declares it as a
+recommendation (`Recommends: ffmpeg`), so the package installs and the listener
+runs without it. When it is absent, inbound voice and video payloads are stored
+under their original extension and the delivered text says the conversion was
+skipped, and outbound voice is sent as the original file under its own name; the
+skip is logged. Install `ffmpeg` to get converted MP3/WAV/MP4 media instead.
 
 Outbound media uses the same conversation context-token rule as text: a user
 who has never messaged the bot cannot receive a proactive media message. A tool

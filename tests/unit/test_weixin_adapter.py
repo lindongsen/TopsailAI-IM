@@ -1342,3 +1342,72 @@ def test_voice_file_conversion_reports_ffmpeg_failure(monkeypatch):
 
     with pytest.raises(RuntimeError, match="invalid source"):
         weixin_adapter._convert_voice_to_mp3(b"source")
+
+
+def test_voice_file_conversion_returns_none_without_ffmpeg(monkeypatch):
+    """A missing ffmpeg is a skip, not a failed delivery."""
+    monkeypatch.setattr(weixin_adapter.shutil, "which", lambda _name: None)
+
+    assert weixin_adapter._convert_voice_to_mp3(b"source") is None
+
+
+def test_attach_media_notes_an_unconverted_voice_file():
+    """An unreadable voice file says the conversion was skipped."""
+    store = _FakeVoiceStore("/tmp/media/inbound-1-abc.silk")
+    raw = _voice_raw({"encrypt_query_param": "q"}, text="hello there", playtime=3)
+    inbound = weixin_adapter._to_inbound(raw)
+    assert inbound is not None
+
+    attached = asyncio.run(
+        weixin_adapter._attach_media(inbound, raw["item_list"], store)
+    )
+
+    assert attached.text == (
+        "hello there\n[voice saved at /tmp/media/inbound-1-abc.silk (3s)"
+        "; not converted: ffmpeg is missing]"
+    )
+
+
+def test_attach_media_notes_an_unconverted_video_file():
+    """An unreadable video file says the conversion was skipped."""
+    store = _FakeVideoStore(video_path="/tmp/media/inbound-1-abc.3gp")
+    raw = _video_raw({"encrypt_query_param": "v"}, play_length=12)
+    inbound = weixin_adapter._to_inbound(raw)
+    assert inbound is not None
+
+    attached = asyncio.run(
+        weixin_adapter._attach_media(inbound, raw["item_list"], store)
+    )
+
+    assert attached.text == (
+        "[video message]\n[video saved at /tmp/media/inbound-1-abc.3gp (12s)"
+        "; not converted: ffmpeg is missing]"
+    )
+
+
+def test_send_voice_as_file_sends_the_original_file_without_ffmpeg(tmp_path):
+    """Without a converter the original audio is sent under its own name."""
+    source = tmp_path / "spoken-message.ogg"
+    source.write_bytes(b"original-ogg-audio")
+    logs = []
+    sent = []
+
+    adapter = weixin_adapter.WeixinAdapter(
+        str(tmp_path / "credentials.json"),
+        log=logs.append,
+        voice_file_converter=lambda data: None,
+    )
+
+    async def capture(user_id, context_token, raw, file_name):
+        sent.append((user_id, context_token, raw, file_name))
+
+    adapter._send_file_bytes = capture
+
+    asyncio.run(
+        adapter.send_voice_as_file("test-user", "test-context", str(source))
+    )
+
+    assert sent == [
+        ("test-user", "test-context", b"original-ogg-audio", "spoken-message.ogg")
+    ]
+    assert any("conversion skipped" in message for message in logs)

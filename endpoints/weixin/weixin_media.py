@@ -190,13 +190,24 @@ def supported_suffixes(kind: str) -> frozenset[str]:
     return SUPPORTED_AUDIO_SUFFIXES if kind == "voice" else SUPPORTED_VIDEO_SUFFIXES
 
 
+class ConverterUnavailable(Exception):
+    """Raised when no media converter is installed on this host.
+
+    It is distinct from a failed conversion: a missing ffmpeg means the payload
+    was never attempted, so the caller keeps the original bytes and says so
+    instead of discarding a file the operator did send.
+    """
+
+
 def transcode_media(data: bytes, suffix: str, kind: str) -> tuple[bytes, str] | None:
     """Convert an unreadable audio or video payload into a supported format.
 
     WeChat voice messages are often SILK or AMR, which the agent's multimodal
     tool does not accept. Handing over such a file would produce a path the
-    agent cannot open, so the payload is converted first. When no converter is
-    available the caller keeps the placeholder instead of a useless path.
+    agent cannot open, so the payload is converted first. When ffmpeg is not
+    installed the caller keeps the original bytes and reports that conversion
+    was skipped; when ffmpeg is present but fails, the caller keeps the
+    placeholder instead of a useless path.
 
     Args:
         data (bytes): The decrypted media bytes.
@@ -205,11 +216,14 @@ def transcode_media(data: bytes, suffix: str, kind: str) -> tuple[bytes, str] | 
 
     Returns:
         tuple[bytes, str] | None: The converted bytes and their extension, or
-            None when conversion is unavailable or fails.
+            None when conversion fails.
+
+    Raises:
+        ConverterUnavailable: When ffmpeg is not installed.
     """
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
-        return None
+        raise ConverterUnavailable("ffmpeg is not installed")
     target_suffix = ".wav" if kind == "voice" else ".mp4"
     with tempfile.TemporaryDirectory() as workdir:
         source = Path(workdir) / f"source{suffix or '.bin'}"
@@ -408,12 +422,25 @@ class MediaStore:
                 raise ValueError("decrypted media is empty")
             suffix = "" if safe_name else sniff_suffix(raw)
             if kind in ("voice", "video") and suffix not in supported_suffixes(kind):
-                converted = await asyncio.to_thread(self._transcoder, raw, suffix, kind)
-                if converted is None:
-                    raise ValueError(
-                        f"unsupported {kind} format {suffix or 'unknown'}"
+                try:
+                    converted = await asyncio.to_thread(
+                        self._transcoder, raw, suffix, kind
                     )
-                raw, suffix = converted
+                except ConverterUnavailable as error:
+                    # ffmpeg is optional: without it the original bytes are
+                    # still stored under their real extension, and the
+                    # delivered text says the conversion was skipped. Dropping
+                    # the message would lose a file the operator did send.
+                    self._log(
+                        f"{kind} conversion skipped: {error}; "
+                        f"keeping original {suffix or 'unknown'} bytes"
+                    )
+                else:
+                    if converted is None:
+                        raise ValueError(
+                            f"unsupported {kind} format {suffix or 'unknown'}"
+                        )
+                    raw, suffix = converted
             return await asyncio.to_thread(self._write, raw, safe_name, suffix)
         except Exception as error:
             self._log(
