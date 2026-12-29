@@ -511,3 +511,39 @@ def test_session_filter_box_is_rendered_in_the_header():
 
     assert 'id="session-filter"' in document
     assert ".session-filter" in document
+
+
+def test_a_durable_read_without_ids_does_not_duplicate_the_messages_already_shown():
+    """The same message read once with an id and once without renders once.
+
+    The bridge path returns persisted ids and the durable fallback does not, so
+    the two reads describe one message through two different keys. Merging them
+    by key alone renders the message twice, once with its id and once without.
+    """
+    result = _probe(
+        """
+  var before = elements["messages"].children.length;
+  global.fetch = function () {
+    return Promise.resolve({ json: function () { return Promise.resolve({
+      ok: true, durable: true, logged_in: false, messages: [
+        { source: "user_wechat", destination: "agent", kind: "text", text: "hi", timestamp_ms: 1 },
+        { source: "agent", destination: "user_wechat", kind: "text", text: "hello", timestamp_ms: 2 },
+        { source: "system", destination: "user_wechat", kind: "text", text: "working", timestamp_ms: 3 },
+        { source: "command", destination: "user_wechat", kind: "text", text: "done", timestamp_ms: 4 },
+        { source: "agent", destination: "user_wechat", kind: "text",
+          text: "[Quoted message]\\noriginal text\\n[End quote]\\n\\nreply text", timestamp_ms: 5 }
+      ] }); } });
+  };
+  intervalFn();
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({
+    before: before,
+    after: elements["messages"].children.length,
+    state: elements["state"].textContent
+  }));
+"""
+    )
+
+    assert result["before"] == 5
+    assert result["after"] == 5
+    assert result["state"] == "listener down — showing stored history"

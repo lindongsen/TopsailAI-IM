@@ -363,17 +363,36 @@ PAGE_SCRIPT = r'''
     return isNaN(date.getTime()) ? "" : date.toLocaleString();
   }
 
-  function messageKey(message) {
-    return message.id || [message.timestamp_ms, message.source, message.text].join("|");
+  // The fallback key names one message by its content when no persisted id is
+  // available. A read that carries ids and a read that does not describe the
+  // same message, so the two keys must be compared against each other: without
+  // this, the same message renders twice, once with its id and once without.
+  function messageFallbackKey(message) {
+    return [message.timestamp_ms, message.source, message.text].join("|");
   }
 
   function mergeMessages(incoming, prepend) {
-    var known = {};
-    messages.forEach(function (message) { known[messageKey(message)] = true; });
+    var knownIds = {};
+    var knownFallbacks = {};
+    var knownIdlessFallbacks = {};
+    messages.forEach(function (message) {
+      if (message.id) {
+        knownIds[message.id] = true;
+        knownFallbacks[messageFallbackKey(message)] = true;
+      } else {
+        knownIdlessFallbacks[messageFallbackKey(message)] = true;
+      }
+    });
     var fresh = (incoming || []).filter(function (message) {
-      var key = messageKey(message);
-      if (known[key]) { return false; }
-      known[key] = true;
+      var fallback = messageFallbackKey(message);
+      if (message.id) {
+        if (knownIds[message.id] || knownIdlessFallbacks[fallback]) { return false; }
+        knownIds[message.id] = true;
+        knownFallbacks[fallback] = true;
+        return true;
+      }
+      if (knownIdlessFallbacks[fallback] || knownFallbacks[fallback]) { return false; }
+      knownIdlessFallbacks[fallback] = true;
       return true;
     });
     messages = prepend ? fresh.concat(messages) : messages.concat(fresh);
