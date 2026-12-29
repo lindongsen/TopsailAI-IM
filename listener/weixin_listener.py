@@ -1234,7 +1234,7 @@ class Listener:
         media_path: str,
         kind: str,
         fallback_as_file: bool,
-    ) -> None:
+    ) -> int | None:
         """Send one validated local media file with the cached context token.
 
         The record is written before the send is attempted and carries the
@@ -1242,6 +1242,11 @@ class Listener:
         appears on the im_web page labelled with the channel that failed. The
         text is the same placeholder an inbound media message carries, so the
         page renders both directions the same way.
+
+        Returns:
+            int | None: The persisted row id of the outbound record, or None
+                when no bus recorded it. The bridge returns it to the caller so
+                a reader can name the record the media belongs to.
         """
         self._require_wechat_connection()
         context_token = self._state.context_token_for(user_id)
@@ -1280,7 +1285,7 @@ class Listener:
             )
             raise
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
-        self._record_outbound(user_id, f"[{kind} message]", kind)
+        return self._record_outbound(user_id, f"[{kind} message]", kind)
 
     async def _send_media_item(
         self,
@@ -1349,7 +1354,7 @@ class Listener:
         kind: str,
         delivery: str = DELIVERY_SENT,
         source: str = SOURCE_AGENT,
-    ) -> None:
+    ) -> int | None:
         """Persist one outbound message the listener sent to WeChat.
 
         The bus owns the store, so the listener asks the bus to record the
@@ -1363,11 +1368,16 @@ class Listener:
             delivery (str): The delivery outcome of the WeChat leg.
             source (str): The provenance of the message, so a progress line or
                 a command reply is not recorded as an agent answer.
+
+        Returns:
+            int | None: The persisted row id, or None when nothing was recorded.
+                A media send returns it so a reader can name the record it
+                belongs to.
         """
         bus = getattr(self, "_bridge_bus", None)
         if bus is None:
-            return
-        bus.record(
+            return None
+        return bus.record(
             BridgeMessage(
                 source=source,
                 text=text,

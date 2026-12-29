@@ -1061,3 +1061,138 @@ def test_messages_endpoint_refuses_a_non_integer_cursor(channel):
     payload = json.loads(body)
     assert status == 400
     assert payload["ok"] is False
+
+
+def _get_bytes(channel, path: str, host: str | None = None):
+    """Perform one GET request and return the status, headers and raw bytes."""
+    request = urllib.request.Request(channel.url(path))
+    if host is not None:
+        request.add_header("Host", host)
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, dict(response.headers), response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, dict(error.headers), error.read()
+
+
+def test_a_delivered_upload_is_kept_and_named_by_the_message_id(channel):
+    """A delivered upload stays on disk and the reply names its record."""
+    channel.bridge.bridge.reply_for("send_media", {"ok": True, "message_id": 7})
+
+    status, body = channel.post(
+        "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+    )
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload == {
+        "ok": True,
+        "sent": True,
+        "kind": "image",
+        "message_id": 7,
+    }
+    sent = channel.bridge.bridge.requests[0]
+    assert os.path.exists(sent["media_path"]), "a delivered upload is kept"
+
+
+def test_a_delivered_upload_is_served_by_its_message_id(channel):
+    """The page can fetch the bytes of the upload it sent."""
+    channel.bridge.bridge.reply_for("send_media", {"ok": True, "message_id": 7})
+    channel.post("/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS)
+
+    status, headers, body = _get_bytes(channel, "/api/media/7")
+
+    assert status == 200
+    assert body == b"png-bytes"
+    assert headers["Content-Type"] == "image/png"
+    assert headers["Content-Length"] == str(len(b"png-bytes"))
+
+
+def test_the_media_route_refuses_an_unknown_message_id(channel):
+    """A message the channel never indexed has no media to serve."""
+    status, headers, body = _get_bytes(channel, "/api/media/999")
+
+    assert status == 404
+    assert json.loads(body)["ok"] is False
+
+
+def test_the_media_route_refuses_a_foreign_host(channel):
+    """A foreign Host header must not reach the media route."""
+    channel.bridge.bridge.reply_for("send_media", {"ok": True, "message_id": 7})
+    channel.post("/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS)
+
+    status, headers, body = _get_bytes(channel, "/api/media/7", host="evil.example")
+
+    assert status == 403
+    assert json.loads(body)["error"] == "host not allowed"
+
+
+def test_the_media_route_refuses_a_path_like_message_id(channel):
+    """A traversal attempt has no indexed message to resolve against."""
+    status, headers, body = _get_bytes(channel, "/api/media/../../etc/passwd")
+
+    assert status == 404
+
+
+def test_a_message_with_a_kept_upload_carries_its_media_reference(channel):
+    """The message list names the media the page may show for one record."""
+    channel.bridge.bridge.reply_for("send_media", {"ok": True, "message_id": 7})
+    channel.post("/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS)
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for(
+        "recent",
+        {
+            "ok": True,
+            "messages": [
+                {
+                    "id": 7,
+                    "text": "[image message]",
+                    "kind": "image",
+                    "timestamp_ms": 1700000000000,
+                    "source": "agent",
+                    "destination": "user_wechat",
+                    "direction": "out",
+                    "delivery": "sent",
+                }
+            ],
+        },
+    )
+
+    status, body = channel.get("/api/messages")
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["messages"][0]["media"] == {"kind": "image", "name": "shot.png"}
+
+
+def test_a_message_without_a_kept_upload_carries_no_media_reference(channel):
+    """A pruned or unknown upload leaves the message as plain text."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for(
+        "recent",
+        {
+            "ok": True,
+            "messages": [
+                {
+                    "id": 8,
+                    "text": "[image message]",
+                    "kind": "image",
+                    "timestamp_ms": 1700000000000,
+                    "source": "agent",
+                    "destination": "user_wechat",
+                    "direction": "out",
+                    "delivery": "sent",
+                }
+            ],
+        },
+    )
+
+    status, body = channel.get("/api/messages")
+
+    payload = json.loads(body)
+    assert status == 200
+    assert "media" not in payload["messages"][0]

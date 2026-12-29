@@ -102,6 +102,8 @@ PAGE_STYLE = '''
   .message .body ul, .message .body ol { margin: 0.4rem 0; padding-left: 1.4rem; }
   .message .body hr { border: none; border-top: 1px solid #8886; margin: 0.6rem 0; }
   .message .body a { color: #2563eb; }
+  .message .body .media-image { display: block; max-width: 100%; max-height: 24rem; margin: 0.4rem 0; border-radius: 0.25rem; }
+  .message .body .media-link { display: inline-block; margin: 0.2rem 0; font-size: 0.85rem; }
   .empty { opacity: 0.6; font-size: 0.9rem; }
   form {
     display: flex;

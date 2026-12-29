@@ -135,8 +135,42 @@ class ImWebChannel:
         return {
             "ok": True,
             "logged_in": bool(state.get("logged_in")),
-            "messages": [_visible(message) for message in messages],
+            "messages": [self._with_media(message) for message in messages],
         }
+
+    def _with_media(self, message):
+        """Add the media reference the page may show for one message.
+
+        A media message the channel sent carries only the placeholder text, so
+        the page needs the upload it kept to show the image itself. The
+        reference is added only when the upload is still kept, so a message
+        whose file was pruned shows its text and nothing broken.
+
+        Args:
+            message (dict): One message as the bridge reported it.
+
+        Returns:
+            dict: The visible fields, plus `media` when an upload is kept.
+        """
+        visible = _visible(message)
+        media = self._uploads.lookup(message.get("id"))
+        if media is not None:
+            visible["media"] = {
+                "kind": media["kind"],
+                "name": media["name"],
+            }
+        return visible
+
+    def media(self, message_id):
+        """Return the kept upload one persisted message may show.
+
+        Args:
+            message_id (str): The persisted row id from the request path.
+
+        Returns:
+            dict | None: The upload record, or None when it is unknown.
+        """
+        return self._uploads.lookup(message_id)
 
     def ledger_folder(self, path="."):
         """List one configured ledger folder through topsailai-data."""
@@ -177,7 +211,7 @@ class ImWebChannel:
             "ok": True,
             "logged_in": False,
             "durable": True,
-            "messages": [_visible(message) for message in messages],
+            "messages": [self._with_media(message) for message in messages],
         }
 
     def send(self, text):
@@ -257,11 +291,12 @@ class ImWebChannel:
     def send_media(self, name, stream, length):
         """Store one upload and ask the bridge to send it to WeChat.
 
-        The file lives only for this send: it is deleted once the bridge
-        answers, whether the send succeeded or failed, so the upload directory
-        cannot grow with every screenshot. Media goes to WeChat only and is not
-        injected into the agent's intake, because the operator asked to send it
-        to the conversation, not to start an agent turn.
+        A delivered upload is kept for a bounded display window and indexed by
+        the persisted message id the bridge returned, so the page can show the
+        media it sent. A refused or failed send deletes its file at once,
+        because nothing will ever display it. Media goes to WeChat only and is
+        not injected into the agent's intake, because the operator asked to
+        send it to the conversation, not to start an agent turn.
 
         Args:
             name (str): The uploaded file name.
@@ -269,7 +304,8 @@ class ImWebChannel:
             length (int): The declared body length in bytes.
 
         Returns:
-            dict: `ok`, `sent`, `kind`, and `error` when the send failed.
+            dict: `ok`, `sent`, `kind`, `message_id` when the bridge reported
+                one, and `error` when the send failed.
         """
         refusal = self.media_refusal(name, length)
         if refusal:
@@ -286,11 +322,11 @@ class ImWebChannel:
                 self._config, self._config.operator_user, path, kind
             )
         except im_web_bridge.BridgeError as error:
+            self._uploads.remove(path)
             self._write_log(f"media send failed: kind={kind} error={error}")
             return {"ok": False, "error": str(error)}
-        finally:
-            self._uploads.remove(path)
         if not reply.get("ok"):
+            self._uploads.remove(path)
             self._write_log(
                 f"media send failed: kind={kind} "
                 f"error={reply.get('error') or 'the bridge refused the media send'}"
@@ -299,6 +335,16 @@ class ImWebChannel:
                 "ok": False,
                 "error": reply.get("error") or "the bridge refused the media send",
             }
+        message_id = reply.get("message_id")
+        if isinstance(message_id, int) and not isinstance(message_id, bool) and message_id > 0:
+            self._uploads.remember(message_id, path, kind, name)
+            return {
+                "ok": True,
+                "sent": True,
+                "kind": kind,
+                "message_id": message_id,
+            }
+        self._uploads.remove(path)
         return {"ok": True, "sent": True, "kind": kind}
 
 
@@ -390,6 +436,9 @@ class ImWebHandler(BaseHTTPRequestHandler):
                 return
             self._send_json(200, self.channel.messages(after_id=after_id, before_id=before_id))
             return
+        if path.startswith("/api/media/"):
+            self._get_media(path[len("/api/media/"):])
+            return
         if path == "/api/ledger/tree":
             query = parse_qs(urlsplit(self.path).query)
             result = self.channel.ledger_folder((query.get("path") or ["."])[0])
@@ -401,6 +450,41 @@ class ImWebHandler(BaseHTTPRequestHandler):
             self._send_json(200 if result.get("ok") else 400, result)
             return
         self._send_json(404, {"ok": False, "error": "not found"})
+
+    def _get_media(self, message_id: str) -> None:
+        """Serve the kept upload one persisted message may show.
+
+        The route answers only a message id the channel itself indexed, so a
+        path cannot be named by the caller and a traversal has nothing to
+        resolve against. The file is streamed in bounded chunks, so one large
+        video cannot exhaust memory.
+
+        Args:
+            message_id (str): The persisted row id from the request path.
+        """
+        media = self.channel.media(message_id)
+        if media is None:
+            self._send_json(404, {"ok": False, "error": "media not found"})
+            return
+        try:
+            size = media["path"].stat().st_size
+            handle = open(media["path"], "rb")
+        except OSError as error:
+            self._send_json(404, {"ok": False, "error": f"media unavailable: {error}"})
+            return
+        with handle:
+            self.send_response(200)
+            self.send_header("Content-Type", media["content_type"])
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            remaining = size
+            while remaining > 0:
+                chunk = handle.read(min(im_web_media.CHUNK_BYTES, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
 
     def _read_length(self):
         """Read the declared body length, or report why it is unusable.
