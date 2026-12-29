@@ -81,7 +81,6 @@ from reply_cache import (
     DIRECTION_WEB,
     ReplyCacheSet,
     deliver_or_cache,
-    flush_pending_replies,
 )
 from rotating_log import RotatingLog
 from session_history import SessionHistory
@@ -1135,11 +1134,6 @@ class Listener:
                 f"ignored single special character from {message.user_id}: "
                 f"length={len(message.text.strip())} kind={message.kind}"
             )
-            # The ignored message sends nothing of its own, but it still proves
-            # the conversation is reachable, so it is a recovery trigger for the
-            # failed-reply cache: a reply stranded by a transient send failure is
-            # retried here instead of waiting for the next real reply attempt.
-            await self._flush_cached_replies(message.user_id)
             return
 
         # The context token is cached before dispatch because a command reply is
@@ -1311,41 +1305,6 @@ class Listener:
                 self._deliver_session_forever(session_id)
             )
         return queue, event
-
-    async def _flush_cached_replies(self, user_id: str) -> None:
-        """Retry the failed-reply cache without sending a reply of its own.
-
-        A message the bridge ignores still proves the conversation is reachable,
-        so it is a recovery trigger for the cache: a reply stranded by a
-        transient send failure is retried here instead of waiting for the next
-        real reply attempt. The flush is the existing one, so its rules hold:
-        oldest first, an entry whose conversation has no cached context token is
-        kept and skipped, a send failure stops the flush and keeps the remaining
-        entries in order, and a delivered entry is removed. A send failure is
-        therefore never raised into the poll loop; it is logged here so a
-        channel that is still down stays visible.
-
-        Args:
-            user_id (str): The WeChat user whose message triggered the flush.
-        """
-        cache = self._state.reply_cache(DIRECTION_WECHAT)
-        delivered = await flush_pending_replies(
-            cache,
-            self._send_text,
-            lambda uid: bool(self._state.context_token_for(uid)),
-        )
-        if delivered:
-            self._log.write(
-                f"flushed {delivered} cached replies after ignoring a message "
-                f"from {user_id}"
-            )
-            return
-        remaining = cache.count()
-        if remaining:
-            self._log.write(
-                f"cached replies still pending after ignoring a message from "
-                f"{user_id}: {remaining} cached"
-            )
 
     async def _answer_command(self, message: InboundMessage, reply: str) -> None:
         """Send a command reply and keep it out of the agent path.
@@ -1632,20 +1591,19 @@ class Listener:
         kind: str,
         fallback_as_file: bool,
     ) -> None:
-        """Send one validated media item, applying the fallback policy.
+        """Send one validated media item exactly once.
+
+        Voice uses MP3 file representation when compatibility input
+        `fallback_as_file` is true because native bot voice is unsupported.
+        Image, video, and file use only their requested representation; a failed
+        attempt is returned to the caller and never triggers a second send.
 
         Args:
             user_id (str): The WeChat user the file is sent to.
             context_token (str): The cached context token of the conversation.
             media_path (str): The validated local file path.
             kind (str): One of image, video, voice, or file.
-            fallback_as_file (bool): Whether a native failure falls back to a
-                plain file attachment.
-
-        Raises:
-            SessionExpired: When the reply authority expired, so the listener
-                must recover the login instead of falling back.
-            Exception: The send failure when no fallback applies.
+            fallback_as_file (bool): For voice, select MP3 file representation.
         """
         if kind == "voice":
             await self._adapter.send_voice_as_file(
@@ -1657,15 +1615,7 @@ class Listener:
             "video": self._adapter.send_video,
             "file": self._adapter.send_file,
         }
-        sender = senders[kind]
-        try:
-            await sender(user_id, context_token, media_path)
-        except SessionExpired:
-            raise
-        except Exception:
-            if not fallback_as_file or kind == "file":
-                raise
-            await self._adapter.send_file(user_id, context_token, media_path)
+        await senders[kind](user_id, context_token, media_path)
 
     def _record_inbound(self, message: InboundMessage) -> None:
         """Persist one inbound message that never reached the bus.

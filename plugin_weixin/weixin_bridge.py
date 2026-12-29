@@ -184,7 +184,7 @@ def send_media(
         media_path (str): Absolute local source path.
         kind (str): One of image, video, voice, or file.
         config (BridgeConfig): Resolved bridge location and timeout.
-        fallback_as_file (bool): Enable the default file fallback for every media kind.
+        fallback_as_file (bool): For voice, select MP3 file representation.
 
     Returns:
         dict: The decoded bridge reply.
@@ -218,7 +218,7 @@ def send_media_now(
         media_path (str): Absolute local source path.
         kind (str): One of image, video, voice, or file.
         config (BridgeConfig): Resolved bridge location and timeout.
-        fallback_as_file (bool): Enable the default file fallback for every media kind.
+        fallback_as_file (bool): For voice, select MP3 file representation.
 
     Returns:
         dict: The decoded bridge reply.

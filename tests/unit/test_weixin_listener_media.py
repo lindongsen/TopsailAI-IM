@@ -77,14 +77,20 @@ class _LogStub:
         """Discard one log line."""
 
 
-def test_image_failure_falls_back_to_unchanged_file_by_default():
-    """An observable native image failure retries through the file item."""
+def test_image_failure_is_final_and_does_not_fall_back_to_file():
+    """An observable native image failure is reported once, with no file retry."""
     adapter = AdapterRecorder(fail_kind="image")
 
-    asyncio.run(_listener(adapter)._send_media("user-a", "/media/a.jpg", "image", True))
+    try:
+        asyncio.run(
+            _listener(adapter)._send_media("user-a", "/media/a.jpg", "image", True)
+        )
+    except RuntimeError as error:
+        assert str(error) == "native image failed"
+    else:
+        raise AssertionError("native image failure was not raised")
 
-    assert [call[0] for call in adapter.calls] == ["image", "file"]
-    assert adapter.calls[1][-1] == "/media/a.jpg"
+    assert [call[0] for call in adapter.calls] == ["image"]
 
 
 def test_video_failure_does_not_fallback_when_disabled():

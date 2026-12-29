@@ -230,7 +230,7 @@ def send_media(config, user_id, media_path, kind, fallback_as_file=True):
         user_id (str): The WeChat user id to address.
         media_path (str): Absolute path of the file to send.
         kind (str): One of image, video, voice, or file.
-        fallback_as_file (bool): Enable the bridge's default file fallback.
+        fallback_as_file (bool): For voice, select MP3 file representation.
 
     Returns:
         dict: The bridge reply.

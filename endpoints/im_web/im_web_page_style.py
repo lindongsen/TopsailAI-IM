@@ -39,16 +39,16 @@ PAGE_STYLE = '''
     box-sizing: border-box;
     padding: 0.5rem 0.75rem;
     border-radius: 0.6rem;
-    background: #8881;
+    background: #8883;
     word-break: break-word;
     align-self: flex-start;
   }
   .message.user-source { align-self: flex-end; }
-  .message.source-user-wechat { background: #2563eb26; }
-  .message.source-im-web { background: #7c3aed26; }
-  .message.source-agent { background: #04785726; }
-  .message.source-scheduler { background: #b4530926; }
-  .message.source-hook { background: #a21caf26; }
+  .message.source-user-wechat { background: #2563eb55; }
+  .message.source-im-web { background: #7c3aed55; }
+  .message.source-agent { background: #04785755; }
+  .message.source-scheduler { background: #b4530955; }
+  .message.source-hook { background: #a21caf55; }
   .message.undelivered {
     border: 1px dashed #b91c1c;
   }
@@ -65,10 +65,10 @@ PAGE_STYLE = '''
     border-radius: 999px;
     font-weight: 600;
   }
-  .message .label-source { color: inherit; background: #8882; }
-  .message .label-destination { color: inherit; background: #8882; }
-  .message .label-kind { color: inherit; background: #8882; }
-  .message .label-secondary { color: inherit; background: #8882; }
+  .message .label-source { color: inherit; background: transparent; }
+  .message .label-destination { color: inherit; background: transparent; }
+  .message .label-kind { color: inherit; background: transparent; }
+  .message .label-secondary { color: inherit; background: transparent; }
   .message .time { opacity: 0.65; }
   .message .body > :first-child { margin-top: 0; }
   .message .body > :last-child { margin-bottom: 0; }
@@ -140,7 +140,7 @@ PAGE_STYLE = '''
   .attachment button, #quote-clear, .quote-action { border: 0; background: transparent; padding: 0.1rem 0.3rem; }
   #quote-preview { border-left: 3px solid #7c3aed; padding: 0.35rem 0.5rem; margin-bottom: 0.4rem; background: #8881; }
   .quoted-summary { border-left: 3px solid #8886; padding-left: 0.5rem; opacity: 0.75; margin-bottom: 0.4rem; }
-  .message.source-system { background: #47556926; }
-  .message.source-command { background: #0369a126; }
+  .message.source-system { background: #47556955; }
+  .message.source-command { background: #0369a155; }
   @media (max-width: 800px) { main { grid-template-columns: 1fr; } #ledger-panel { display: none; } }
 '''

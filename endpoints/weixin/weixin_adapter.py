@@ -49,7 +49,6 @@ ILINK_CHANNEL_VERSION = "2.4.10"
 ILINK_APP_ID = "bot"
 ILINK_APP_CLIENT_VERSION = "132106"
 DEFAULT_CDN_BASE_URL = "https://novac2c.cdn.weixin.qq.com/c2c"
-MEDIA_UPLOAD_RETRIES = 3
 MEDIA_UPLOAD_TIMEOUT_S = 60.0
 VOICE_TRANSCODE_TIMEOUT_S = 60.0
 MEDIA_TYPE_IMAGE = 1
@@ -1295,49 +1294,37 @@ class WeixinAdapter:
         upload_url: str,
         ciphertext: bytes,
     ) -> str:
-        """Upload encrypted bytes and return their CDN download reference."""
-        last_error: Exception | None = None
-        for attempt in range(1, MEDIA_UPLOAD_RETRIES + 1):
-            try:
-                async with session.post(
-                    upload_url,
-                    data=ciphertext,
-                    headers={"Content-Type": "application/octet-stream"},
-                ) as response:
-                    if 400 <= response.status < 500:
-                        detail = response.headers.get("x-error-message") or (
-                            await response.text()
-                        )
-                        raise api.ApiError(
-                            detail or f"CDN upload failed with HTTP {response.status}",
-                            status=response.status,
-                        )
-                    if response.status != 200:
-                        detail = response.headers.get("x-error-message") or (
-                            await response.text()
-                        )
-                        raise aiohttp.ClientResponseError(
-                            response.request_info,
-                            response.history,
-                            status=response.status,
-                            message=detail or "CDN upload failed",
-                            headers=response.headers,
-                        )
-                    reference = response.headers.get("x-encrypted-param")
-                    if not reference:
-                        raise RuntimeError(
-                            "CDN upload response missing x-encrypted-param"
-                        )
-                    return reference
-            except api.ApiError:
-                raise
-            except Exception as error:
-                last_error = error
-                if attempt == MEDIA_UPLOAD_RETRIES:
-                    break
-        raise RuntimeError(
-            f"CDN upload failed after {MEDIA_UPLOAD_RETRIES} attempts: {last_error}"
-        ) from last_error
+        """Upload encrypted bytes once and return their CDN reference."""
+        async with session.post(
+            upload_url,
+            data=ciphertext,
+            headers={"Content-Type": "application/octet-stream"},
+        ) as response:
+            if 400 <= response.status < 500:
+                detail = response.headers.get("x-error-message") or (
+                    await response.text()
+                )
+                raise api.ApiError(
+                    detail or f"CDN upload failed with HTTP {response.status}",
+                    status=response.status,
+                )
+            if response.status != 200:
+                detail = response.headers.get("x-error-message") or (
+                    await response.text()
+                )
+                raise aiohttp.ClientResponseError(
+                    response.request_info,
+                    response.history,
+                    status=response.status,
+                    message=detail or "CDN upload failed",
+                    headers=response.headers,
+                )
+            reference = response.headers.get("x-encrypted-param")
+            if not reference:
+                raise RuntimeError(
+                    "CDN upload response missing x-encrypted-param"
+                )
+            return reference
 
     async def _upload_media(
         self,

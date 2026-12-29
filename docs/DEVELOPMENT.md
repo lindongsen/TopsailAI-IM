@@ -139,10 +139,8 @@ one word of a space-delimited language, is refused with a status reply. Control
 tokens, confirmation codes, numeric menu choices, single emoji, and
 multi-character text containing digits or punctuation remain deliverable.
 
-The ignored message still retries the failed-reply cache, because it proves the
-conversation is reachable: a reply stranded by a transient send failure is
-delivered instead of waiting for the next real reply attempt. The flush is the
-existing one, so its rules hold, and the ignored message sends no reply of its
+The ignored message never retries a failed outbound send: a reply that failed
+to reach WeChat stays failed, and the ignored message sends no reply of its
 own.
 
 A message whose whole content is a bare shell word is refused the same way. The
@@ -209,9 +207,8 @@ secret, address, or credential can appear in the reply.
 
 ### Clearing the failed-reply cache is a local command
 
-`/clearcache` drops the cached replies that failed to reach the user's WeChat and
-reports how many it dropped. It is a local command, so it runs no subprocess and
-never reaches the agent.
+`/clearcache` clears any cached WeChat replies and reports how many it cleared.
+It is a local command, so it runs no subprocess and never reaches the agent.
 
 Only the WeChat queue is cleared. The im_web queue is a separate delivery
 direction and the web page reads everything at once, so the reply states that the
@@ -249,7 +246,7 @@ the source as a message source (`endpoints/im_web/im_web_bridge.py:41`).
 
 The im_web channel lives in `endpoints/im_web/` and runs as its own process beside the listener. It speaks the same JSON-line protocol over the bridge socket through the shared client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of the socket call and its failure wording. It never owns the bot token, never polls WeChat, and never reads the listener's state files.
 
-It adds no bridge action: it uses the existing `recent`, `status`, `inject_inbound` and `send_media` actions. The page reads `recent` with `include_outbound` and `include_meta`, so it receives one arrival-ordered view carrying `source`, `destination`, `kind`, `direction`, and `delivery`. The server removes `user_id` before returning the page API. The page puts a message whose source belongs to the user (`user_wechat` or `im_web`) on the right and every other source on the left, and colours the bubble background by source while the small source, destination and kind labels stay neutral; direction and delivery remain secondary metadata. A new message scrolls the view only when the reader is already at the bottom; otherwise the scroll position is preserved and a hint offers to jump to the newest message. A text typed on the page enters the listener's normal inbound intake through `inject_inbound` with source `im_web`; the bridge's default destination routes it to `agent`. The channel does not call `send`, so it does not copy that text to external WeChat. Enter submits, while Shift+Enter inserts a newline.
+It adds no bridge action: it uses the existing `recent`, `status`, `inject_inbound` and `send_media` actions. The page reads `recent` with `include_outbound` and `include_meta`, so it receives one arrival-ordered view carrying `source`, `destination`, `kind`, `direction`, and `delivery`. The server removes `user_id` before returning the page API. The page puts a message whose source belongs to the user (`user_wechat` or `im_web`) on the right and every other source on the left, and colours the bubble background by source with a prominent tint that the small source, destination and kind labels sit directly on, painting no chip of their own; direction and delivery remain secondary metadata. A new message scrolls the view only when the reader is already at the bottom; otherwise the scroll position is preserved and a hint offers to jump to the newest message. A text typed on the page enters the listener's normal inbound intake through `inject_inbound` with source `im_web`; the bridge's default destination routes it to `agent`. The channel does not call `send`, so it does not copy that text to external WeChat. Enter submits, while Shift+Enter inserts a newline.
 
 The page posts an explicitly selected image, video, or file to `POST /api/media` as an octet-stream body. The channel writes it into its upload directory and asks `send_media` to deliver it to external WeChat, then deletes the file whether delivery succeeded or failed. This explicit media operation is separate from text input. Markdown is rendered through DOM nodes built with `textContent`; message content is never written as markup.
 

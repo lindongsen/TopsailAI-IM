@@ -24,14 +24,14 @@ Feature: Inbound delivery
       | text |
       | 、   |
 
-  Scenario: An ignored lone special character delivers a cached reply
+  Scenario: An ignored lone special character does not retry a failed reply
     Given the bridge is running
     And the operator has just sent a message
     And the platform is failing every send
     When the agent sends the final answer "here is the result"
     And the platform accepts sends again
     And the operator sends the text "、"
-    Then the cached reply "here is the result" is delivered to the operator
+    Then the failed reply "here is the result" is not sent again
     And the ignored message starts no agent turn
     And the log records that a single special character was ignored
 
