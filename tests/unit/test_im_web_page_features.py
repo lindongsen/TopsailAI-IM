@@ -19,7 +19,7 @@ properties worth pinning are the ones a user sees:
 '''
 
 import im_web_page
-from im_web_page_harness import probe
+from im_web_page_harness import parse_blocks, probe
 
 
 def test_ledger_sidebar_expands_a_folder_and_opens_a_file_in_a_modal():
@@ -122,7 +122,7 @@ def test_quote_button_shows_the_preview_and_clear_hides_it():
     """Selecting a message fills the quote preview; Clear hides it."""
     result = probe(
         """
-  var first = elements["messages"].children[0];
+  var first = messageRows()[0];
   var quoteButton = findButton(first, "quote-action");
   quoteButton.dispatch("click");
   var shown = {
@@ -144,7 +144,7 @@ def test_submit_with_a_quote_sends_the_envelope():
     """The sent text carries the quoted original and the reply."""
     result = probe(
         """
-  var first = elements["messages"].children[0];
+  var first = messageRows()[0];
   findButton(first, "quote-action").dispatch("click");
   elements["text"].value = "my reply";
   elements["send-form"].dispatch("submit", { preventDefault: function () {} });
@@ -171,7 +171,7 @@ def test_a_quoted_message_renders_the_summary_and_the_reply():
     """A bubble whose text is a quote envelope shows the original summary."""
     result = probe(
         """
-  var last = elements["messages"].children[4];
+  var last = messageRows()[4];
   var body = last.children[1];
   var summary = body.children[0];
   var reply = body.children[1];
@@ -237,7 +237,7 @@ def test_a_quoted_message_renders_the_summary_and_the_reply():
     """A bubble whose text is a quote envelope shows the original summary."""
     result = probe(
         """
-  var last = elements["messages"].children[4];
+  var last = messageRows()[4];
   var body = last.children[1];
   var summary = body.children[0];
   var reply = body.children[1];
@@ -309,7 +309,7 @@ def test_session_filter_clears_the_list_before_reloading():
     """Changing the filter drops the old list so another session's rows vanish."""
     result = probe(
         """
-  var before = elements["messages"].children.length;
+  var before = messageRows().length;
   elements["session-filter"].value = "u-user-a-1234";
   elements["session-filter"].dispatch("change");
   var cleared = elements["messages"].children.length;
@@ -353,7 +353,7 @@ def test_a_durable_read_without_ids_does_not_duplicate_the_messages_already_show
     """
     result = probe(
         """
-  var before = elements["messages"].children.length;
+  var before = messageRows().length;
   global.fetch = function () {
     return Promise.resolve({ json: function () { return Promise.resolve({
       ok: true, durable: true, logged_in: false, messages: [
@@ -369,7 +369,7 @@ def test_a_durable_read_without_ids_does_not_duplicate_the_messages_already_show
   await new Promise(function (resolve) { setTimeout(resolve, 0); });
   process.stdout.write(JSON.stringify({
     before: before,
-    after: elements["messages"].children.length,
+    after: messageRows().length,
     state: elements["state"].textContent
   }));
 """
@@ -601,9 +601,224 @@ def test_a_refused_upload_does_not_repeat_the_send_failed_prefix():
 """
     )
 
-    assert result["notice"] == "media send failed: prepare failed"
+    assert result["notice"] == "not sent: a.txt: media send failed: prepare failed"
+    assert result["notice"].count("send failed") == 1
 
 
+def test_a_second_enter_while_a_send_is_in_flight_is_ignored():
+    """Two rapid Enters post the same text only once."""
+    result = probe(
+        """
+  var posts = 0;
+  global.fetch = function (url) {
+    if (url.indexOf("api/send") === 0) {
+      posts += 1;
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          resolve({ json: function () { return Promise.resolve({ ok: true }); } });
+        }, 20);
+      });
+    }
+    return Promise.resolve({ json: function () { return Promise.resolve({ ok: true, logged_in: true, messages: [] }); } });
+  };
+  elements["text"].value = "hello";
+  elements["send-form"].dispatch("submit", { preventDefault: function () {} });
+  elements["send-form"].dispatch("submit", { preventDefault: function () {} });
+  await new Promise(function (resolve) { setTimeout(resolve, 60); });
+  process.stdout.write(JSON.stringify({ posts: posts }));
+"""
+    )
+
+    assert result["posts"] == 1
+
+
+def test_a_refused_send_shows_the_listener_reason():
+    """A message the intake rejects is reported, not shown as sent."""
+    result = probe(
+        """
+  global.fetch = function (url) {
+    if (url.indexOf("api/send") === 0) {
+      return Promise.resolve({ json: function () { return Promise.resolve({
+        ok: false, reason: "single-word", detail: "refused by the intake"
+      }); } });
+    }
+    return Promise.resolve({ json: function () { return Promise.resolve({ ok: true, logged_in: true, messages: [] }); } });
+  };
+  elements["text"].value = "hello";
+  elements["send-form"].dispatch("submit", { preventDefault: function () {} });
+  await new Promise(function (resolve) { setTimeout(resolve, 10); });
+  process.stdout.write(JSON.stringify({ notice: elements["notice"].textContent }));
+"""
+    )
+
+    assert result["notice"] == "not sent: refused by the intake (single-word)"
+
+
+def test_a_multi_file_upload_continues_past_a_failure():
+    """One bad file does not stop the rest of the batch."""
+    result = probe(
+        """
+  var media = [];
+  global.fetch = function (url) {
+    if (url.indexOf("api/media") === 0) {
+      media.push(url);
+      if (url.indexOf("bad") >= 0) {
+        return Promise.resolve({ json: function () { return Promise.resolve({ ok: false, error: "media send failed: refused" }); } });
+      }
+      return Promise.resolve({ json: function () { return Promise.resolve({ ok: true }); } });
+    }
+    return Promise.resolve({ json: function () { return Promise.resolve({ ok: true }); } });
+  };
+  elements["file"].files = [{ name: "bad.txt" }, { name: "good.txt" }];
+  elements["file"].dispatch("change");
+  elements["send-form"].dispatch("submit", { preventDefault: function () {} });
+  await new Promise(function (resolve) { setTimeout(resolve, 20); });
+  process.stdout.write(JSON.stringify({ media: media, notice: elements["notice"].textContent }));
+"""
+    )
+
+    assert len(result["media"]) == 2
+    assert result["notice"] == "not sent: bad.txt: media send failed: refused"
+
+
+def test_the_notice_clears_on_its_own_and_on_dismiss():
+    """A notice does not stay on screen forever."""
+    result = probe(
+        """
+  showNotice("sent", 10);
+  var shown = elements["notice"].textContent;
+  await new Promise(function (resolve) { setTimeout(resolve, 30); });
+  var afterTimeout = elements["notice"].textContent;
+  showNotice("sent", 0);
+  elements["notice-dismiss"].dispatch("click");
+  process.stdout.write(JSON.stringify({
+    shown: shown, afterTimeout: afterTimeout, afterDismiss: elements["notice"].textContent
+  }));
+"""
+    )
+
+    assert result["shown"] == "sent"
+    assert result["afterTimeout"] == ""
+    assert result["afterDismiss"] == ""
+
+
+def test_a_poll_keeps_the_rows_the_reader_selected():
+    """A new message does not rebuild the rows and wipe the selection."""
+    result = probe(
+        """
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var firstRow = messageRows()[0];
+  var firstBody = firstRow.children[1];
+  await refresh(false);
+  var afterRow = messageRows()[0];
+  process.stdout.write(JSON.stringify({
+    sameRow: firstRow === afterRow,
+    sameBody: firstBody === afterRow.children[1]
+  }));
+"""
+    )
+
+    assert result["sameRow"] is True
+    assert result["sameBody"] is True
+
+
+def test_a_day_separator_sits_above_the_first_message_of_a_day():
+    """Messages are grouped by day with a separator row."""
+    result = probe(
+        """
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var rows = elements["messages"].children.map(function (row) { return row.className; });
+  process.stdout.write(JSON.stringify({ rows: rows }));
+"""
+    )
+
+    assert result["rows"][0] == "day-separator"
+    assert "message" in result["rows"][1].split()
+
+
+def test_an_inbound_record_does_not_claim_a_delivery():
+    """An inbound record has no delivery outcome to show."""
+    result = probe(
+        """
+  messagePayloads[1] = { ok: true, logged_in: true, messages: [
+    { id: 10, direction: "in", delivery: "sent", source: "user_wechat",
+      destination: "agent", kind: "text", text: "hi", timestamp_ms: 10 },
+    { id: 11, direction: "out", delivery: "failed", source: "agent",
+      destination: "user_wechat", kind: "text", text: "bye", timestamp_ms: 11 }
+  ] };
+  await refresh(false);
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var labels = messageRows().map(function (row) {
+    return row.children[0].children.map(function (label) { return label.textContent; });
+  });
+  process.stdout.write(JSON.stringify({ labels: labels }));
+""",
+        show_meta=True,
+    )
+
+    inbound = [row for row in result["labels"] if row[0] == "#10"]
+    outbound = [row for row in result["labels"] if row[0] == "#11"]
+    assert not any(label.startswith("delivery") for label in inbound[0])
+    assert any(label.startswith("delivery") for label in outbound[0])
+
+
+def test_the_state_box_explains_why_the_bridge_is_not_logged_in():
+    """The header state carries an explanation, not just a label."""
+    result = probe(
+        """
+  setState("bridge not logged in", "Scan the QR code with scripts/login.sh.");
+  process.stdout.write(JSON.stringify({
+    text: elements["state"].textContent,
+    title: elements["state"].title
+  }));
+"""
+    )
+
+    assert result["text"] == "bridge not logged in"
+    assert result["title"] == "Scan the QR code with scripts/login.sh."
+
+
+def test_a_markdown_table_renders_with_its_columns():
+    """A pipe table becomes a real table instead of literal text."""
+    blocks = parse_blocks("| a | b |\n| --- | ---: |\n| 1 | 2 |")
+
+    assert blocks[0]["type"] == "table"
+    assert blocks[0]["header"] == [[{"type": "text", "text": "a"}], [{"type": "text", "text": "b"}]]
+    assert blocks[0]["alignments"] == ["", "right"]
+    assert blocks[0]["rows"] == [[[{"type": "text", "text": "1"}], [{"type": "text", "text": "2"}]]]
+
+
+def test_a_nested_list_keeps_its_children():
+    """An indented list item nests under its parent instead of flattening."""
+    blocks = parse_blocks("- a\n  - b\n  - c\n- d")
+
+    assert blocks[0]["type"] == "list"
+    assert len(blocks[0]["items"]) == 2
+    assert blocks[0]["items"][0]["children"] == [{"type": "text", "text": "a"}]
+    assert len(blocks[0]["items"][0]["sublists"]) == 1
+    nested = blocks[0]["items"][0]["sublists"][0]["items"]
+    assert [item["children"][0]["text"] for item in nested] == ["b", "c"]
+    assert blocks[0]["items"][1]["sublists"] == []
+
+
+def test_the_page_marks_its_live_regions_and_labels():
+    """The notice, state and message log are announced and labelled."""
+    document = im_web_page.render_page()
+
+    assert 'id="notice" role="status" aria-live="polite"' in document
+    assert 'id="state" role="status" aria-live="polite"' in document
+    assert 'id="messages" role="log" aria-live="polite"' in document
+    assert 'id="text"' in document
+    assert 'aria-label="Message"' in document
+    assert 'aria-label="Attach files"' in document
+
+
+def test_the_quote_button_is_a_visible_button():
+    """The quote action has a border, a background and a pointer cursor."""
+    style = im_web_page.render_page()
+
+    assert ".quote-action" in style
+    assert "cursor: pointer" in style
 def test_a_message_with_a_kept_upload_renders_the_image_and_a_link():
     """A media message shows the image the channel kept for it."""
     result = probe(

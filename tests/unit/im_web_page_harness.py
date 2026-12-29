@@ -60,6 +60,13 @@ function makeElement(tag) {
     listeners: {},
     style: {},
     appendChild: function (child) { this.children.push(child); return child; },
+    insertBefore: function (child, reference) {
+      if (!reference) { this.children.push(child); return child; }
+      var index = this.children.indexOf(reference);
+      if (index < 0) { this.children.push(child); return child; }
+      this.children.splice(index, 0, child);
+      return child;
+    },
     removeChild: function (child) {
       var index = this.children.indexOf(child);
       if (index >= 0) { this.children.splice(index, 1); }
@@ -83,6 +90,11 @@ function makeElement(tag) {
   });
   return el;
 }
+function messageRows() {
+  return elements.messages.children.filter(function (child) {
+    return (" " + child.className + " ").indexOf(" message ") >= 0;
+  });
+}
 function findButton(element, className) {
   for (var index = 0; index < element.children.length; index += 1) {
     var child = element.children[index];
@@ -94,7 +106,7 @@ function findButton(element, className) {
 }
 var elements = {};
 [
-  "messages", "state", "notice", "send-form", "text", "file", "attachments",
+  "messages", "state", "notice", "notice-dismiss", "send-form", "text", "file", "attachments",
   "quote-preview", "quote-text", "quote-clear", "ledger-tree", "ledger-document",
   "ledger-refresh", "ledger-filter", "ledger-modal", "ledger-modal-title",
   "ledger-modal-close", "scroll-hint", "session-filter", "session-clear",
@@ -173,15 +185,52 @@ global.setInterval = function (fn) { intervalFn = fn; return 1; };
 """
 
 
-def probe(body: str) -> dict:
-    """Run one probe body after the page script and return its JSON result."""
+def probe(body: str, show_meta: bool = False) -> dict:
+    """Run one probe body after the page script and return its JSON result.
+
+    The page script is one IIFE that exposes its internals on ``__imweb``; the
+    probe body reaches them through that object.
+
+    Args:
+        body (str): The probe body to run after the page script.
+        show_meta (bool): Whether the page is rendered with the metadata line.
+    """
     script = (
         HARNESS
         + "\n"
-        + page_script()
+        + page_script(show_meta=show_meta)
         + "\n(async function () {\n"
         + "  await new Promise(function (resolve) { setTimeout(resolve, 0); });\n"
+        + "  var showNotice = __imweb.showNotice;\n"
+        + "  var clearNotice = __imweb.clearNotice;\n"
+        + "  var expireNotice = __imweb.expireNotice;\n"
+        + "  var setState = __imweb.setState;\n"
+        + "  var refresh = __imweb.refresh;\n"
+        + "  var render = __imweb.render;\n"
+        + "  var messageRows = __imweb.messageRows;\n"
         + body
         + "\n})();\n"
+    )
+    return json.loads(run_node(script))
+
+
+def parse_blocks(text: str) -> list:
+    """Parse one message body with the page's own Markdown parser.
+
+    Args:
+        text (str): The message body.
+
+    Returns:
+        list: The node tree the parser produced.
+    """
+    document = im_web_page.render_page()
+    start = document.index("// <markdown-parser>") + len("// <markdown-parser>")
+    end = document.index("// </markdown-parser>")
+    parser = document[start:end]
+    script = (
+        parser
+        + "\nprocess.stdout.write(JSON.stringify(parseMarkdown("
+        + json.dumps(text)
+        + ", 0)));"
     )
     return json.loads(run_node(script))

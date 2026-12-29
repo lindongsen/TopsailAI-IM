@@ -956,6 +956,20 @@ class SourceRecorder:
         self.calls.append((user_id, text, kind, source))
 
 
+class RefusingRecorder:
+    """Report an intake refusal, the way the listener's own intake does."""
+
+    def __init__(self, reason: str = "single-word", detail: str = "too short") -> None:
+        self.calls = []
+        self._reason = reason
+        self._detail = detail
+
+    async def __call__(self, user_id: str, text: str, kind: str) -> dict:
+        self.calls.append((user_id, text, kind))
+        return {"accepted": False, "reason": self._reason, "detail": self._detail}
+
+
+
 def test_inject_inbound_forwards_to_the_listener_intake(tmp_path):
     """The bridge must hand the message to the listener, not queue it itself."""
     socket_path = str(tmp_path / "bridge.sock")
@@ -991,6 +1005,44 @@ def test_inject_inbound_forwards_to_the_listener_intake(tmp_path):
     assert intake.calls == [
         ("operator@im.wechat", "pipeline 123 failed in CI/", "text")
     ]
+
+
+
+def test_inject_inbound_reports_an_intake_refusal(tmp_path):
+    """A gate inside the intake must not look like a successful injection."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = weixin_channel_state.WeixinChannelState()
+    intake = RefusingRecorder(reason="single-word", detail="too short to be a request")
+    server = bridge_server.BridgeServer(
+        socket_path,
+        shared,
+        Recorder(),
+        inject_inbound=intake,
+        channel_policy=_weixin_policy(shared),
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "inject_inbound",
+                    "user_id": "operator@im.wechat",
+                    "text": "hello",
+                    "kind": "text",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is False
+    assert reply["injected"] is False
+    assert reply["reason"] == "single-word"
+    assert reply["detail"] == "too short to be a request"
+    assert "too short to be a request" in reply["error"]
+    assert intake.calls == [("operator@im.wechat", "hello", "text")]
 
 
 def test_inject_inbound_defaults_the_kind_to_text(tmp_path):

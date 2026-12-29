@@ -776,6 +776,44 @@ def test_injected_message_is_refused_by_the_short_message_guard(tmp_path):
     assert list(listener._pending) == []
 
 
+def test_injected_message_reports_the_intake_outcome(tmp_path):
+    """An accepted injection reports acceptance, so the producer can trust it."""
+    listener = _listener(tmp_path)
+
+    outcome = asyncio.run(
+        listener._inject_inbound(SENDER, "pipeline 123 failed in CI/", "text")
+    )
+
+    assert outcome["accepted"] is True
+    assert outcome["reason"] == ""
+    assert outcome["detail"] == ""
+
+
+def test_injected_refusal_reports_the_reason_and_the_reply(tmp_path):
+    """A refused injection names why, so a producer never sees a false success."""
+    listener = _listener(tmp_path)
+
+    outcome = asyncio.run(listener._inject_inbound(SENDER, "cd", "text"))
+
+    assert outcome["accepted"] is False
+    assert outcome["reason"] == "blocked-text"
+    assert outcome["detail"]
+    assert list(listener._pending) == []
+
+
+def test_injected_allowlist_refusal_reports_the_reason(tmp_path):
+    """A stranger's injection is refused with a reason, not a silent drop."""
+    listener = _listener(tmp_path, allowed_users=(SENDER,))
+
+    outcome = asyncio.run(
+        listener._inject_inbound(OTHER_SENDER, "pipeline 123 failed", "text")
+    )
+
+    assert outcome["accepted"] is False
+    assert outcome["reason"] == "not-allowlisted"
+    assert outcome["detail"]
+
+
 def test_injected_message_does_not_overwrite_the_cached_context_token(tmp_path):
     """A synthetic message carries no token, so the operator's token must survive.
 

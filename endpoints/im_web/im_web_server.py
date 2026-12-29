@@ -284,10 +284,18 @@ class ImWebChannel:
         except im_web_bridge.BridgeError as error:
             return {"ok": False, "error": str(error)}
         if not injected.get("ok"):
-            return {
+            # The listener's intake can refuse the message after the bridge
+            # accepted the request, so the refusal reason travels to the page
+            # instead of a blanket success the operator cannot act on.
+            refusal = {
                 "ok": False,
                 "error": injected.get("error") or "the listener refused the message",
             }
+            if injected.get("reason"):
+                refusal["reason"] = injected["reason"]
+            if injected.get("detail"):
+                refusal["detail"] = injected["detail"]
+            return refusal
         return {"ok": True, "injected": True}
 
     def media_refusal(self, name, length):
@@ -443,7 +451,8 @@ class ImWebHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if not getattr(self, "_head_only", False):
+            self.wfile.write(body)
 
     def _send_html(self, status: int, document: str) -> None:
         """Write one HTML reply.
@@ -458,7 +467,22 @@ class ImWebHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if not getattr(self, "_head_only", False):
+            self.wfile.write(body)
+
+    def do_HEAD(self):  # noqa: N802 (stdlib naming)
+        """Answer a HEAD request with the GET headers and no body.
+
+        A probe such as a health check or a browser preflight sends HEAD, and
+        the stdlib handler answers 501 when no method exists. The headers are
+        the GET headers, so a probe sees the same status and length the page
+        would receive.
+        """
+        self._head_only = True
+        try:
+            self.do_GET()
+        finally:
+            self._head_only = False
 
     def do_GET(self):  # noqa: N802 (stdlib naming)
         """Serve the page or the message list."""
