@@ -29,7 +29,7 @@ PAGE_BODY = r'''<!DOCTYPE html>
     </div>
     <form id="send-form">
       <div id="quote-preview" hidden><span id="quote-text"></span><button type="button" id="quote-clear">×</button></div>
-      <textarea id="text" placeholder="Type a message; Enter sends, Shift+Enter adds a newline" rows="5"></textarea>
+      <textarea id="text" placeholder="Type a message; Enter sends, Shift+Enter adds a newline" rows="2"></textarea>
       <div id="attachments"></div>
       <div class="composer-actions"><label class="file-picker">Attach<input type="file" id="file" multiple></label><button type="submit">Send</button></div>
     </form>

@@ -423,11 +423,11 @@ def test_a_quoted_message_renders_the_summary_and_the_reply():
     assert result["replyText"] == "reply text"
 
 
-def test_composer_is_tall_resizable_and_remembers_its_height():
-    """The composer has several rows, vertical resize, and localStorage restore."""
+def test_composer_is_compact_resizable_and_remembers_its_height():
+    """The composer starts at two rows, resizes vertically, and restores its height."""
     document = im_web_page.render_page()
 
-    assert 'rows="5"' in document
+    assert 'rows="2"' in document
     assert "resize: vertical" in document
     assert "topsailai-weixin-im-web-composer-height" in document
 
