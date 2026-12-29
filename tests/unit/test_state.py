@@ -339,3 +339,31 @@ def test_recent_meta_reports_the_session_only_when_it_is_set():
 
     assert labelled[0]["session_id"] == "s-a"
     assert "session_id" not in labelled[1]
+
+
+def test_recent_meta_reports_the_persisted_row_id():
+    """The id rides with the opt-in metadata and is absent when unset."""
+    shared = state.ListenerState()
+    shared.add_recent(
+        state.RecentMessage("user-a", "in-1", "text", 1, id=17)
+    )
+    shared.add_recent(state.RecentMessage("user-a", "in-2", "text", 2))
+
+    plain = shared.recent(10)
+    assert all("id" not in message for message in plain)
+
+    labelled = shared.recent(10, include_meta=True)
+    assert labelled[0]["id"] == 17
+    assert "id" not in labelled[1]
+
+
+def test_add_recent_returns_the_record_so_the_caller_can_stamp_the_id():
+    """The caller keeps the record it appended and can set the row id."""
+    shared = state.ListenerState()
+    record = shared.add_recent(
+        state.RecentMessage("user-a", "in-1", "text", 1)
+    )
+
+    record.id = 9
+
+    assert shared.recent(10, include_meta=True)[0]["id"] == 9

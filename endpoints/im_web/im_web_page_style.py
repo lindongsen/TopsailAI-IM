@@ -68,6 +68,7 @@ PAGE_STYLE = '''
   .message .label-source { color: inherit; background: transparent; }
   .message .label-destination { color: inherit; background: transparent; }
   .message .label-kind { color: inherit; background: transparent; }
+  .message .label-id { color: inherit; background: transparent; }
   .message .label-secondary { color: inherit; background: transparent; }
   .message .time { opacity: 0.65; }
   .message .body > :first-child { margin-top: 0; }

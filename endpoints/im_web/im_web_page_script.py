@@ -441,6 +441,7 @@ PAGE_SCRIPT = r'''
       appendLabel("source", message.source, "label-source");
       appendLabel("destination", message.destination, "label-destination");
       appendLabel("kind", message.kind, "label-kind");
+      if (message.id) { appendLabel("id / 编号", "#" + message.id, "label-id"); }
       if (message.direction) { appendLabel("direction", message.direction, "label-secondary"); }
       if (message.delivery) { appendLabel("delivery", message.delivery, "label-secondary"); }
       var time = document.createElement("span");

@@ -210,7 +210,7 @@ Query (2):
 
 | Action | Handler | Notes |
 |---|---|---|
-| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `destination` and `delivery` labels, and the `session_id` label when the record names a session; the optional `session_id` parameter narrows the reply to one session; `plugin_weixin/weixin_tool.py:146`, `scripts/weixin_send.py:235` |
+| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `destination` and `delivery` labels and, when the message was persisted, its stable `id`, and the `session_id` label when the record names a session; the optional `session_id` parameter narrows the reply to one session; `plugin_weixin/weixin_tool.py:146`, `scripts/weixin_send.py:235` |
 | `status` | `:900` | login state, account id, last error, pending-reply marker; `plugin_weixin/weixin_tool.py:172`, `scripts/weixin_send.py:197` |
 
 ## Multi-user mode
