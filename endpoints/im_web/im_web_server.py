@@ -361,6 +361,9 @@ class ImWebHandler(BaseHTTPRequestHandler):
     # replaced by the listener-style log the caller supplies.
     channel: ImWebChannel | None = None
     allowed_hosts: tuple[str, ...] = ()
+    # Whether the page shows the small message metadata line; bound from the
+    # channel configuration by build_server.
+    show_meta: bool = False
     log_sink = None
 
     def log_message(self, format, *args):  # noqa: A002 (stdlib signature)
@@ -427,7 +430,7 @@ class ImWebHandler(BaseHTTPRequestHandler):
             return
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
-            self._send_html(200, render_page())
+            self._send_html(200, render_page(show_meta=self.show_meta))
             return
         if path == "/api/messages":
             query = parse_qs(urlsplit(self.path).query)
@@ -635,6 +638,7 @@ def build_server(config: ImWebConfig, log_sink=None) -> ThreadingHTTPServer:
     BoundHandler.allowed_hosts = tuple(
         host.lower() for host in config.allowed_hosts
     )
+    BoundHandler.show_meta = bool(config.show_meta)
     BoundHandler.log_sink = log_sink
 
     server = ThreadingHTTPServer((config.host, config.port), BoundHandler)

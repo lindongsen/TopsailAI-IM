@@ -102,6 +102,22 @@ class ImWebChannel:
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode("utf-8")
 
+    def get_bytes(self, path: str):
+        """Perform one GET request and return the status and raw bytes.
+
+        Args:
+            path (str): The request path.
+
+        Returns:
+            tuple: The status code and the raw body bytes.
+        """
+        request = urllib.request.Request(self.url(path))
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read()
+
     def post(self, path: str, payload: dict):
         """Perform one POST request with the send headers.
 
@@ -393,9 +409,12 @@ def image_sent_to_operator(harness, context):
     assert item["image_item"]["media"]["encrypt_query_param"] == "bdd-outbound-ref"
 
 
-@then("the uploaded file is deleted from the upload directory")
-def upload_deleted(harness, context):
-    """Assert the stored upload was removed once the bridge answered.
+@then("the uploaded file is kept for the page to show")
+def upload_kept(harness, context):
+    """Assert the delivered upload stays on disk for the display window.
+
+    The channel keeps a delivered upload so the page can show the image the
+    message refers to; only a refused or failed send deletes its file.
 
     Args:
         harness (Harness): The running listener harness.
@@ -403,6 +422,29 @@ def upload_deleted(harness, context):
     """
     uploads = harness.tmp / "media" / "im-web-uploads"
     harness.wait_until(
-        lambda: not list(uploads.iterdir()) if uploads.exists() else True,
-        "the upload directory to be empty",
+        lambda: any(
+            entry.is_file() and entry.name != "index.json"
+            for entry in uploads.iterdir()
+        )
+        if uploads.exists()
+        else False,
+        "the delivered upload to be kept",
     )
+    assert context["media_body"].get("message_id"), context["media_body"]
+
+
+@then("the page serves the uploaded image by its message id")
+def upload_served_by_message_id(harness, context):
+    """Assert the page can fetch the kept upload through its media route.
+
+    Args:
+        harness (Harness): The running listener harness.
+        context (dict): The per-scenario scratch dictionary.
+    """
+    channel = _channel(harness, context)
+    message_id = context["media_body"]["message_id"]
+    status, body = _request(
+        harness, lambda: channel.get_bytes(f"/api/media/{message_id}")
+    )
+    assert status == 200, body
+    assert body == PNG_BYTES

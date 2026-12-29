@@ -597,6 +597,7 @@ getupdates cursor. The listener also holds an instance lock at
 | the im_web listen address or port | edit `TOPSAILAI_WEIXIN_IM_WEB_HOST` or `TOPSAILAI_WEIXIN_IM_WEB_PORT` in `/opt/topsailai-weixin-im-web/config/im-web.env`, then `sudo systemctl restart topsailai-weixin-im-web` |
 | the im_web allowed host names | edit `TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS` in the same file, then restart the im_web unit |
 | the im_web upload directory | edit `TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR` in the same file, then restart the im_web unit; it must stay inside an approved outbound-media root |
+| the im_web message metadata line | edit `TOPSAILAI_WEIXIN_IM_WEB_SHOW_META` in the same file (`1` shows the source, destination, kind, direction, delivery and id labels; the default `0` hides them), then restart the im_web unit |
 
 The file is sourced at process start, so nothing takes effect until the service
 restarts. The gateway `weixin.env` is seeded from `config/weixin.env` only when
