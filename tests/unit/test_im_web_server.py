@@ -1344,3 +1344,41 @@ def test_a_message_without_a_kept_upload_carries_no_media_reference(channel):
     payload = json.loads(body)
     assert status == 200
     assert "media" not in payload["messages"][0]
+
+
+def test_a_recorded_upload_whose_wechat_leg_failed_is_kept_and_shown(tmp_path):
+    """A recorded message is a success even when the WeChat leg failed."""
+    log = _RecordingLog()
+    channel = Channel(tmp_path, log_sink=log)
+    channel.bridge.bridge.reply_for(
+        "send_media",
+        {
+            "ok": True,
+            "accepted": True,
+            "sent": False,
+            "message_id": 9,
+            "reason": "ApiError: prepare failed",
+        },
+    )
+    try:
+        status, body = channel.post(
+            "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+        )
+        sent = channel.bridge.bridge.requests[0]
+        kept = os.path.exists(sent["media_path"])
+        served_status, _, served_body = _get_bytes(channel, "/api/media/9")
+    finally:
+        channel.close()
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload == {
+        "ok": True,
+        "sent": True,
+        "kind": "image",
+        "message_id": 9,
+    }
+    assert kept, "a recorded upload is kept for the page"
+    assert served_status == 200
+    assert served_body == b"png-bytes"
+    assert any("media recorded but not delivered" in line for line in log.lines)

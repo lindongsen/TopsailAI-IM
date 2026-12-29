@@ -84,15 +84,12 @@ def test_image_failure_is_final_and_does_not_fall_back_to_file():
     """An observable native image failure is reported once, with no file retry."""
     adapter = AdapterRecorder(fail_kind="image")
 
-    try:
-        asyncio.run(
-            _listener(adapter)._send_media("user-a", "/media/a.jpg", "image", True)
-        )
-    except RuntimeError as error:
-        assert str(error) == "native image failed"
-    else:
-        raise AssertionError("native image failure was not raised")
+    result = asyncio.run(
+        _listener(adapter)._send_media("user-a", "/media/a.jpg", "image", True)
+    )
 
+    assert result.sent is False
+    assert result.reason == "RuntimeError: native image failed"
     assert [call[0] for call in adapter.calls] == ["image"]
 
 
@@ -100,19 +97,15 @@ def test_video_failure_does_not_fallback_when_disabled():
     """An explicit false preserves the native video failure."""
     adapter = AdapterRecorder(fail_kind="video")
 
-    try:
-        asyncio.run(
-            _listener(adapter)._send_media(
-                "user-a", "/media/a.mp4", "video", False
-            )
+    result = asyncio.run(
+        _listener(adapter)._send_media(
+            "user-a", "/media/a.mp4", "video", False
         )
-    except RuntimeError as error:
-        assert str(error) == "native video failed"
-    else:
-        raise AssertionError("native video failure was not raised")
+    )
 
+    assert result.sent is False
+    assert result.reason == "RuntimeError: native video failed"
     assert [call[0] for call in adapter.calls] == ["video"]
-
 
 def test_voice_uses_mp3_file_fallback_without_native_attempt():
     """Known-unavailable native voice goes directly to MP3 file fallback."""
@@ -142,20 +135,16 @@ def test_voice_is_unsupported_when_fallback_is_disabled():
 
     assert adapter.calls == []
 
-
 def test_file_failure_is_not_retried_recursively():
     """A file send is already fallback form and runs exactly once."""
     adapter = AdapterRecorder(fail_kind="file")
 
-    try:
-        asyncio.run(
-            _listener(adapter)._send_media("user-a", "/media/a.bin", "file", True)
-        )
-    except RuntimeError as error:
-        assert str(error) == "file failed"
-    else:
-        raise AssertionError("file failure was not raised")
+    result = asyncio.run(
+        _listener(adapter)._send_media("user-a", "/media/a.bin", "file", True)
+    )
 
+    assert result.sent is False
+    assert result.reason == "RuntimeError: file failed"
     assert [call[0] for call in adapter.calls] == ["file"]
 
 
@@ -176,20 +165,16 @@ def test_session_expiry_never_falls_back_to_file():
         raise AssertionError("session expiry was hidden by file fallback")
 
     assert [call[0] for call in adapter.calls] == ["image"]
-
-
 def test_media_failure_writes_one_log_line_with_kind_and_error():
     """A failed media send must leave a diagnosable line in the listener log."""
     adapter = AdapterRecorder(fail_kind="image")
     listener = _listener(adapter)
 
-    try:
-        asyncio.run(listener._send_media("user-a", "/media/a.jpg", "image", True))
-    except RuntimeError:
-        pass
-    else:
-        raise AssertionError("native image failure was not raised")
+    result = asyncio.run(
+        listener._send_media("user-a", "/media/a.jpg", "image", True)
+    )
 
+    assert result.sent is False
     assert listener._log.lines == [
         "media send failed: kind=image error=RuntimeError: native image failed"
     ]

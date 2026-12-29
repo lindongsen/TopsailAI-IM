@@ -296,12 +296,15 @@ class ImWebChannel:
     def send_media(self, name, stream, length):
         """Store one upload and ask the bridge to send it to WeChat.
 
-        A delivered upload is kept for a bounded display window and indexed by
-        the persisted message id the bridge returned, so the page can show the
-        media it sent. A refused or failed send deletes its file at once,
-        because nothing will ever display it. Media goes to WeChat only and is
-        not injected into the agent's intake, because the operator asked to
-        send it to the conversation, not to start an agent turn.
+        The durable im_bridge record is the success boundary: once the bridge
+        reports the message was recorded, the upload is kept for a bounded
+        display window and indexed by the persisted message id, so the page can
+        show the media it sent. A failed WeChat leg is a service-layer
+        diagnostic and does not turn a recorded message into a refused send.
+        A refused or unrecorded send deletes its file at once, because nothing
+        will ever display it. Media goes to WeChat only and is not injected
+        into the agent's intake, because the operator asked to send it to the
+        conversation, not to start an agent turn.
 
         Args:
             name (str): The uploaded file name.
@@ -343,6 +346,12 @@ class ImWebChannel:
         message_id = reply.get("message_id")
         if isinstance(message_id, int) and not isinstance(message_id, bool) and message_id > 0:
             self._uploads.remember(message_id, path, kind, name)
+            if not reply.get("sent", True):
+                self._write_log(
+                    f"media recorded but not delivered: kind={kind} "
+                    f"message_id={message_id} "
+                    f"reason={reply.get('reason') or 'unknown'}"
+                )
             return {
                 "ok": True,
                 "sent": True,

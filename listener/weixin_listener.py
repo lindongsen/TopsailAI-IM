@@ -39,7 +39,7 @@ for _relative in ("listener", "im_bridge", "endpoints/weixin", "endpoints/agent"
 from ac_command import AcCommandService
 from agent_status import build_status_report
 from agent_status_render import render_status
-from bridge_server import BridgeServer
+from bridge_server import BridgeServer, MediaSendResult
 from cluster_state_watcher import ClusterStateWatcher
 from command_dispatch import CommandDispatcher
 from command_errors import CommandError, parse_json_document
@@ -1557,19 +1557,27 @@ class Listener:
         media_path: str,
         kind: str,
         fallback_as_file: bool,
-    ) -> int | None:
+    ) -> MediaSendResult:
         """Send one validated local media file with the cached context token.
 
-        The record is written before the send is attempted and carries the
-        delivery outcome afterwards, so a refused or failed WeChat send still
-        appears on the im_web page labelled with the channel that failed. The
-        text is the same placeholder an inbound media message carries, so the
-        page renders both directions the same way.
+        The durable im_bridge row is the success boundary: the record is written
+        before the send is attempted, so a failed WeChat leg still leaves a
+        message the page can show, and the failure is a service-layer diagnostic
+        rather than a refused send. The text is the same placeholder an inbound
+        media message carries, so the page renders both directions the same way.
 
         Returns:
-            int | None: The persisted row id of the outbound record, or None
-                when no bus recorded it. The bridge returns it to the caller so
-                a reader can name the record the media belongs to.
+            MediaSendResult: The persisted row id and whether the WeChat leg
+                delivered the item. A pre-send refusal (connect marker, missing
+                context token, unsupported kind) and an expired session still
+                raise, because neither is a recorded message.
+
+        Raises:
+            RuntimeError: When the connect marker closed the WeChat connection,
+                or when no context token is cached for the conversation.
+            ValueError: When the kind or the voice fallback policy is refused.
+            SessionExpired: When the reply authority expired and a fresh QR
+                login is required.
         """
         self._require_wechat_connection()
         context_token = self._state.context_token_for(user_id)
@@ -1594,25 +1602,42 @@ class Listener:
                 session_id=self._known_session(user_id),
             )
         )
+        row_id = self._record_outbound(
+            user_id, f"[{kind} message]", kind, DELIVERY_PENDING
+        )
+        record.id = row_id or 0
         try:
             await self._send_media_item(
                 user_id, context_token, media_path, kind, fallback_as_file
             )
+        except SessionExpired:
+            self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
+            self._mark_outbound_delivery(row_id, DELIVERY_FAILED)
+            raise
         except Exception as error:
             self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
-            record.id = self._record_outbound(
-                user_id, f"[{kind} message]", kind, DELIVERY_FAILED
-            ) or 0
-            self._log.write(
-                f"media send failed: kind={kind} "
-                f"error={type(error).__name__}: {error}"
-            )
-            raise
+            self._mark_outbound_delivery(row_id, DELIVERY_FAILED)
+            reason = f"{type(error).__name__}: {error}"
+            self._log.write(f"media send failed: kind={kind} error={reason}")
+            return MediaSendResult(row_id=row_id, sent=False, reason=reason)
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
-        record.id = self._record_outbound(
-            user_id, f"[{kind} message]", kind
-        ) or 0
-        return record.id or None
+        self._mark_outbound_delivery(row_id, DELIVERY_SENT)
+        return MediaSendResult(row_id=row_id, sent=True)
+
+    def _mark_outbound_delivery(self, row_id: int | None, delivery: str) -> None:
+        """Write the delivery outcome of one persisted outbound row.
+
+        A listener built without a bus records nothing, so there is no row to
+        update and the call is a no-op.
+
+        Args:
+            row_id (int | None): The row id returned by `_record_outbound`.
+            delivery (str): The outcome label of the WeChat leg.
+        """
+        bus = getattr(self, "_bridge_bus", None)
+        if bus is None or row_id is None:
+            return
+        bus.mark_delivery(row_id, delivery)
 
     async def _send_media_item(
         self,

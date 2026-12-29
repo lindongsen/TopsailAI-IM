@@ -37,6 +37,10 @@ MEDIA_KINDS = ("image", "video", "voice", "file")
 def send_media(media_path: str, kind: str) -> str:
     """Send one local image, video, voice message, or file through WeChat.
 
+    The tool reports success once im_bridge has durably accepted the message.
+    Delivery to the user's WeChat is a later outcome: its failure is diagnosed
+    by the listener and does not change an accepted tool result.
+
     Use this to deliver a file the task produced, such as a screenshot, a
     rendered video, or a report. The source must be an absolute path inside a
     directory approved by the listener. Voice is converted to MP3 and sent
@@ -54,7 +58,7 @@ def send_media(media_path: str, kind: str) -> str:
         kind (str): One of image, video, voice, or file.
 
     Returns:
-        str: "ok" when WeChat accepted the message, "not sent: <reason>" when
+        str: "ok" when im_bridge accepted the message, "not sent: <reason>" when
             no conversation is waiting and no operator is configured, otherwise
             "error: <reason>".
     """
@@ -77,7 +81,8 @@ def send_media(media_path: str, kind: str) -> str:
     if not reply_body.get("ok"):
         reason = reply_body.get("error") or "unknown bridge error"
         return f"error: {reason}"
-
+    if reply_body.get("accepted"):
+        return "ok"
     if not reply_body.get("sent"):
         reason = reply_body.get("reason") or "no waiting conversation"
         return f"not sent: {reason}"

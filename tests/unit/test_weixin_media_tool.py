@@ -249,3 +249,17 @@ def test_send_media_does_not_consume_the_pending_marker(tmp_path):
     assert sent == [("user-a", str(media.resolve()), "image", True)]
     # The marker survives, so the final answer still reaches the same person.
     assert shared.peek_pending_reply() == "user-a"
+
+
+def test_send_media_reports_ok_when_the_message_was_recorded(bridge_factory):
+    """A recorded message is accepted even when the WeChat leg failed."""
+    bridge_factory(
+        {
+            "ok": True,
+            "accepted": True,
+            "sent": False,
+            "message_id": 12,
+            "reason": "ApiError: prepare failed",
+        }
+    )
+    assert weixin_media_tool.send_media("/approved/photo.jpg", "image") == "ok"
