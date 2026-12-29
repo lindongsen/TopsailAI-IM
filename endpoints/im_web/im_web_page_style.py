@@ -126,10 +126,77 @@ PAGE_STYLE = '''
   main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 32%); }
   #chat-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   #ledger-panel { border-left: 1px solid #8884; padding: 0.75rem; overflow: auto; }
-  #ledger-panel h2 { font-size: 0.95rem; margin: 0 0 0.5rem; }
+  .ledger-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
+  #ledger-panel h2 { font-size: 0.95rem; margin: 0; }
+  #ledger-refresh { font-size: 0.8rem; padding: 0.15rem 0.5rem; }
   #ledger-tree button { border: 0; background: transparent; padding: 0.15rem; text-align: left; }
   .ledger-children { margin-left: 1rem; }
-  #ledger-document { margin-top: 0.75rem; border-top: 1px solid #8884; padding-top: 0.5rem; white-space: pre-wrap; }
+  #ledger-modal {
+    position: fixed;
+    inset: 0;
+    background: #0008;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    z-index: 10;
+  }
+  #ledger-modal[hidden] { display: none; }
+  .ledger-modal-box {
+    background: Canvas;
+    color: CanvasText;
+    border-radius: 0.5rem;
+    width: min(100%, 48rem);
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 0.5rem 2rem #0006;
+  }
+  .ledger-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid #8884;
+  }
+  .ledger-modal-head h3 { font-size: 0.95rem; margin: 0; word-break: break-word; }
+  #ledger-modal-close { border: 0; background: transparent; font-size: 1.1rem; padding: 0.1rem 0.4rem; }
+  #ledger-document { padding: 0.75rem; overflow: auto; }
+  #ledger-document > :first-child { margin-top: 0; }
+  #ledger-document > :last-child { margin-bottom: 0; }
+  #ledger-document p { margin: 0.5rem 0; }
+  #ledger-document h1, #ledger-document h2, #ledger-document h3,
+  #ledger-document h4, #ledger-document h5, #ledger-document h6 {
+    font-size: 1rem;
+    margin: 0.75rem 0 0.4rem;
+  }
+  #ledger-document h1 { font-size: 1.3rem; }
+  #ledger-document h2 { font-size: 1.15rem; }
+  #ledger-document code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.9em;
+    background: #8882;
+    padding: 0.05rem 0.25rem;
+    border-radius: 0.25rem;
+  }
+  #ledger-document pre {
+    margin: 0.5rem 0;
+    padding: 0.5rem;
+    overflow-x: auto;
+    background: #8882;
+    border-radius: 0.4rem;
+  }
+  #ledger-document pre code { background: none; padding: 0; }
+  #ledger-document blockquote {
+    margin: 0.5rem 0;
+    padding-left: 0.6rem;
+    border-left: 3px solid #8886;
+    opacity: 0.85;
+  }
+  #ledger-document ul, #ledger-document ol { margin: 0.5rem 0; padding-left: 1.4rem; }
+  #ledger-document hr { border: none; border-top: 1px solid #8886; margin: 0.75rem 0; }
+  #ledger-document a { color: #2563eb; }
   #send-form { display: block; }
   #send-form textarea { width: 100%; box-sizing: border-box; min-height: 7rem; resize: vertical; }
   .composer-actions { display: flex; justify-content: space-between; margin-top: 0.4rem; }

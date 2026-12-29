@@ -20,6 +20,10 @@ PAGE_SCRIPT = r'''
   var quoteText = document.getElementById("quote-text");
   var quoteClear = document.getElementById("quote-clear");
   var ledgerTree = document.getElementById("ledger-tree");
+  var ledgerRefresh = document.getElementById("ledger-refresh");
+  var ledgerModal = document.getElementById("ledger-modal");
+  var ledgerModalTitle = document.getElementById("ledger-modal-title");
+  var ledgerModalClose = document.getElementById("ledger-modal-close");
   var ledgerDocument = document.getElementById("ledger-document");
   var selectedFiles = [];
   var selectedQuote = null;
@@ -592,6 +596,25 @@ PAGE_SCRIPT = r'''
     if (isAtBottom()) { hintBox.hidden = true; }
   });
 
+  function closeLedgerModal() {
+    ledgerModal.hidden = true;
+    ledgerModalTitle.textContent = "";
+    ledgerDocument.textContent = "";
+  }
+
+  function showLedgerDocument(name, content) {
+    ledgerModalTitle.textContent = name;
+    ledgerDocument.textContent = "";
+    ledgerDocument.appendChild(renderMarkdown(content));
+    ledgerModal.hidden = false;
+  }
+
+  function showLedgerError(name, message) {
+    ledgerModalTitle.textContent = name;
+    ledgerDocument.textContent = message;
+    ledgerModal.hidden = false;
+  }
+
   function loadLedgerFolder(path, parent) {
     fetch("api/ledger/tree?path=" + encodeURIComponent(path), { cache: "no-store" })
       .then(function (response) { return response.json(); })
@@ -621,7 +644,11 @@ PAGE_SCRIPT = r'''
               fetch("api/ledger/file?path=" + encodeURIComponent(childPath), { cache: "no-store" })
                 .then(function (response) { return response.json(); })
                 .then(function (documentPayload) {
-                  ledgerDocument.textContent = documentPayload.ok ? documentPayload.content : documentPayload.error;
+                  if (!documentPayload.ok) {
+                    showLedgerError(entry.name, documentPayload.error || "Ledger unavailable");
+                    return;
+                  }
+                  showLedgerDocument(entry.name, documentPayload.content);
                 });
             }
           });
@@ -648,6 +675,22 @@ PAGE_SCRIPT = r'''
       refresh(true);
     });
   }
+  if (ledgerRefresh) {
+    ledgerRefresh.addEventListener("click", function () {
+      loadLedgerFolder(".", ledgerTree);
+    });
+  }
+  if (ledgerModalClose) {
+    ledgerModalClose.addEventListener("click", closeLedgerModal);
+  }
+  if (ledgerModal) {
+    ledgerModal.addEventListener("click", function (event) {
+      if (event.target === ledgerModal) { closeLedgerModal(); }
+    });
+  }
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && ledgerModal && !ledgerModal.hidden) { closeLedgerModal(); }
+  });
   refresh(true);
   loadLedgerFolder(".", ledgerTree);
   setInterval(function () { refresh(false); }, 2000);
