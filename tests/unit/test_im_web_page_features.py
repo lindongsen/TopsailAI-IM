@@ -101,6 +101,7 @@ var elements = {};
 [
   "messages", "state", "notice", "send-form", "text", "file", "attachments",
   "quote-preview", "quote-text", "quote-clear", "ledger-tree", "ledger-document",
+  "ledger-refresh", "ledger-modal", "ledger-modal-title", "ledger-modal-close",
   "scroll-hint", "session-filter"
 ].forEach(function (id) {
   elements[id] = makeElement("div");
@@ -109,7 +110,16 @@ global.document = {
   getElementById: function (id) { return elements[id]; },
   createElement: function (tag) { return makeElement(tag); },
   createTextNode: function (text) { return { textContent: text }; },
-  createDocumentFragment: function () { return makeElement("fragment"); }
+  createDocumentFragment: function () { return makeElement("fragment"); },
+  addEventListener: function (name, fn) {
+    if (!this.listeners) { this.listeners = {}; }
+    if (!this.listeners[name]) { this.listeners[name] = []; }
+    this.listeners[name].push(fn);
+  },
+  dispatch: function (name, event) {
+    var list = (this.listeners || {})[name] || [];
+    list.forEach(function (fn) { fn(event || {}); });
+  }
 };
 var stored = {};
 global.localStorage = {
@@ -181,8 +191,8 @@ def _probe(body: str) -> dict:
     return json.loads(_run_node(script))
 
 
-def test_ledger_sidebar_expands_a_folder_and_reads_a_file():
-    """The sidebar loads the root, expands a folder, and opens a file."""
+def test_ledger_sidebar_expands_a_folder_and_opens_a_file_in_a_modal():
+    """The sidebar loads the root, expands a folder, and opens a file in a modal."""
     result = _probe(
         """
   var tree = elements["ledger-tree"];
@@ -194,10 +204,14 @@ def test_ledger_sidebar_expands_a_folder_and_reads_a_file():
   var expanded = tree.children[0].children.length;
   fileButton.dispatch("click");
   await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var blocks = elements["ledger-document"].children[0].children;
   process.stdout.write(JSON.stringify({
     labels: rootButtons.map(function (button) { return button.textContent; }),
     expanded: expanded,
-    document: elements["ledger-document"].textContent,
+    modalHidden: elements["ledger-modal"].hidden,
+    modalTitle: elements["ledger-modal-title"].textContent,
+    blockTags: blocks.map(function (block) { return block.tagName; }),
+    headingText: blocks[0].children[0].textContent,
     urls: fetchUrls
   }));
 """
@@ -205,10 +219,53 @@ def test_ledger_sidebar_expands_a_folder_and_reads_a_file():
 
     assert result["labels"] == ["> 2026", "ledger.md"]
     assert result["expanded"] == 2
-    assert result["document"] == "# Ledger"
+    assert result["modalHidden"] is False
+    assert result["modalTitle"] == "ledger.md"
+    assert result["blockTags"] == ["h1"]
+    assert result["headingText"] == "Ledger"
     assert "api/ledger/tree?path=." in result["urls"]
     assert "api/ledger/tree?path=2026" in result["urls"]
     assert "api/ledger/file?path=ledger.md" in result["urls"]
+
+
+def test_ledger_refresh_button_reloads_the_root_listing():
+    """The refresh button re-reads the root folder."""
+    result = _probe(
+        """
+  var before = fetchUrls.filter(function (url) { return url === "api/ledger/tree?path=."; }).length;
+  elements["ledger-refresh"].dispatch("click");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var after = fetchUrls.filter(function (url) { return url === "api/ledger/tree?path=."; }).length;
+  process.stdout.write(JSON.stringify({ before: before, after: after }));
+"""
+    )
+
+    assert result["after"] == result["before"] + 1
+
+
+def test_ledger_modal_closes_on_the_close_button_and_escape():
+    """The modal closes from its close button and from the Escape key."""
+    result = _probe(
+        """
+  var tree = elements["ledger-tree"];
+  tree.children[1].children[0].dispatch("click");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var opened = elements["ledger-modal"].hidden;
+  elements["ledger-modal-close"].dispatch("click");
+  var afterButton = elements["ledger-modal"].hidden;
+  tree.children[1].children[0].dispatch("click");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  document.dispatch("keydown", { key: "Escape" });
+  var afterEscape = elements["ledger-modal"].hidden;
+  process.stdout.write(JSON.stringify({
+    opened: opened, afterButton: afterButton, afterEscape: afterEscape
+  }));
+"""
+    )
+
+    assert result["opened"] is False
+    assert result["afterButton"] is True
+    assert result["afterEscape"] is True
 
 
 def test_ledger_folder_toggles_closed_on_a_second_click():

@@ -136,6 +136,7 @@ var elements = {};
 [
   "messages", "state", "notice", "send-form", "text", "file", "attachments",
   "quote-preview", "quote-text", "quote-clear", "ledger-tree", "ledger-document",
+  "ledger-refresh", "ledger-modal", "ledger-modal-title", "ledger-modal-close",
   "scroll-hint"
 ].forEach(function (id) {
   elements[id] = makeElement("div");
@@ -144,7 +145,16 @@ global.document = {
   getElementById: function (id) { return elements[id]; },
   createElement: function (tag) { return makeElement(tag); },
   createTextNode: function (text) { return { textContent: text }; },
-  createDocumentFragment: function () { return makeElement("fragment"); }
+  createDocumentFragment: function () { return makeElement("fragment"); },
+  addEventListener: function (name, fn) {
+    if (!this.listeners) { this.listeners = {}; }
+    if (!this.listeners[name]) { this.listeners[name] = []; }
+    this.listeners[name].push(fn);
+  },
+  dispatch: function (name, event) {
+    var list = (this.listeners || {})[name] || [];
+    list.forEach(function (fn) { fn(event || {}); });
+  }
 };
 var stored = {};
 global.localStorage = {

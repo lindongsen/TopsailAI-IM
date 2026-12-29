@@ -101,13 +101,13 @@ def test_list_folder_classifies_files_and_folders(tmp_path):
 
 
 def test_list_folder_reads_a_nested_folder(tmp_path):
-    """A nested folder is listed with its own path."""
+    """A nested folder is listed with its own path, newest name first."""
     reader = _reader(tmp_path, LISTING_CLI)
     result = reader.list_folder("2026")
     assert result["path"] == "2026"
     assert result["entries"] == [
-        {"name": "done", "folder": True},
         {"name": "working", "folder": True},
+        {"name": "done", "folder": True},
     ]
 
 
