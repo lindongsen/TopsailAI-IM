@@ -100,15 +100,22 @@ AC_TOOL = "ac_tool-execute_ac_command"
 
 TASK_POOL_BEFORE_ACTIONS = frozenset({"wait"})
 TASK_POOL_AFTER_ACTIONS = frozenset({"submit", "btw", "cancel"})
-AC_MUTATING_COMMANDS = frozenset({"start", "stop", "btw", "send"})
 
-# The Manager's dispatch notices carry the text the call carries, because the
+# The control-class commands the operator asked to see. Every one of them is
+# rendered as a readable sentence rather than as an argv prefix, because the
+# operator reads these on a phone and an argv dump tells him nothing.
+AC_MUTATING_COMMANDS = frozenset({
+    "start", "stop", "btw", "send", "interrupt", "resume", "clean",
+    "model", "project",
+})
+
+# The Manager's control notices carry the text the call carries, because the
 # operator follows the Manager from the phone and needs to see what was sent.
 # The bound is wider than the launch-task summary because a dispatch message is
 # usually a sentence rather than a task title, and narrower than the bridge
 # limit because several notices can arrive in one turn.
 MANAGER_CONTENT_CHARS = 240
-MANAGER_CONTENT_COMMANDS = frozenset({"start", "btw", "stop"})
+MANAGER_CONTENT_COMMANDS = frozenset({"start", "btw", "send", "interrupt"})
 MANAGER_CONTENT_ENV = "TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY"
 # The core replaces a payload string longer than its own limit with this
 # marker; forwarding it would tell the operator nothing, so it is dropped.
@@ -128,6 +135,42 @@ AC_VALUE_OPTIONS = frozenset({
     "--profile-revision", "--server-profile", "--server-url", "--session",
     "--task", "--token", "--wait-timeout-ms", "-c", "-n", "-s", "-t",
 })
+
+# The past-tense verb for each control command. The notice is built on the
+# after phase, so the operation has already happened and the sentence reads as
+# a report of what the Manager did rather than as a command line.
+AC_COMMAND_PHRASES = {
+    "start": "Started a new agent on",
+    "stop": "Stopped",
+    "btw": "Sent a message to",
+    "send": "Sent input to",
+    "interrupt": "Interrupted",
+    "resume": "Resumed",
+    "clean": "Cleaned up",
+    "model": "Changed the model of",
+    "project": "Changed the projects of",
+}
+
+# The subcommands of the two commands whose second positional is a subcommand
+# rather than a target. `model registry` and `project list` are read-only and
+# never reach the notice, so only the mutating subcommands are named here.
+AC_SUBCOMMAND_PHRASES = {
+    ("model", "set"): "Switched",
+    ("project", "add"): "Added a project to",
+    ("project", "remove"): "Removed a project from",
+}
+
+# The interrupt modes the CLI accepts as the first positional. A mode is part
+# of the sentence, not a bare token, so the operator reads what kind of
+# interrupt was sent.
+AC_INTERRUPT_MODES = frozenset({"soft", "hard"})
+
+# The session events file is the only place the complete task or message text
+# exists: the Hook Point payload bounds every string to 512 characters and
+# replaces a longer one with the truncation marker, while the events record
+# carries the unbounded arguments. The read is bounded and never fatal.
+EVENTS_TAIL_BYTES = 262144
+EVENTS_TOOL_CALL_START = "tool_call.start"
 
 NOTICE_EMOJI = "🛠️"
 WAIT_EMOJI = "⏳"
@@ -339,14 +382,17 @@ def _task_ids(values: dict, key: str) -> list:
     return ids
 
 
-def _submit_members(values: dict) -> list:
-    """Return the member ids of a submit request list.
+def _submit_requests(values: dict) -> list:
+    """Return the (member, task) pairs of a submit request list.
+
+    The task text is the meaningful content of a dispatch, so it is read here
+    and bounded by the caller. A request without a member id is skipped.
 
     Args:
         values (dict): The argument values.
 
     Returns:
-        list: Member ids, in request order.
+        list: (member_id, task_text) pairs, in request order.
     """
     raw = values.get("requests")
     if isinstance(raw, str):
@@ -359,42 +405,79 @@ def _submit_members(values: dict) -> list:
             return []
     if not isinstance(raw, list):
         return []
-    members = []
+    requests = []
     for item in raw:
-        if isinstance(item, dict):
-            member = item.get("member_id")
-            if isinstance(member, str) and member.strip():
-                members.append(member.strip())
-    return members
+        if not isinstance(item, dict):
+            continue
+        member = item.get("member_id")
+        if not isinstance(member, str) or not member.strip():
+            continue
+        task = item.get("task")
+        requests.append((member.strip(), task if isinstance(task, str) else ""))
+    return requests
 
 
 def _task_pool_summary(action: str, values: dict) -> str:
-    """Return the metadata-only summary of one operate_task_pool call.
+    """Return the readable summary of one operate_task_pool call.
+
+    The operator reads these on a phone, so each line is a sentence that names
+    the action, the target and the meaningful content rather than a bare verb
+    and an identifier. The content is bounded to one line of
+    MANAGER_CONTENT_CHARS characters.
 
     Args:
         action (str): The action name.
         values (dict): The argument values.
 
     Returns:
-        str: A short English summary.
+        str: A short English summary, possibly spanning a few lines.
     """
     if action == "submit":
-        members = _submit_members(values)
-        count = len(members)
+        requests = _submit_requests(values)
+        count = len(requests)
         if count == 0:
-            return "submit a task"
+            return "Dispatched a task"
         if count == 1:
-            return f"submit 1 task to {members[0]}"
-        return f"submit {count} tasks to {', '.join(members)}"
+            member, task = requests[0]
+            summary = _task_summary(task, MANAGER_CONTENT_CHARS)
+            if summary:
+                return f"Dispatched a task to {member}: {summary}"
+            return f"Dispatched a task to {member}"
+        lines = [f"Dispatched {count} tasks"]
+        for member, task in requests:
+            summary = _task_summary(task, MANAGER_CONTENT_CHARS)
+            lines.append(f"   {member}: {summary}" if summary else f"   {member}")
+        return "\n".join(lines)
     if action == "wait":
         return WAIT_SENTENCE
     if action == "btw":
         ids = _task_ids(values, "task_id")
-        return f"btw task {', '.join(ids)}" if ids else "btw a task"
+        target = f"task {', '.join(ids)}" if ids else "a task"
+        summary = _task_summary(_task_pool_text(values), MANAGER_CONTENT_CHARS)
+        if summary:
+            return f"Sent a follow-up to {target}: {summary}"
+        return f"Sent a follow-up to {target}"
     if action == "cancel":
         ids = _task_ids(values, "task_ids")
-        return f"cancel task {', '.join(ids)}" if ids else "cancel a task"
+        target = f"task {', '.join(ids)}" if ids else "a task"
+        return f"Cancelled {target}"
     return action
+
+
+def _task_pool_text(values: dict) -> str:
+    """Return the message text of one operate_task_pool call.
+
+    Args:
+        values (dict): The argument values.
+
+    Returns:
+        str: The message text, or an empty string when absent.
+    """
+    for key in ("message", "task"):
+        text = values.get(key)
+        if isinstance(text, str) and text.strip():
+            return text
+    return ""
 
 
 def _ac_options(argv: list, command: str) -> dict:
@@ -490,9 +573,144 @@ def _task_summary(text: str, max_chars: int = TASK_SUMMARY_CHARS) -> str:
     return collapsed[:keep].rstrip() + TASK_SUMMARY_ELLIPSIS
 
 
+def _events_file_path() -> str:
+    """Return this process's session events file path, or "" when unknown.
+
+    The events file is named ``{session_id}.{pid}.session.events`` under the
+    workspace task folder, the same convention the core's file backend uses.
+    The Module is stdlib-only and does not import the core, so the path is
+    restated here from the two environment values the core publishes.
+
+    Returns:
+        str: The absolute path, or "" when neither the session id nor the home
+            directory can be resolved.
+    """
+    home = os.environ.get("TOPSAILAI_HOME", "").strip()
+    if not home:
+        home = os.path.join(os.path.expanduser("~"), ".topsailai")
+    if home.startswith("~"):
+        home = os.path.expanduser(home)
+    session_id = os.environ.get("TOPSAILAI_SESSION_ID", "").strip()
+    name = (f"{session_id}.{os.getpid()}.session.events" if session_id
+            else f"topsailai.{os.getpid()}.session.events")
+    return os.path.join(home, "workspace", "task", name)
+
+
+def _argv_matches(candidate, argv: list) -> bool:
+    """Return whether a recorded argv is the argv of this call.
+
+    The Hook Point payload bounds every string to 512 characters, so a long
+    text that travelled as an argv element arrives as the truncation marker.
+    The recorded argv carries the full text, so a marker on the payload side
+    matches any recorded value at that position.
+
+    Args:
+        candidate: The argv recorded in the events file.
+        argv (list): The argv of the payload.
+
+    Returns:
+        bool: True when the two argv lists describe the same call.
+    """
+    if not isinstance(candidate, list) or len(candidate) != len(argv):
+        return False
+    for recorded, bounded in zip(candidate, argv):
+        if recorded == bounded or bounded == CORE_TRUNCATED_MARKER:
+            continue
+        return False
+    return True
+
+
+def _recover_tool_args(tool_name: str, argv: list) -> dict:
+    """Return the unbounded arguments of the newest matching tool call.
+
+    The Hook Point payload bounds every string to 512 characters and replaces
+    a longer one with the truncation marker, so a task or message that travels
+    on standard input arrives as that marker. The session events file records
+    the same call with its unbounded arguments, and the record is written
+    before the after-hook fires, so the real text can be recovered from it.
+
+    The read is bounded to the tail of the file and never fatal: a missing or
+    unreadable file, a record that has not been flushed yet, or a record whose
+    argv differs all yield an empty dict, and the caller falls back to the
+    payload-only rendering.
+
+    Args:
+        tool_name (str): The tool name to match.
+        argv (list): The argv of the call, used to pick the exact record.
+
+    Returns:
+        dict: The recovered argument mapping, or {} when none was found.
+    """
+    path = _events_file_path()
+    if not path or not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - EVENTS_TAIL_BYTES))
+            tail = handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return {}
+    for line in reversed(tail.splitlines()):
+        if EVENTS_TOOL_CALL_START not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        payload = record.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("tool_name") != tool_name:
+            continue
+        args = payload.get("args")
+        if not isinstance(args, dict):
+            continue
+        if not _argv_matches(args.get("argv"), argv):
+            continue
+        return args
+    return {}
+
+def _ac_target(positionals: list) -> tuple:
+    """Return the endpoint and the resource of one ac action command.
+
+    Args:
+        positionals (list): The positional values that follow the command.
+
+    Returns:
+        tuple: (endpoint, resource), each an empty string when absent.
+    """
+    endpoint = positionals[0] if len(positionals) >= 1 else ""
+    resource = positionals[1] if len(positionals) >= 2 else ""
+    return endpoint, resource
+
+
+def _ac_target_phrase(endpoint: str, resource: str) -> str:
+    """Return the readable target phrase of one ac action command.
+
+    The resource id is the only identifier the argv carries for a session, so
+    it is named as a session rather than left as a bare token.
+
+    Args:
+        endpoint (str): The endpoint name.
+        resource (str): The cluster resource id.
+
+    Returns:
+        str: The target phrase, or "" when neither is present.
+    """
+    if endpoint and resource:
+        return f"{endpoint} (session {resource})"
+    if endpoint:
+        return endpoint
+    if resource:
+        return f"session {resource}"
+    return ""
+
+
 def _start_summary(argv: list, positionals: list, values: dict,
                    content_chars: int) -> str:
-    """Return the summary of one ac start, naming what it launches.
+    """Return the readable summary of one ac start, naming what it launches.
 
     The second positional of start is a compatibility resource identifier the
     CLI ignores, so it is never printed: the word "ignored" reads like the
@@ -501,14 +719,13 @@ def _start_summary(argv: list, positionals: list, values: dict,
     named only when the caller passed a readable name: the Cluster mints its
     launch profile ID as an opaque resource ID, which names nothing to the
     operator and cannot be resolved to the readable profile name from the argv
-    the hook receives, so it is never printed. The facts are laid out as a short
-    block, the same shape listener/cluster_list.py uses, because one line of
-    them wraps into unreadable fragments on a phone.
+    the hook receives, so it is never printed.
 
-    The task summary is bounded by content_chars: the launch-task bound for a
-    member, the wider Manager bound when the call carries content. A task that
-    travels on standard input is named as such, and when the payload carries
-    the stdin text itself its bounded summary is shown instead.
+    The task text is read from the option the command uses, from the positional
+    the CLI accepts, and from the stdin payload when the text slot is the lone
+    "-" sentinel. When the payload carries the core's truncation marker, the
+    unbounded text is recovered from the session events file, so the notice
+    names the real task instead of saying "task from stdin".
 
     Args:
         argv (list): The ac argv list.
@@ -520,9 +737,8 @@ def _start_summary(argv: list, positionals: list, values: dict,
         str: A short English summary, possibly spanning a few lines.
     """
     options = _ac_options(argv, "start")
-    header = "start"
-    if positionals:
-        header += " " + positionals[0]
+    endpoint = positionals[0] if positionals else ""
+    header = f"Started a new agent on {endpoint}" if endpoint else "Started a new agent"
 
     detail = []
     folder = _short_folder(options.get("--folder", ""))
@@ -536,18 +752,32 @@ def _start_summary(argv: list, positionals: list, values: dict,
     if detail:
         lines.append("   " + " · ".join(detail))
 
-    task = options.get("--task", "")
-    if not task and len(positionals) >= 3:
-        task = positionals[2]
-    if task == "-":
-        stdin_summary = _task_summary(_stdin_text(values), content_chars)
-        lines.append(f"   task from stdin: {stdin_summary}" if stdin_summary
-                     else "   task from stdin")
-    else:
-        summary = _task_summary(task, content_chars)
-        if summary:
-            lines.append(f"   task: {summary}")
+    task, _label, from_stdin, truncated = _ac_content_text(
+        "start", argv, positionals, values
+    )
+    summary = _task_summary(task, content_chars)
+    if summary:
+        lines.append(f"   task: {summary}")
+    elif truncated:
+        lines.append("   task: (too long to show)")
+    elif from_stdin:
+        lines.append("   task: (sent on stdin)")
     return "\n".join(lines)
+
+
+def _recovered_stdin_text(tool_name: str, argv: list) -> str:
+    """Return the unbounded stdin text of one call, or "" when unavailable.
+
+    Args:
+        tool_name (str): The tool name to match.
+        argv (list): The argv of the call.
+
+    Returns:
+        str: The recovered stdin text, or "" when none was found.
+    """
+    args = _recover_tool_args(tool_name, argv)
+    text = args.get("stdin_text")
+    return text if isinstance(text, str) else ""
 
 
 def _stdin_text(values: dict) -> str:
@@ -589,19 +819,99 @@ def _has_stdin_sentinel(argv: list, command: str) -> bool:
     return "-" in argv[index + 1:]
 
 
+def _ac_text_slot(command: str, argv: list) -> str:
+    """Return the text slot of one ac control command.
+
+    The text is read from the option the command uses, and from the positional
+    the CLI accepts when the option is absent. interrupt takes an optional mode
+    as its first positional, so the text slot shifts by one; reading
+    positionals[2] without dropping the mode would name the resource id as the
+    message.
+
+    Args:
+        command (str): The command word.
+        argv (list): The ac argv list.
+
+    Returns:
+        str: The text slot, or "" when the command carries none.
+    """
+    options = _ac_options(argv, command)
+    text = options.get("--task", "")
+    slots = _ac_positionals(argv, command)
+    if command == "interrupt" and slots and slots[0] in AC_INTERRUPT_MODES:
+        slots = slots[1:]
+    if not text and len(slots) >= 3:
+        text = slots[2]
+    return text
+
+
+def _ac_content_text(command: str, argv: list, positionals: list,
+                     values: dict) -> tuple:
+    """Return the content text and its label for one ac control command.
+
+    The text is read from the option the command uses, from the positional the
+    CLI accepts, and from the stdin payload when the text slot is the lone "-"
+    sentinel, in that order. When the payload carries the core's truncation
+    marker, the unbounded text is recovered from the session events file: the
+    marker can stand for a long argv element as well as for a long stdin
+    payload, so both paths recover.
+
+    Args:
+        command (str): The command word.
+        argv (list): The ac argv list.
+        positionals (list): The positional values that follow the command.
+        values (dict): The bounded argument values of the call.
+
+    Returns:
+        tuple: (text, label, from_stdin, truncated). The text is the raw text,
+            the label is the word the notice uses for it, from_stdin reports
+            whether the text travelled on standard input, and truncated reports
+            whether the payload carried the core's truncation marker.
+    """
+    text = _ac_text_slot(command, argv)
+    from_stdin = text == "-" or (not text and _has_stdin_sentinel(argv, command))
+    truncated = False
+    if from_stdin:
+        text = _stdin_text(values)
+        if text == CORE_TRUNCATED_MARKER:
+            truncated = True
+            text = _recovered_stdin_text(AC_TOOL, argv)
+    elif text == CORE_TRUNCATED_MARKER:
+        truncated = True
+        text = _recovered_argv_text(command, argv)
+    label = {"start": "task", "btw": "message", "send": "input",
+             "interrupt": "message"}.get(command, "text")
+    return text, label, from_stdin, truncated
+
+
+def _recovered_argv_text(command: str, argv: list) -> str:
+    """Return the unbounded argv text of one call, or "" when unavailable.
+
+    Args:
+        command (str): The command word.
+        argv (list): The argv of the call.
+
+    Returns:
+        str: The recovered text slot, or "" when none was found.
+    """
+    args = _recover_tool_args(AC_TOOL, argv)
+    recorded = args.get("argv")
+    if not isinstance(recorded, list):
+        return ""
+    return _ac_text_slot(command, recorded)
+
+
 def _manager_content_lines(command: str, argv: list, positionals: list,
                            values: dict) -> list:
-    """Return the content lines of one Manager ac start, btw or stop call.
+    """Return the content lines of one Manager ac control call.
 
     The Manager is the agent the operator follows from the phone, so its
-    dispatch notices name what was sent: the task of a start, the message of a
-    btw, and the reason of a stop. The text is read from the option the command
-    uses, from the positional the CLI accepts, and from the stdin payload when
-    the text slot is the lone "-" sentinel, in that order. It is bounded to one
-    line of MANAGER_CONTENT_CHARS characters. A text the core already replaced
-    with its truncation marker is dropped rather than forwarded, and a stdin
-    payload the core truncated is named as such so the operator still learns
-    that a text was sent.
+    control notices name what was sent: the task of a start, the message of a
+    btw, the input of a send, and the message of an interrupt. The text is
+    bounded to one line of MANAGER_CONTENT_CHARS characters. A text the core
+    replaced with its truncation marker is recovered from the session events
+    file, and when that fails it is named as too long to show so the operator
+    still learns that a text was sent.
 
     Args:
         command (str): The command word.
@@ -612,25 +922,73 @@ def _manager_content_lines(command: str, argv: list, positionals: list,
     Returns:
         list: Zero or one content lines, each indented like the start block.
     """
-    options = _ac_options(argv, command)
-    text = options.get("--task", "")
-    if not text and len(positionals) >= 3:
-        text = positionals[2]
-    from_stdin = text == "-" or (not text and _has_stdin_sentinel(argv, command))
-    if from_stdin:
-        text = _stdin_text(values)
-    label = {"start": "task", "btw": "message", "stop": "reason"}[command]
+    text, label, from_stdin, truncated = _ac_content_text(
+        command, argv, positionals, values
+    )
     summary = _task_summary(text, MANAGER_CONTENT_CHARS)
     if summary:
         return [f"   {label}: {summary}"]
-    if from_stdin and text == CORE_TRUNCATED_MARKER:
-        return [f"   {label} from stdin (too long to show)"]
+    if truncated:
+        return [f"   {label}: (too long to show)"]
+    if from_stdin:
+        return [f"   {label}: (sent on stdin)"]
     return []
+
+
+def _ac_action_phrase(command: str, positionals: list, options: dict) -> str:
+    """Return the readable sentence of one ac control command.
+
+    The sentence names the operation and its target in plain words. The
+    interrupt mode is part of the sentence, and the two commands whose second
+    positional is a subcommand read their subcommand from the phrase table.
+
+    Args:
+        command (str): The command word.
+        positionals (list): The positional values that follow the command.
+        options (dict): The option values of the call.
+
+    Returns:
+        str: The readable sentence, or "" when the command has no phrase.
+    """
+    if command == "interrupt":
+        mode = ""
+        if positionals and positionals[0] in AC_INTERRUPT_MODES:
+            mode = positionals[0]
+            positionals = positionals[1:]
+        endpoint, resource = _ac_target(positionals)
+        target = _ac_target_phrase(endpoint, resource)
+        phrase = f"Interrupted {target}" if target else "Interrupted an agent"
+        return f"{phrase} ({mode})" if mode else phrase
+
+    if command in ("model", "project"):
+        subcommand = positionals[0] if positionals else ""
+        phrase = AC_SUBCOMMAND_PHRASES.get((command, subcommand))
+        if not phrase:
+            return ""
+        rest = positionals[1:]
+        endpoint = rest[0] if rest else ""
+        value = rest[1] if len(rest) >= 2 else ""
+        if command == "model":
+            return (f"{phrase} {endpoint} to model {value}" if value
+                    else f"{phrase} the model of {endpoint}")
+        return (f"{phrase} {endpoint}: {value}" if value
+                else f"{phrase} {endpoint}")
+
+    phrase = AC_COMMAND_PHRASES.get(command)
+    if not phrase:
+        return ""
+    endpoint, resource = _ac_target(positionals)
+    if command == "resume" and not resource:
+        session = options.get("-s", "")
+        if session:
+            return f"{phrase} {endpoint} (session {session})"
+    target = _ac_target_phrase(endpoint, resource)
+    return f"{phrase} {target}" if target else phrase
 
 
 def _ac_summary(command: str, argv: list, values: dict,
                 content_chars: int) -> str:
-    """Return the summary of one ac command.
+    """Return the readable summary of one ac control command.
 
     Args:
         command (str): The command word.
@@ -641,25 +999,26 @@ def _ac_summary(command: str, argv: list, values: dict,
             that carries content.
 
     Returns:
-        str: A short English summary.
+        str: A short English summary, possibly spanning a few lines.
     """
     positionals = _ac_positionals(argv, command)
     if command == "start":
         return _start_summary(argv, positionals, values, content_chars)
-    parts = [command]
-    if len(positionals) >= 1:
-        parts.append(positionals[0])
-    if len(positionals) >= 2:
-        parts.append(positionals[1])
-    return " ".join(parts)
+    options = _ac_options(argv, command)
+    phrase = _ac_action_phrase(command, positionals, options)
+    if not phrase:
+        return ""
+    content = _manager_ac_content(command, argv, values)
+    return "\n".join([phrase] + content) if content else phrase
 
 
 def _manager_ac_content(command: str, argv: list, values: dict) -> list:
-    """Return the content lines of one Manager ac call, or an empty list.
+    """Return the content lines of one Manager ac control call.
 
-    Only start, btw and stop carry content, and only for the Manager: a member
-    agent keeps the metadata-only notice, because the Manager reports the
-    member's result and a second copy of its text would only duplicate it.
+    Only the commands that carry a text carry content, and only for the
+    Manager: a member agent keeps the metadata-only notice, because the Manager
+    reports the member's result and a second copy of its text would only
+    duplicate it.
 
     Args:
         command (str): The command word.
@@ -677,33 +1036,32 @@ def _manager_ac_content(command: str, argv: list, values: dict) -> list:
                                   values)
 
 
-def is_manager_ac_content_call(payload: dict) -> bool:
-    """Return whether this payload is a Manager ac start, btw or stop call.
+def is_manager_control_call(payload: dict) -> bool:
+    """Return whether this payload is a Manager control-class notice.
 
-    The Manager's dispatch notices are their own class: the operator asked to
+    The Manager's control notices are their own class: the operator asked to
     see what the Manager dispatched even while the general tool-call notice
     switch is off, because the general switch exists to silence the noisy
-    task-pool notices. The class is bounded by the same rules the content
-    lines use: the ac tool, the after phase, one of the three commands, the
-    Manager identity, and the content switch.
+    task-pool notices. The class covers both control families the operator
+    named: the ac control commands and the task-pool control actions.
 
     Args:
         payload (dict): The Hook Point payload.
 
     Returns:
-        bool: True when the payload is a Manager ac content notice.
+        bool: True when the payload is a Manager control-class notice.
     """
-    if payload.get("tool_name") != AC_TOOL:
-        return False
+    tool_name = payload.get("tool_name")
     if _phase(payload) != "after":
-        return False
-    argv = _ac_argv(_argument_values(payload))
-    command = _ac_command(argv)
-    if command not in MANAGER_CONTENT_COMMANDS:
         return False
     if not is_manager_agent():
         return False
-    return resolve_manager_content_enabled()
+    if tool_name == TASK_POOL_TOOL:
+        return _task_pool_action(_argument_values(payload)) in TASK_POOL_AFTER_ACTIONS
+    if tool_name != AC_TOOL:
+        return False
+    command = _ac_command(_ac_argv(_argument_values(payload)))
+    return command in AC_MUTATING_COMMANDS
 
 
 def resolve_identity_label() -> str:
@@ -927,7 +1285,7 @@ def build_notice(payload: dict) -> str:
                 return ""
             emoji = NOTICE_EMOJI
         summary = _task_pool_summary(action, values)
-        return f"{emoji} [{label}] {NOTICE_TAG} operate_task_pool {summary}"
+        return f"{emoji} [{label}] {NOTICE_TAG} {summary}"
 
     if tool_name == AC_TOOL:
         if phase == "before":
@@ -942,10 +1300,13 @@ def build_notice(payload: dict) -> str:
         # itself instead of adding a second line.
         if command == "start" and content:
             summary = _ac_summary(command, argv, values, MANAGER_CONTENT_CHARS)
+        elif command == "start":
+            summary = _ac_summary(command, argv, values, TASK_SUMMARY_CHARS)
         else:
             summary = _ac_summary(command, argv, values, TASK_SUMMARY_CHARS)
-            summary = "\n".join([summary] + content) if content else summary
-        return f"{NOTICE_EMOJI} [{label}] {NOTICE_TAG} ac {summary}"
+        if not summary:
+            return ""
+        return f"{NOTICE_EMOJI} [{label}] {NOTICE_TAG} {summary}"
 
     return ""
 
@@ -961,11 +1322,13 @@ def main(**payload) -> dict:
             break the tool call.
     """
     try:
-        # The Manager's ac start/btw/stop notices are their own class: the
+        # The Manager's control-class notices are their own class: the
         # operator asked to see what the Manager dispatched even while the
         # general tool-call switch is off, because that switch exists to
-        # silence the noisy task-pool notices.
-        if not is_manager_ac_content_call(payload) and not resolve_tool_notify_enabled():
+        # silence the noisy task-pool notices. The class covers both control
+        # families the operator named: the ac control commands and the
+        # task-pool control actions.
+        if not is_manager_control_call(payload) and not resolve_tool_notify_enabled():
             sys.stderr.write(
                 "[weixin-tool-notify] disabled by "
                 f"{TOOL_NOTIFY_ENABLED_ENV}\n"

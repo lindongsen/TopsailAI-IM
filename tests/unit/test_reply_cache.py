@@ -271,8 +271,8 @@ def test_a_failed_bridge_reply_is_not_resent_after_recovery(tmp_path):
 
 def test_a_hint_message_is_not_cached():
     cache = reply_cache.ReplyCache(max_entries=5)
-    assert cache.add("user-a", "🔄 [manager] [Summary] user2agent: generate started") == 0
-    assert cache.add("user-a", "🛠️ [manager] [Tool call] operate_task_pool submit task-1") == 0
+    assert cache.add("user-a", "🔄 [manager] [Summary] Started asking the model to summarize it for the conversation history you see") == 0
+    assert cache.add("user-a", "🛠️ [manager] [Tool call] Dispatched a task to wx-dev: do the thing") == 0
     assert cache.add("user-a", "❓ [manager] [Input needed] pick one") == 0
     assert cache.add("user-a", "ℹ️ Message received.") == 0
     assert cache.entries() == []
@@ -312,7 +312,7 @@ def test_a_failed_hint_message_and_body_content_are_not_cached():
 def test_a_hint_message_does_not_evict_a_cached_body_message():
     cache = reply_cache.ReplyCache(max_entries=1)
     cache.add("user-a", "the real answer")
-    cache.add("user-a", "🔄 [manager] [Summary] agent2llm: apply succeeded")
+    cache.add("user-a", "🔄 [manager] [Summary] Finished writing the summary back for the agent's working context")
     assert cache.entries() == [("user-a", "the real answer")]
     assert cache.dropped() == 0
 

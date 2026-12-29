@@ -305,19 +305,22 @@ message for the mutating actions of two tools:
 - `ai_team_tool-operate_task_pool`: `submit`, `btw`, `cancel` notify after the
   call; `wait` notifies BEFORE the call, because wait blocks for a long time.
   `status`, `detail` and `list_members` never notify.
-- `ac_tool-execute_ac_command`: `start`, `stop`, `btw`, `send` notify after the
-  call. Read-only commands never notify.
+- `ac_tool-execute_ac_command`: `start`, `stop`, `btw`, `send`, `interrupt`,
+  `resume`, `clean`, `model set`, `project add` and `project remove` notify
+  after the call. Read-only commands and read-only subcommands (`model
+  registry`, `project list`) never notify.
 
-The message carries metadata only (tool name, action, member or task id,
-endpoint and resource); message text is never forwarded. One exception is the
-launch task of an `ac start`: the operator cannot otherwise tell which task was
-launched, so a bounded one-line summary (at most 80 characters, whitespace
-collapsed) is included and the full task body is still never forwarded. The
-compatibility resource positional of `start` is never printed, because the CLI
-ignores it and the word `ignored` reads like the command was ignored. The launch
-profile ID is never printed either: the Cluster mints it as an opaque resource
-ID, which names nothing to the operator and cannot be resolved to the readable
-profile name from the argv the hook receives.
+Every notice is one readable English sentence that names the operation, its
+target and the meaningful content, never a raw parameter dump: `Dispatched a
+task to wx-dev: do the thing`, `Sent a follow-up to task task-7: please re-run`,
+`Cancelled task task-7, task-8`, `Stopped ac.topsail (session res_abc)`,
+`Started a new agent on ac.topsail`, `Interrupted ac.topsail (session res_abc)
+(soft)`, `Switched ac.ai-dev to model res_abc`, `Added a project to ac.topsail:
+/opt/x/workspace`. The compatibility resource positional of `start` is never
+printed, because the CLI ignores it and the word `ignored` reads like the
+command was ignored. The launch profile ID is never printed either: the Cluster
+mints it as an opaque resource ID, which names nothing to the operator and
+cannot be resolved to the readable profile name from the argv the hook receives.
 
 Enable it by adding the Module to the two tool-execute points in the agent
 environment:
@@ -336,7 +339,8 @@ startup, so a running session must be restarted to pick up the change.
 `TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED` (bool, default `1`) turns the tool-call
 notice class off: set it to `0` and the Module returns before it builds any
 notice, so no `operate_task_pool` or `ac` notice is sent. One exception is the
-Manager's `ac` start, btw and stop notice, which is its own class and is still
+Manager's control class, which covers both families the operator named - the
+`ac` control commands and the `operate_task_pool` control actions - and is still
 sent while this switch is off, because the switch exists to silence the noisy
 task-pool notices and the operator asked to see what the Manager dispatched. It
 is on by default, which is the behaviour before the switch existed, and only an
@@ -346,21 +350,25 @@ value reaches it through the listener's environment and a running agent must be
 restarted to pick up a change.
 
 `TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY` (bool, default `1`) controls
-whether the Manager's `ac` start, btw and stop notices carry the call content -
-the task of a start, the message of a btw, and the reason of a stop - in
-addition to the endpoint and target. The Manager is recognised by the absence of
-`TOPSAILAI_TASK_ID`, the same discriminator the reply and summary hooks use; a
-member agent always keeps the metadata-only notice, because the Manager reports
-the member's result and a second copy of its text would only duplicate it. The
-text is read from the option the command uses, from the positional the CLI
-accepts, and from the stdin payload when the text slot is the lone `-` sentinel,
-in that order. It is bounded to one line of 240 characters; a payload string the
-core already replaced with its truncation marker is not forwarded, and a stdin
-payload the core truncated is named as `from stdin (too long to show)` so the
-operator still learns that a text was sent. The `stop` command carries no reason
-in the CLI, so its notice names the endpoint and the target only. It is on by
-default and only an explicit false spelling (`0`, `false`, `no`, `off`) turns the
-content off while keeping the metadata-only notice.
+whether the Manager's `ac` control notices carry the call content - the task of
+a start, the message of a btw, the input of a send, and the message of an
+interrupt - in addition to the operation and the target. The Manager is
+recognised by the absence of `TOPSAILAI_TASK_ID`, the same discriminator the
+reply and summary hooks use; a member agent always keeps the metadata-only
+notice, because the Manager reports the member's result and a second copy of its
+text would only duplicate it. The text is read from the option the command uses,
+from the positional the CLI accepts, and from the stdin payload when the text
+slot is the lone `-` sentinel, in that order. It is bounded to one line of 240
+characters. The Hook Point payload bounds every string to 512 characters and
+replaces a longer one with its truncation marker, so a long text is recovered
+from the session events file, which records the same call with its unbounded
+arguments; the read is bounded to the tail of the file and never fatal. When the
+recovery finds nothing, the notice says `(too long to show)` instead of
+forwarding the marker, and a stdin text that could not be read at all is named
+`(sent on stdin)`. The `stop` command carries no reason in the CLI, so its
+notice names the endpoint and the target only. It is on by default and only an
+explicit false spelling (`0`, `false`, `no`, `off`) turns the content off while
+keeping the metadata-only notice.
 
 ### Summary WeChat notification
 
@@ -373,9 +381,18 @@ layers, `user2agent` and `agent2llm`, as four English WeChat lines per layer:
 - `after_summary_apply` fires once the summary has been applied and starts with
   `✅ `, so the operator knows it finished.
 - `error_summary_generate` fires when generation failed and starts with `❌ `,
-  naming `error_category` and `failed_stage`.
+  naming the error category and the failed stage in words.
 - `error_summary_apply` fires when applying failed and starts with `❌ `, naming
-  `error_category`, `failed_stage` and `partial_apply_possible`.
+  the error category, the failed stage and whether a partial apply is possible.
+
+Every line is one readable English sentence that names the layer in plain words
+and never prints a raw field: `Started asking the model to summarize it for the
+conversation history you see`, `Finished writing the summary back for the
+agent's working context`, `Failed asking the model to summarize it for the
+agent's working context (it timed out while asking the model)`. The layer is
+named as `the conversation history you see` for `user2agent` and `the agent's
+working context` for `agent2llm`; the operation id is never printed, because it
+is an opaque identifier that names nothing to the operator.
 
 TopsailAI declares the two `after_summary_generate` points but does not enable
 them, so a summary that generated successfully but never applied sends no

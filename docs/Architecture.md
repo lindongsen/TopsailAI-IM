@@ -336,8 +336,8 @@ bridge only through the socket.
 |---|---|---|---|
 | `hooks/weixin_reply.py` | after every final answer | `reply_agent` | `hooks/weixin_reply.py:389` |
 | `hooks/weixin_notice.py` | before an input prompt | `notify_pending` | `hooks/weixin_notice.py:336` |
-| `hooks/weixin_tool_notify.py` | around a mutating tool call | `send` | `hooks/weixin_tool_notify.py:775` |
-| `hooks/weixin_summary_notify.py` | around a context summary | `send` | `hooks/weixin_summary_notify.py:411` |
+| `hooks/weixin_tool_notify.py` | around a mutating tool call | `send` | `hooks/weixin_tool_notify.py:1314` |
+| `hooks/weixin_summary_notify.py` | around a context summary | `send` | `hooks/weixin_summary_notify.py:431` |
 
 The first two are short-lived scripts; the last two are Hook Point Modules that
 run inside the agent process. A member agent's answer is suppressed by
@@ -346,9 +346,17 @@ session id the CLI forwards (`hooks/weixin_reply.py:257`), and when the bridge
 socket does not exist it writes the answer directly to the message store as an
 `agent -> im_web` record (`hooks/weixin_reply.py:107`), so the page still shows
 it while the listener is down. `TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED`
-(`hooks/weixin_tool_notify.py:114`) is checked in `main`
-(`hooks/weixin_tool_notify.py:740`) before `build_notice`
-(`hooks/weixin_tool_notify.py:696`), so one key silences the whole notice class.
+(`hooks/weixin_tool_notify.py:185`) is checked in `main`
+(`hooks/weixin_tool_notify.py:1314`) before `build_notice`
+(`hooks/weixin_tool_notify.py:1259`), so one key silences the whole notice class.
+The Manager's control class is the exception: `is_manager_control_call`
+(`hooks/weixin_tool_notify.py:1039`) covers both control families - the `ac`
+control commands and the `operate_task_pool` control actions - and is sent even
+while that key is off, because the key exists to silence the noisy task-pool
+notices and the operator asked to see what the Manager dispatched. Every notice
+is one readable English sentence built by `_task_pool_summary` and
+`_ac_summary`, and a text the Hook Point payload truncated is recovered from the
+session events file by `_recover_tool_args`.
 
 ### The plugin tools
 
