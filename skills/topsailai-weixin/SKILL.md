@@ -210,8 +210,34 @@ Query (2):
 
 | Action | Handler | Notes |
 |---|---|---|
-| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `destination` and `delivery` labels; `plugin_weixin/weixin_tool.py:146`, `scripts/weixin_send.py:235` |
+| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `destination` and `delivery` labels and, when the message was persisted, its stable `id`, and the `session_id` label when the record names a session; the optional `session_id` parameter narrows the reply to one session; `plugin_weixin/weixin_tool.py:146`, `scripts/weixin_send.py:235` |
 | `status` | `:900` | login state, account id, last error, pending-reply marker; `plugin_weixin/weixin_tool.py:172`, `scripts/weixin_send.py:197` |
+
+## Multi-user mode
+
+`TOPSAILAI_WEIXIN_MULTI_USER` (default off) gives each WeChat user their own
+agent session. Off, every user shares the one session and the one workspace, and
+nothing below applies.
+
+On, the listener keeps a bounded `user_id -> session_id` registry. The session
+identifier is derived from the user id and is valid for the public CLI
+(`[A-Za-z0-9_-]{1,128}`), so a WeChat user id carrying a dot is sanitized. The
+first accepted message from a user launches that user's session with
+`--session-id`; a later message reuses it. Each session has its own delivery
+queue, worker, and pending-reply slot, so one user's backlog never blocks
+another's.
+
+`TOPSAILAI_WEIXIN_PER_USER_WORKSPACE` (default off) decides whether users share
+the configured workspace or each user gets a folder under it named by the user
+id. The folder is created before the launch, because the public CLI refuses a
+folder that does not exist.
+
+`session_id` is an optional field on the existing request shapes, never a new
+action: the dispatch table stays at eleven. The reply hook and the tool-call
+notice send the session identity the CLI forwards to hooks, so a pending-target
+lookup is scoped to the session that asked and never falls back to the operator.
+The im_web page stays a global view with no user concept and filters by session
+through `recent`'s optional `session_id` parameter.
 
 ## Where the code lives
 
@@ -221,6 +247,7 @@ Query (2):
 | `listener/weixin_listener.py` | the resident listener: intake, queue, delivery worker |
 | `endpoints/agent/topsailai_cli_agent.py` | target resolution, launch decision, `runtime btw` and pipe delivery |
 | `listener/state.py` | context tokens, recent messages, pending-reply marker |
+| `listener/user_sessions.py` | the bounded `user_id -> session_id` registry and the per-user workspace folder |
 | `plugin_weixin/weixin_bridge.py` | shared socket client used by every tool and script |
 | `scripts/weixin_send.py` | operator CLI for `send`, `reply_now`, `recent`, `status` |
 | `endpoints/scheduler/weixin_inject.py` | operator CLI for `inject_inbound` |

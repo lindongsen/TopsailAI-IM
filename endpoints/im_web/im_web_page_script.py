@@ -20,12 +20,27 @@ PAGE_SCRIPT = r'''
   var quoteText = document.getElementById("quote-text");
   var quoteClear = document.getElementById("quote-clear");
   var ledgerTree = document.getElementById("ledger-tree");
+  var ledgerRefresh = document.getElementById("ledger-refresh");
+  var ledgerModal = document.getElementById("ledger-modal");
+  var ledgerModalTitle = document.getElementById("ledger-modal-title");
+  var ledgerModalClose = document.getElementById("ledger-modal-close");
   var ledgerDocument = document.getElementById("ledger-document");
   var selectedFiles = [];
   var selectedQuote = null;
   var messages = [];
   var lastKey = "";
   var hintBox = document.getElementById("scroll-hint");
+  var sessionFilter = document.getElementById("session-filter");
+  // The session filter is a plain text box: an empty value shows every
+  // session, and a non-empty value narrows the list to that one session.
+  function sessionQuery() {
+    var value = sessionFilter && sessionFilter.value ? sessionFilter.value.trim() : "";
+    return value ? "session_id=" + encodeURIComponent(value) : "";
+  }
+  function queryString(parts) {
+    var kept = parts.filter(function (part) { return !!part; });
+    return kept.length ? "?" + kept.join("&") : "";
+  }
   // A message whose source belongs to the user sits on the right, and the
   // bubble background colour names the source instead of the small label text.
   var USER_SOURCES = { user_wechat: true, im_web: true };
@@ -348,17 +363,36 @@ PAGE_SCRIPT = r'''
     return isNaN(date.getTime()) ? "" : date.toLocaleString();
   }
 
-  function messageKey(message) {
-    return message.id || [message.timestamp_ms, message.source, message.text].join("|");
+  // The fallback key names one message by its content when no persisted id is
+  // available. A read that carries ids and a read that does not describe the
+  // same message, so the two keys must be compared against each other: without
+  // this, the same message renders twice, once with its id and once without.
+  function messageFallbackKey(message) {
+    return [message.timestamp_ms, message.source, message.text].join("|");
   }
 
   function mergeMessages(incoming, prepend) {
-    var known = {};
-    messages.forEach(function (message) { known[messageKey(message)] = true; });
+    var knownIds = {};
+    var knownFallbacks = {};
+    var knownIdlessFallbacks = {};
+    messages.forEach(function (message) {
+      if (message.id) {
+        knownIds[message.id] = true;
+        knownFallbacks[messageFallbackKey(message)] = true;
+      } else {
+        knownIdlessFallbacks[messageFallbackKey(message)] = true;
+      }
+    });
     var fresh = (incoming || []).filter(function (message) {
-      var key = messageKey(message);
-      if (known[key]) { return false; }
-      known[key] = true;
+      var fallback = messageFallbackKey(message);
+      if (message.id) {
+        if (knownIds[message.id] || knownIdlessFallbacks[fallback]) { return false; }
+        knownIds[message.id] = true;
+        knownFallbacks[fallback] = true;
+        return true;
+      }
+      if (knownIdlessFallbacks[fallback] || knownFallbacks[fallback]) { return false; }
+      knownIdlessFallbacks[fallback] = true;
       return true;
     });
     messages = prepend ? fresh.concat(messages) : messages.concat(fresh);
@@ -420,9 +454,10 @@ PAGE_SCRIPT = r'''
       function appendLabel(name, value, className) {
         var label = document.createElement("span");
         label.className = "label " + className;
-        label.textContent = name + ": " + (value || "unknown");
+        label.textContent = (name ? name + ": " : "") + (value || "unknown");
         meta.appendChild(label);
       }
+      if (message.id) { appendLabel("", "#" + message.id, "label-id"); }
       appendLabel("source", message.source, "label-source");
       appendLabel("destination", message.destination, "label-destination");
       appendLabel("kind", message.kind, "label-kind");
@@ -462,11 +497,11 @@ PAGE_SCRIPT = r'''
   function cursor(name) {
     if (!messages.length) { return ""; }
     var message = name === "before_id" ? messages[0] : messages[messages.length - 1];
-    return message.id ? "?" + name + "=" + encodeURIComponent(message.id) : "";
+    return message.id ? name + "=" + encodeURIComponent(message.id) : "";
   }
 
   function refresh(initial) {
-    var suffix = initial ? "" : cursor("after_id");
+    var suffix = queryString([initial ? "" : cursor("after_id"), sessionQuery()]);
     fetch("api/messages" + suffix, { cache: "no-store" })
       .then(function (response) { return response.json(); })
       .then(function (payload) {
@@ -486,7 +521,7 @@ PAGE_SCRIPT = r'''
 
   function loadOlder() {
     if (loadingOlder) { return; }
-    var suffix = cursor("before_id");
+    var suffix = queryString([cursor("before_id"), sessionQuery()]);
     if (!suffix) { return; }
     loadingOlder = true;
     var previousHeight = messagesBox.scrollHeight;
@@ -581,6 +616,25 @@ PAGE_SCRIPT = r'''
     if (isAtBottom()) { hintBox.hidden = true; }
   });
 
+  function closeLedgerModal() {
+    ledgerModal.hidden = true;
+    ledgerModalTitle.textContent = "";
+    ledgerDocument.textContent = "";
+  }
+
+  function showLedgerDocument(name, content) {
+    ledgerModalTitle.textContent = name;
+    ledgerDocument.textContent = "";
+    ledgerDocument.appendChild(renderMarkdown(content));
+    ledgerModal.hidden = false;
+  }
+
+  function showLedgerError(name, message) {
+    ledgerModalTitle.textContent = name;
+    ledgerDocument.textContent = message;
+    ledgerModal.hidden = false;
+  }
+
   function loadLedgerFolder(path, parent) {
     fetch("api/ledger/tree?path=" + encodeURIComponent(path), { cache: "no-store" })
       .then(function (response) { return response.json(); })
@@ -610,7 +664,11 @@ PAGE_SCRIPT = r'''
               fetch("api/ledger/file?path=" + encodeURIComponent(childPath), { cache: "no-store" })
                 .then(function (response) { return response.json(); })
                 .then(function (documentPayload) {
-                  ledgerDocument.textContent = documentPayload.ok ? documentPayload.content : documentPayload.error;
+                  if (!documentPayload.ok) {
+                    showLedgerError(entry.name, documentPayload.error || "Ledger unavailable");
+                    return;
+                  }
+                  showLedgerDocument(entry.name, documentPayload.content);
                 });
             }
           });
@@ -627,6 +685,32 @@ PAGE_SCRIPT = r'''
       if (textBox.style && textBox.style.height) { localStorage.setItem("topsailai-weixin-im-web-composer-height", textBox.style.height); }
     });
   } catch (ignored) {}
+  // Changing the session filter starts a fresh list: the cursor belongs to the
+  // previous selection, so it is dropped and the first read has no after_id.
+  if (sessionFilter) {
+    sessionFilter.addEventListener("change", function () {
+      messages = [];
+      lastKey = "";
+      messagesBox.textContent = "";
+      refresh(true);
+    });
+  }
+  if (ledgerRefresh) {
+    ledgerRefresh.addEventListener("click", function () {
+      loadLedgerFolder(".", ledgerTree);
+    });
+  }
+  if (ledgerModalClose) {
+    ledgerModalClose.addEventListener("click", closeLedgerModal);
+  }
+  if (ledgerModal) {
+    ledgerModal.addEventListener("click", function (event) {
+      if (event.target === ledgerModal) { closeLedgerModal(); }
+    });
+  }
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && ledgerModal && !ledgerModal.hidden) { closeLedgerModal(); }
+  });
   refresh(true);
   loadLedgerFolder(".", ledgerTree);
   setInterval(function () { refresh(false); }, 2000);

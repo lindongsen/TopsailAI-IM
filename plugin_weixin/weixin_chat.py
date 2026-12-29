@@ -68,6 +68,8 @@ def reply(text: str) -> str:
 
     config = weixin_bridge.load_config()
     payload = {"action": "reply_now", "text": text}
+    if config.session_id:
+        payload["session_id"] = config.session_id
 
     try:
         reply_body = weixin_bridge.call_bridge(payload, config)

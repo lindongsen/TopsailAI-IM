@@ -101,7 +101,8 @@ var elements = {};
 [
   "messages", "state", "notice", "send-form", "text", "file", "attachments",
   "quote-preview", "quote-text", "quote-clear", "ledger-tree", "ledger-document",
-  "scroll-hint"
+  "ledger-refresh", "ledger-modal", "ledger-modal-title", "ledger-modal-close",
+  "scroll-hint", "session-filter"
 ].forEach(function (id) {
   elements[id] = makeElement("div");
 });
@@ -109,7 +110,16 @@ global.document = {
   getElementById: function (id) { return elements[id]; },
   createElement: function (tag) { return makeElement(tag); },
   createTextNode: function (text) { return { textContent: text }; },
-  createDocumentFragment: function () { return makeElement("fragment"); }
+  createDocumentFragment: function () { return makeElement("fragment"); },
+  addEventListener: function (name, fn) {
+    if (!this.listeners) { this.listeners = {}; }
+    if (!this.listeners[name]) { this.listeners[name] = []; }
+    this.listeners[name].push(fn);
+  },
+  dispatch: function (name, event) {
+    var list = (this.listeners || {})[name] || [];
+    list.forEach(function (fn) { fn(event || {}); });
+  }
 };
 var stored = {};
 global.localStorage = {
@@ -181,8 +191,8 @@ def _probe(body: str) -> dict:
     return json.loads(_run_node(script))
 
 
-def test_ledger_sidebar_expands_a_folder_and_reads_a_file():
-    """The sidebar loads the root, expands a folder, and opens a file."""
+def test_ledger_sidebar_expands_a_folder_and_opens_a_file_in_a_modal():
+    """The sidebar loads the root, expands a folder, and opens a file in a modal."""
     result = _probe(
         """
   var tree = elements["ledger-tree"];
@@ -194,10 +204,14 @@ def test_ledger_sidebar_expands_a_folder_and_reads_a_file():
   var expanded = tree.children[0].children.length;
   fileButton.dispatch("click");
   await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var blocks = elements["ledger-document"].children[0].children;
   process.stdout.write(JSON.stringify({
     labels: rootButtons.map(function (button) { return button.textContent; }),
     expanded: expanded,
-    document: elements["ledger-document"].textContent,
+    modalHidden: elements["ledger-modal"].hidden,
+    modalTitle: elements["ledger-modal-title"].textContent,
+    blockTags: blocks.map(function (block) { return block.tagName; }),
+    headingText: blocks[0].children[0].textContent,
     urls: fetchUrls
   }));
 """
@@ -205,10 +219,53 @@ def test_ledger_sidebar_expands_a_folder_and_reads_a_file():
 
     assert result["labels"] == ["> 2026", "ledger.md"]
     assert result["expanded"] == 2
-    assert result["document"] == "# Ledger"
+    assert result["modalHidden"] is False
+    assert result["modalTitle"] == "ledger.md"
+    assert result["blockTags"] == ["h1"]
+    assert result["headingText"] == "Ledger"
     assert "api/ledger/tree?path=." in result["urls"]
     assert "api/ledger/tree?path=2026" in result["urls"]
     assert "api/ledger/file?path=ledger.md" in result["urls"]
+
+
+def test_ledger_refresh_button_reloads_the_root_listing():
+    """The refresh button re-reads the root folder."""
+    result = _probe(
+        """
+  var before = fetchUrls.filter(function (url) { return url === "api/ledger/tree?path=."; }).length;
+  elements["ledger-refresh"].dispatch("click");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var after = fetchUrls.filter(function (url) { return url === "api/ledger/tree?path=."; }).length;
+  process.stdout.write(JSON.stringify({ before: before, after: after }));
+"""
+    )
+
+    assert result["after"] == result["before"] + 1
+
+
+def test_ledger_modal_closes_on_the_close_button_and_escape():
+    """The modal closes from its close button and from the Escape key."""
+    result = _probe(
+        """
+  var tree = elements["ledger-tree"];
+  tree.children[1].children[0].dispatch("click");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var opened = elements["ledger-modal"].hidden;
+  elements["ledger-modal-close"].dispatch("click");
+  var afterButton = elements["ledger-modal"].hidden;
+  tree.children[1].children[0].dispatch("click");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  document.dispatch("keydown", { key: "Escape" });
+  var afterEscape = elements["ledger-modal"].hidden;
+  process.stdout.write(JSON.stringify({
+    opened: opened, afterButton: afterButton, afterEscape: afterEscape
+  }));
+"""
+    )
+
+    assert result["opened"] is False
+    assert result["afterButton"] is True
+    assert result["afterEscape"] is True
 
 
 def test_ledger_folder_toggles_closed_on_a_second_click():
@@ -401,3 +458,92 @@ def test_system_and_command_sources_have_their_own_classes():
     assert ".message.source-command { background:" in document
     assert 'system: "source-system"' in document
     assert 'command: "source-command"' in document
+
+
+def test_session_filter_narrows_the_message_request():
+    """A session value in the filter box is sent as the session_id parameter."""
+    result = _probe(
+        """
+  elements["session-filter"].value = "u-user-a-1234";
+  elements["session-filter"].dispatch("change");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({ urls: fetchUrls }));
+"""
+    )
+
+    assert "api/messages?session_id=u-user-a-1234" in result["urls"]
+
+
+def test_session_filter_clears_the_list_before_reloading():
+    """Changing the filter drops the old list so another session's rows vanish."""
+    result = _probe(
+        """
+  var before = elements["messages"].children.length;
+  elements["session-filter"].value = "u-user-a-1234";
+  elements["session-filter"].dispatch("change");
+  var cleared = elements["messages"].children.length;
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({ before: before, cleared: cleared }));
+"""
+    )
+
+    assert result["before"] > 0
+    assert result["cleared"] == 0
+
+
+def test_session_filter_keeps_the_cursor_alongside_the_session():
+    """Polling carries both the cursor and the session filter."""
+    result = _probe(
+        """
+  elements["session-filter"].value = "u-user-a-1234";
+  intervalFn();
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({ urls: fetchUrls }));
+"""
+    )
+
+    assert "api/messages?after_id=5&session_id=u-user-a-1234" in result["urls"]
+
+
+def test_session_filter_box_is_rendered_in_the_header():
+    """The page carries the session filter input and its style."""
+    document = im_web_page.render_page()
+
+    assert 'id="session-filter"' in document
+    assert ".session-filter" in document
+
+
+def test_a_durable_read_without_ids_does_not_duplicate_the_messages_already_shown():
+    """The same message read once with an id and once without renders once.
+
+    The bridge path returns persisted ids and the durable fallback does not, so
+    the two reads describe one message through two different keys. Merging them
+    by key alone renders the message twice, once with its id and once without.
+    """
+    result = _probe(
+        """
+  var before = elements["messages"].children.length;
+  global.fetch = function () {
+    return Promise.resolve({ json: function () { return Promise.resolve({
+      ok: true, durable: true, logged_in: false, messages: [
+        { source: "user_wechat", destination: "agent", kind: "text", text: "hi", timestamp_ms: 1 },
+        { source: "agent", destination: "user_wechat", kind: "text", text: "hello", timestamp_ms: 2 },
+        { source: "system", destination: "user_wechat", kind: "text", text: "working", timestamp_ms: 3 },
+        { source: "command", destination: "user_wechat", kind: "text", text: "done", timestamp_ms: 4 },
+        { source: "agent", destination: "user_wechat", kind: "text",
+          text: "[Quoted message]\\noriginal text\\n[End quote]\\n\\nreply text", timestamp_ms: 5 }
+      ] }); } });
+  };
+  intervalFn();
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({
+    before: before,
+    after: elements["messages"].children.length,
+    state: elements["state"].textContent
+  }));
+"""
+    )
+
+    assert result["before"] == 5
+    assert result["after"] == 5
+    assert result["state"] == "listener down — showing stored history"

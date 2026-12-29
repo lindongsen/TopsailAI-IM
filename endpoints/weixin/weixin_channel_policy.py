@@ -29,6 +29,7 @@ class WeixinChannelPolicy:
         operator_user: str = "",
         connect_enabled=None,
         configured=None,
+        multi_user: bool = False,
     ) -> None:
         """Store the WeChat state owner and optional operator fallback.
 
@@ -41,11 +42,14 @@ class WeixinChannelPolicy:
                 allows talking to WeChat, or None when the marker is not used.
             configured: Callable reporting whether WeChat credentials exist, or
                 None when the channel is always considered configured.
+            multi_user (bool): Whether the pending-reply marker is kept per
+                session. Off by default, so single-user behaviour is unchanged.
         """
         self._state = state
         self._operator_user = operator_user
         self._connect_enabled = connect_enabled or (lambda: True)
         self._configured = configured or (lambda: True)
+        self._multi_user = multi_user
 
     def available(self) -> bool:
         """Return whether WeChat may receive a delivery now.
@@ -73,21 +77,33 @@ class WeixinChannelPolicy:
         return f"no context token for {recipient}"
 
     def pending_target(
-        self, *, consume: bool = False, allow_fallback: bool = False
+        self,
+        *,
+        consume: bool = False,
+        allow_fallback: bool = False,
+        session_id: str = "",
     ) -> str:
-        """Claim or inspect the pending WeChat conversation."""
+        """Claim or inspect the pending WeChat conversation.
+
+        In multi-user mode the lookup is scoped to the session that asked, and
+        it never falls back to the operator: that would send one user's answer
+        to the operator. In single-user mode the session id is ignored, so a
+        hook may always send it and the behaviour stays unchanged.
+        """
+        scoped = session_id if self._multi_user else ""
         recipient = (
-            self._state.take_pending_reply()
+            self._state.take_pending_reply(scoped)
             if consume
-            else self._state.peek_pending_reply()
+            else self._state.peek_pending_reply(scoped)
         )
-        if not recipient and allow_fallback:
+        if not recipient and allow_fallback and not scoped:
             return self._operator_user
         return recipient
 
-    def restore_pending_target(self, recipient: str) -> None:
+    def restore_pending_target(self, recipient: str, session_id: str = "") -> None:
         """Restore a target consumed before a failed send."""
-        self._state.restore_pending_reply(recipient)
+        scoped = session_id if self._multi_user else ""
+        self._state.restore_pending_reply(recipient, scoped)
 
     def missing_pending_reason(self) -> str:
         """Keep the existing bridge reply text byte-identical."""

@@ -97,6 +97,7 @@ PAYLOAD_LISTENER := \
 	listener/slash_commands.py \
 	listener/state.py \
 	listener/state_hooks.py \
+	listener/user_sessions.py \
 	listener/weixin_listener.py
 
 PAYLOAD_HOOKS := \

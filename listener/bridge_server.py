@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import socket
+import time
 from pathlib import Path
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
@@ -52,6 +53,15 @@ MEDIA_SUFFIXES = {
 # session can start an unbounded number of members, and an unbounded map would
 # grow until the process is killed. Eviction only costs one duplicate check.
 MAX_AGENT_DIGESTS = 200
+
+
+def _now_ms() -> int:
+    """Return the current wall-clock time in epoch milliseconds.
+
+    Returns:
+        int: Milliseconds since the Unix epoch.
+    """
+    return int(time.time() * 1000)
 
 SendText = Callable[[str, str], Awaitable[None]]
 SendMedia = Callable[[str, str, str, bool], Awaitable[None]]
@@ -286,6 +296,33 @@ class BridgeServer:
             return self._action_status()
         return {"ok": False, "error": f"unknown action: {action!r}"}
 
+    def _request_session(
+        self, request: dict[str, Any]
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Read the optional session id that scopes a pending-conversation action.
+
+        Multi-user mode keeps one pending-reply slot per session, so a hook that
+        knows which session produced an answer names it here. The parameter is
+        optional: an absent or empty value keeps the single shared slot, so
+        every existing caller is unchanged.
+
+        Args:
+            request (dict[str, Any]): The decoded request.
+
+        Returns:
+            tuple: The session id (empty when absent) and a refusal reply, or
+                None when the value is usable.
+        """
+        session_id = request.get("session_id", "")
+        if session_id is None:
+            return "", None
+        if not isinstance(session_id, str):
+            return "", {
+                "ok": False,
+                "error": "parameter 'session_id' must be a string",
+            }
+        return session_id.strip(), None
+
     async def _action_send(self, request: dict[str, Any]) -> dict[str, Any]:
         """Send text to one explicit recipient.
 
@@ -448,12 +485,17 @@ class BridgeServer:
         Returns:
             dict[str, Any]: Whether the media was sent, and to whom.
         """
+        session_id, refusal = self._request_session(request)
+        if refusal is not None:
+            return refusal
         parsed, refusal = self._parse_media_request(request)
         if refusal is not None:
             return refusal
         media_path, kind, fallback_as_file = parsed
 
-        user_id = self._channel.pending_target(allow_fallback=True)
+        user_id = self._channel.pending_target(
+            allow_fallback=True, session_id=session_id
+        )
         if not user_id:
             return {
                 "ok": True,
@@ -506,8 +548,11 @@ class BridgeServer:
                 "ok": False,
                 "error": f"text is longer than {MAX_TEXT_CHARS} characters",
             }
+        session_id, refusal = self._request_session(request)
+        if refusal is not None:
+            return refusal
 
-        user_id = self._channel.pending_target(consume=True)
+        user_id = self._channel.pending_target(consume=True, session_id=session_id)
         if not user_id:
             return {
                 "ok": True,
@@ -573,7 +618,13 @@ class BridgeServer:
             }
         agent_id = agent_id.strip()
 
-        user_id = self._channel.pending_target(allow_fallback=True)
+        session_id, refusal = self._request_session(request)
+        if refusal is not None:
+            return refusal
+
+        user_id = self._channel.pending_target(
+            allow_fallback=True, session_id=session_id
+        )
         if not user_id:
             return {
                 "ok": True,
@@ -594,7 +645,9 @@ class BridgeServer:
             }
 
         if not self._channel.available():
-            return self._record_im_web_only(text, user_id, agent_id, digest)
+            return self._record_im_web_only(
+                text, user_id, agent_id, digest, session_id
+            )
 
         # Record the digest before the send so a failed attempt is final for
         # this agent and text: a repeated identical call is treated as a
@@ -611,7 +664,12 @@ class BridgeServer:
         return {"ok": True, "sent": True, "to": user_id, "agent_id": agent_id}
 
     def _record_im_web_only(
-        self, text: str, user_id: str, agent_id: str, digest: str
+        self,
+        text: str,
+        user_id: str,
+        agent_id: str,
+        digest: str,
+        session_id: str = "",
     ) -> dict[str, Any]:
         """Persist one agent answer for im_web only when WeChat is unavailable.
 
@@ -624,6 +682,8 @@ class BridgeServer:
             user_id (str): The conversation the answer was addressed to.
             agent_id (str): The agent that produced the answer.
             digest (str): Digest of the answer, recorded on success.
+            session_id (str): The session that produced the answer, so the
+                im_web session filter can select it.
 
         Returns:
             dict[str, Any]: Acceptance and the im_web destination, or an error
@@ -633,9 +693,11 @@ class BridgeServer:
             source=SOURCE_AGENT,
             text=text,
             user_id=user_id,
+            timestamp_ms=_now_ms(),
             destination=SOURCE_IM_WEB,
             direction=DIRECTION_OUT,
             delivery=DELIVERY_SENT,
+            session_id=session_id,
         )
         row_id = (
             self._message_bus.record(message, delivery=DELIVERY_SENT)
@@ -717,7 +779,12 @@ class BridgeServer:
                 "error": f"text is longer than {MAX_TEXT_CHARS} characters",
             }
 
-        user_id = self._channel.pending_target(allow_fallback=True)
+        session_id, refusal = self._request_session(request)
+        if refusal is not None:
+            return refusal
+        user_id = self._channel.pending_target(
+            allow_fallback=True, session_id=session_id
+        )
         if not user_id:
             return {
                 "ok": True,
@@ -734,9 +801,11 @@ class BridgeServer:
             source=SOURCE_AGENT,
             text=self._channel.decorate_reply(text),
             user_id=user_id,
+            timestamp_ms=_now_ms(),
             destination=destination,
             direction=DIRECTION_OUT,
             delivery=DELIVERY_PENDING,
+            session_id=session_id,
         )
         if not self._channel.available():
             message.destination = SOURCE_IM_WEB
@@ -826,8 +895,11 @@ class BridgeServer:
                 "error": f"text is longer than {MAX_TEXT_CHARS} characters",
             }
 
+        session_id, refusal = self._request_session(request)
+        if refusal is not None:
+            return refusal
         user_id = self._channel.pending_target(
-            allow_fallback=allow_operator_fallback
+            allow_fallback=allow_operator_fallback, session_id=session_id
         )
         if not user_id:
             return {
@@ -1010,8 +1082,14 @@ class BridgeServer:
         The read is inbound-only by default. `include_outbound` merges the
         bridge's outbound delivery records into the same arrival-ordered list
         and labels every message with its direction. `include_meta` is a second
-        opt-in that adds source, destination, and delivery labels. Diagnostic
-        readers observe these records without becoming delivery endpoints.
+        opt-in that adds source, destination, delivery and session labels.
+        Diagnostic readers observe these records without becoming delivery
+        endpoints.
+
+        `session_id` is an optional filter: a non-empty value selects only the
+        records that belong to that session, so a reader can show one session's
+        conversation. An absent or empty value keeps the global view, which is
+        what every existing caller sees.
 
         Args:
             request (dict[str, Any]): The decoded request.
@@ -1042,6 +1120,9 @@ class BridgeServer:
                 "ok": False,
                 "error": "parameter 'persisted' must be a boolean",
             }
+        session_id, refusal = self._request_session(request)
+        if refusal is not None:
+            return refusal
         after_id = request.get("after_id")
         before_id = request.get("before_id")
         for name, value in (("after_id", after_id), ("before_id", before_id)):
@@ -1052,12 +1133,20 @@ class BridgeServer:
         if persisted and self._message_bus is not None:
             return {
                 "ok": True,
-                "messages": self._message_bus.history(limit, after_id=after_id, before_id=before_id),
+                "messages": self._message_bus.history(
+                    limit,
+                    after_id=after_id,
+                    before_id=before_id,
+                    session_id=session_id or None,
+                ),
             }
         return {
             "ok": True,
             "messages": self._state.recent(
-                limit, include_outbound, include_meta=include_meta
+                limit,
+                include_outbound,
+                include_meta=include_meta,
+                session_id=session_id,
             ),
         }
 

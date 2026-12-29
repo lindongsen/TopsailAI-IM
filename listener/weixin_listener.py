@@ -27,7 +27,7 @@ import os
 import signal
 import sys
 import time
-from collections import deque
+from collections import OrderedDict, deque
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PROJECT_DIR = os.path.dirname(_HERE)
@@ -90,6 +90,7 @@ from weixin_channel_state import WeixinChannelState
 from weixin_channel_policy import WeixinChannelPolicy
 from state_hooks import StateHookRunner
 from topsailai_cli_agent import CliAgentConfig, TopsailAICliAgent
+from user_sessions import UserSessionRegistry, sanitize_session_id, user_workspace
 from weixin_adapter import InboundMessage, SessionExpired, WeixinAdapter
 from weixin_media import MediaStore
 
@@ -203,13 +204,16 @@ class Listener:
         self._bridge_bus.register(AgentEndpoint(self._enqueue_agent_message))
         self._bridge_bus.register(
             UserWechatEndpoint(
-                lambda user_id, text, source=SOURCE_AGENT: deliver_or_cache(
-                    self._state,
-                    self._send_bridge_text,
-                    user_id,
-                    text,
-                    DIRECTION_WECHAT,
-                    source,
+                lambda user_id, text, source=SOURCE_AGENT, row_id=None: (
+                    deliver_or_cache(
+                        self._state,
+                        self._send_bridge_text,
+                        user_id,
+                        text,
+                        DIRECTION_WECHAT,
+                        source,
+                        row_id=row_id,
+                    )
                 )
             )
         )
@@ -228,6 +232,7 @@ class Listener:
                 config.operator_user,
                 connect_enabled=self.connect_enabled,
                 configured=self.wechat_configured,
+                multi_user=config.multi_user,
             ),
             exclude_session_ids=config.bridge_exclude_session_ids,
             message_bus=self._bridge_bus,
@@ -270,6 +275,20 @@ class Listener:
         # reported on exactly like the default one. Without this an injected
         # supervisor keeps progress=None and silently emits nothing.
         self._supervisor.set_progress(self._report_stage)
+        # Multi-user mode gives every WeChat user their own agent session. The
+        # registry is the single answer to which session serves which user, and
+        # the supervisor map holds the clients that were created for them. Both
+        # are bounded, because WeChat traffic is unbounded: an unbounded map
+        # would grow until the process is killed. Evicting a client is safe
+        # because its target record lives on disk, so a re-created client
+        # adopts the session it launched.
+        self._user_sessions = UserSessionRegistry(config.user_sessions_max)
+        self._user_supervisors: OrderedDict = OrderedDict()
+        # Reverse index of the registry, so a session id resolves back to the
+        # user whose conversation it serves. A worker is started by session id,
+        # and it must report to that user's conversation, not to whoever
+        # happened to be delivered last.
+        self._session_owners: dict = {}
         # One confirmation store per listener process, so a code minted for one
         # conversation can never be confirmed from another.
         self._confirmations = ConfirmationStore(
@@ -330,8 +349,15 @@ class Listener:
             recheck_delay_s=config.watcher_recheck_delay_s,
             read_session=self._read_cluster_session,
         )
+        # The single-user queue. It stays the queue of the shared supervisor, so
+        # every existing path and test keeps its meaning. Multi-user sessions
+        # get their own queue, event and worker, created on first enqueue, so
+        # one user's slow turn never blocks another user's message.
         self._pending = deque()
         self._pending_event = asyncio.Event()
+        self._session_queues: dict = {}
+        self._session_events: dict = {}
+        self._session_workers: dict = {}
         self._queue_max = config.queue_max
         self._worker = None
         self._delivering_user = ""
@@ -354,6 +380,8 @@ class Listener:
         Returns:
             str: The `/status` reply text.
         """
+        if self._config.multi_user:
+            return self._multi_user_status_text()
         items, session_id, detail = await self._supervisor.observe_status()
         report = build_status_report(items, session_id, _now_ms(), detail=detail)
         if report.is_absent:
@@ -368,6 +396,24 @@ class Listener:
                 detail_error=detail_error,
             )
         return render_status(report)
+
+    def _multi_user_status_text(self) -> str:
+        """Render the multi-user session registry for `/status`.
+
+        Multi-user mode has no single session to describe, so the answer is the
+        registry itself: how many users are recorded and which session serves
+        each. The map is bounded, so the listing is bounded too.
+
+        Returns:
+            str: The `/status` reply text for multi-user mode.
+        """
+        sessions = self._user_sessions.snapshot()
+        if not sessions:
+            return "Multi-user mode is on; no user session has been created yet."
+        lines = [f"Multi-user sessions ({len(sessions)}):"]
+        for user_id, session_id in sessions.items():
+            lines.append(f"- {user_id} -> {session_id}")
+        return "\n".join(lines)
 
     async def _sessions_text(self) -> str:
         """Render the recent sessions this bridge launched.
@@ -461,6 +507,125 @@ class Listener:
         if not user_id:
             return
         self._progress.notify(user_id, format_stage(event, detail))
+
+    def _supervisor_for(self, user_id: str):
+        """Return the agent client that serves one WeChat user.
+
+        In single-user mode every user shares the one supervisor this listener
+        was built with, so the behaviour is unchanged. In multi-user mode the
+        first contact from a user creates a client whose session id is derived
+        from that user id, so the reply hook can name the session that produced
+        an answer and the bridge can route it back to that user.
+
+        Args:
+            user_id (str): The WeChat user id.
+
+        Returns:
+            The supervisor serving this user.
+        """
+        if not self._config.multi_user or not user_id:
+            return self._supervisor
+        existing = self._user_supervisors.get(user_id)
+        if existing is not None:
+            self._user_supervisors.move_to_end(user_id)
+            return existing
+        supervisor = self._build_user_supervisor(user_id)
+        self._user_supervisors[user_id] = supervisor
+        while len(self._user_supervisors) > self._config.user_sessions_max:
+            self._user_supervisors.popitem(last=False)
+        return supervisor
+
+    def _build_user_supervisor(self, user_id: str):
+        """Create the agent client for one user in multi-user mode.
+
+        The session id is derived deterministically from the user id, so a
+        restart resolves the same user to the same session and adopts the
+        session it launched. The target record is per session, because one
+        shared record would let two users overwrite each other's process.
+
+        Args:
+            user_id (str): The WeChat user id.
+
+        Returns:
+            TopsailAICliAgent: The client that owns this user's session.
+        """
+        session_id = sanitize_session_id(user_id)
+        self._user_sessions.register(user_id, session_id)
+        self._session_owners[session_id] = user_id
+        workspace = (
+            user_workspace(self._config.workspace, user_id)
+            if self._config.per_user_workspace
+            else self._config.workspace
+        )
+        if self._config.per_user_workspace:
+            # The CLI refuses a folder that does not exist, so the folder is
+            # created before the first launch. A failure here is logged and the
+            # launch reports its own refusal, instead of crashing the listener.
+            try:
+                os.makedirs(workspace, exist_ok=True)
+            except OSError as error:
+                self._log.write(
+                    f"multi-user: could not create workspace {workspace}: {error}"
+                )
+        target_path = os.path.join(
+            self._config.state_dir, f"agent.target.{session_id}.json"
+        )
+        supervisor = TopsailAICliAgent(
+            CliAgentConfig(
+                workspace=workspace,
+                target_path=target_path,
+                ready_timeout_s=self._config.pipe_wait_s,
+                command_timeout_s=self._config.cli_timeout_s,
+                restart_backoff_s=self._config.restart_backoff_s,
+                graceful_wait_s=self._config.graceful_wait_s,
+                session_id=session_id,
+            ),
+            self._log,
+            progress=self._stage_reporter(user_id),
+            history=self._session_history,
+        )
+        self._log.write(
+            f"multi-user: user {user_id} mapped to session {session_id} "
+            f"workspace={workspace}"
+        )
+        return supervisor
+
+    def _supervisor_for_session(self, session_id: str):
+        """Return the agent client that serves one session id.
+
+        A session worker is started by session id, so it resolves its client
+        through the reverse index instead of guessing from delivery state.
+
+        Args:
+            session_id (str): The session id whose client is wanted.
+
+        Returns:
+            The supervisor serving this session, or the shared one when the
+                session id is unknown.
+        """
+        user_id = self._session_owners.get(session_id, "")
+        if not user_id:
+            return self._supervisor
+        return self._supervisor_for(user_id)
+
+    def _stage_reporter(self, user_id: str):
+        """Return a progress callback bound to one user's conversation.
+
+        Two users' workers interleave, so a stage must name its own recipient
+        instead of reading the shared delivery state.
+
+        Args:
+            user_id (str): The WeChat user id that owns the session.
+
+        Returns:
+            Callable: The progress callback for that session.
+        """
+
+        def report(event: str, detail: str = "") -> None:
+            """Queue one stage for the bound conversation."""
+            self._progress.notify(user_id, format_stage(event, detail))
+
+        return report
 
     def _report_ac_stage(self, sender: str, event: str, detail: str = "") -> None:
         """Queue one `/ac` stage for the conversation that sent the command.
@@ -594,19 +759,28 @@ class Listener:
         await self._stopped.wait()
 
     async def _stop_worker(self) -> None:
-        """Cancel the delivery worker and wait for it to finish."""
-        worker = self._worker
-        self._worker = None
-        if worker is None:
-            return
-        worker.cancel()
-        try:
-            await worker
-        except asyncio.CancelledError:
-            pass
+        """Cancel the delivery workers and wait for them to finish.
+
+        The single-user worker and every per-session worker are cancelled
+        together, so a shutdown never leaves a session worker running after the
+        listener has stopped.
+        """
+        workers = []
+        if self._worker is not None:
+            workers.append(self._worker)
+            self._worker = None
+        workers.extend(self._session_workers.values())
+        self._session_workers.clear()
+        for worker in workers:
+            worker.cancel()
+        for worker in workers:
+            try:
+                await worker
+            except asyncio.CancelledError:
+                pass
 
     async def _deliver_forever(self) -> None:
-        """Deliver queued messages one at a time, in arrival order.
+        """Deliver the shared queue one message at a time, in arrival order.
 
         A single worker serialises delivery, so two messages never interleave on
         the same FIFO. A deque is used instead of asyncio.Queue because a
@@ -616,20 +790,62 @@ class Listener:
         Each queued item carries the conversation that sent it, so every stage
         the supervisor reports can be echoed back to the right person.
         """
+        await self._deliver_queue(
+            self._pending, self._pending_event, self._supervisor, ""
+        )
+
+    async def _deliver_session_forever(self, session_id: str) -> None:
+        """Deliver one user's queue with that user's own supervisor.
+
+        Multi-user mode gives every session its own worker, so one user's slow
+        turn never blocks another user's message. The queue and event are the
+        session's own, and the supervisor is resolved from the session id, so
+        the worker never touches another user's agent.
+
+        Args:
+            session_id (str): The session id whose queue this worker drains.
+        """
+        queue = self._session_queues.get(session_id)
+        event = self._session_events.get(session_id)
+        if queue is None or event is None:
+            return
+        await self._deliver_queue(
+            queue, event, self._supervisor_for_session(session_id), session_id
+        )
+
+    async def _deliver_queue(
+        self, queue: deque, event: asyncio.Event, supervisor, session_id: str
+    ) -> None:
+        """Deliver one queue one message at a time, in arrival order.
+
+        The single-user path and every per-session path share this loop, so the
+        deferral rule, the error reporting and the ordering guarantee exist
+        once. The shared delivery state is written only for the single-user
+        path, because two session workers interleave and a shared field would
+        let one user's stage reach another user's conversation.
+
+        Args:
+            queue (deque): The queue to drain.
+            event (asyncio.Event): The event set when the queue gains an item.
+            supervisor: The agent client that serves this queue.
+            session_id (str): The session this queue belongs to, or an empty
+                string for the shared single-user queue.
+        """
         while not self._stopped.is_set():
-            if not self._pending:
-                self._pending_event.clear()
+            if not queue:
+                event.clear()
                 try:
-                    await asyncio.wait_for(self._pending_event.wait(), timeout=1.0)
+                    await asyncio.wait_for(event.wait(), timeout=1.0)
                 except asyncio.TimeoutError:
                     continue
                 continue
 
-            user_id, text = self._pending.popleft()
-            self._delivering_user = user_id
+            user_id, text = queue.popleft()
+            if not session_id:
+                self._delivering_user = user_id
             delivered = False
             try:
-                delivered = await self._supervisor.deliver(text)
+                delivered = await supervisor.deliver(text)
             except asyncio.CancelledError:
                 raise
             except Exception as error:
@@ -640,21 +856,22 @@ class Listener:
                     user_id, format_stage("deliver_failed", f"{type(error).__name__}: {error}")
                 )
             finally:
-                self._delivering_user = ""
+                if not session_id:
+                    self._delivering_user = ""
 
             if delivered:
                 continue
 
             self._state.set_error("message queued; agent not ready")
             self._log.write(
-                f"delivery deferred; {len(self._pending)} message(s) still queued"
+                f"delivery deferred; {len(queue)} message(s) still queued"
             )
             await self._sleep(QUEUE_RETRY_S)
             if self._stopped.is_set():
                 return
             # Retry the same message before any newer one, so order is kept.
-            self._pending.appendleft((user_id, text))
-            self._pending_event.set()
+            queue.appendleft((user_id, text))
+            event.set()
 
     async def _login(self) -> None:
         """Log in by QR scan or a stored token, and record the outcome."""
@@ -950,13 +1167,21 @@ class Listener:
                 await self._reject_message(message, reason)
                 return
 
-        self._state.add_recent(
+        # In multi-user mode the message carries the session that serves this
+        # user, so the queue, the pending-reply slot and the reply hook all
+        # address the same conversation. Single-user mode leaves it empty, so
+        # the stored record and every existing path stay byte-identical. The
+        # session is resolved before the in-memory record is kept, so the
+        # session filter can select this message too.
+        session_id = self._session_for_user(message.user_id)
+        record = self._state.add_recent(
             RecentMessage(
                 user_id=message.user_id,
                 text=message.text,
                 kind=message.kind,
                 timestamp_ms=message.timestamp_ms,
                 source=message.source or SOURCE_USER_WECHAT,
+                session_id=session_id,
             )
         )
 
@@ -964,7 +1189,7 @@ class Listener:
         # here: the bus owns the routing decision, and the agent endpoint owns
         # the queue. A message that names no destination goes to the agent,
         # which is the default and keeps every existing caller working.
-        await self._bridge_bus.dispatch(
+        result = await self._bridge_bus.dispatch(
             BridgeMessage(
                 source=message.source or SOURCE_USER_WECHAT,
                 text=message.text,
@@ -973,23 +1198,77 @@ class Listener:
                 timestamp_ms=message.timestamp_ms,
                 destination=DESTINATION_AGENT,
                 direction=DIRECTION_IN,
+                session_id=session_id,
             )
         )
+        # The bus persists the message before delivery, so the record kept for
+        # the recent read names the same row once the dispatch returns. A bus
+        # without a store leaves the record with no id, which is what the read
+        # reports as an absent key rather than a zero.
+        record.id = result.row_id or 0
 
-    def _enqueue_agent_message(self, user_id: str, text: str) -> None:
+    def _session_for_user(self, user_id: str) -> str:
+        """Return the session id that serves one user, or an empty string.
+
+        The session id is resolved before the message is dispatched, so the
+        queue, the pending-reply slot and the reply hook all name the same
+        session. Single-user mode returns an empty string, which keeps the
+        stored record and every existing path unchanged.
+
+        Args:
+            user_id (str): The WeChat user id.
+
+        Returns:
+            str: The session id, or an empty string in single-user mode.
+        """
+        if not self._config.multi_user or not user_id:
+            return ""
+        session_id = self._user_sessions.session_for(user_id)
+        if session_id:
+            return session_id
+        # First contact: create the client now, so the session id is recorded
+        # before the message reaches the queue.
+        self._supervisor_for(user_id)
+        return self._user_sessions.session_for(user_id)
+
+    def _known_session(self, user_id: str) -> str:
+        """Return the session already recorded for one user, without creating one.
+
+        An outbound record is written for a conversation that already exists, so
+        it must not launch a session of its own. Single-user mode and an unknown
+        user both return an empty string, which keeps the record unchanged.
+
+        Args:
+            user_id (str): The WeChat user id.
+
+        Returns:
+            str: The recorded session id, or an empty string.
+        """
+        if not self._config.multi_user or not user_id:
+            return ""
+        return self._user_sessions.session_for(user_id)
+
+    def _enqueue_agent_message(
+        self, user_id: str, text: str, session_id: str = ""
+    ) -> None:
         """Queue one message for the agent, refusing when the queue is full.
 
         The agent endpoint calls this, so the queue stays owned by the listener
-        while the bus owns the routing decision.
+        while the bus owns the routing decision. In multi-user mode the message
+        goes to the queue of the session that serves this user, so one user's
+        slow turn never blocks another user's message.
 
         Args:
             user_id (str): The WeChat user the message is attributed to.
             text (str): The message text.
+            session_id (str): The session that serves this user, or an empty
+                string for the shared single-user queue.
 
         Raises:
             QueueFull: When the delivery queue is already at its bound.
         """
-        if len(self._pending) >= self._queue_max:
+        queue, event = self._queue_for(user_id, session_id)
+        if len(queue) >= self._queue_max:
             self._state.set_error("delivery queue full; message dropped")
             self._log.write(
                 f"delivery queue full ({self._queue_max}); "
@@ -997,13 +1276,43 @@ class Listener:
             )
             self._progress.notify(user_id, format_stage("queue_full"))
             raise QueueFull(f"delivery queue full ({self._queue_max})")
-        self._pending.append((user_id, text))
-        self._pending_event.set()
-        self._state.mark_pending_reply(user_id)
+        queue.append((user_id, text))
+        event.set()
+        self._state.mark_pending_reply(user_id, session_id)
         self._log.write(
-            f"queued message from {user_id}; {len(self._pending)} pending"
+            f"queued message from {user_id}; {len(queue)} pending"
         )
         self._progress.notify(user_id, format_stage("received"))
+
+    def _queue_for(self, user_id: str, session_id: str):
+        """Return the queue and event that serve one message.
+
+        The shared queue is used in single-user mode and whenever the message
+        names no session, so every existing path keeps its meaning. A session
+        queue is created on first use together with its worker, so a session
+        that never receives a message costs nothing.
+
+        Args:
+            user_id (str): The WeChat user the message is attributed to.
+            session_id (str): The session that serves this user.
+
+        Returns:
+            tuple: The deque and the asyncio.Event of that queue.
+        """
+        if not self._config.multi_user or not session_id:
+            return self._pending, self._pending_event
+        queue = self._session_queues.get(session_id)
+        event = self._session_events.get(session_id)
+        if queue is None or event is None:
+            queue = deque()
+            event = asyncio.Event()
+            self._session_queues[session_id] = queue
+            self._session_events[session_id] = event
+        if session_id not in self._session_workers:
+            self._session_workers[session_id] = asyncio.create_task(
+                self._deliver_session_forever(session_id)
+            )
+        return queue, event
 
     async def _answer_command(self, message: InboundMessage, reply: str) -> None:
         """Send a command reply and keep it out of the agent path.
@@ -1017,16 +1326,19 @@ class Listener:
             message (InboundMessage): The inbound message that carried the command.
             reply (str): The reply text produced by the dispatcher.
         """
-        self._state.add_recent(
+        record = self._state.add_recent(
             RecentMessage(
                 user_id=message.user_id,
                 text=message.text,
                 kind=message.kind,
                 timestamp_ms=message.timestamp_ms,
                 source=message.source or SOURCE_USER_WECHAT,
+                session_id=self._known_session(message.user_id),
             )
         )
-        self._record_inbound(message)
+        # A command never reaches the bus, so the row is written here and the
+        # record names it, the same way the dispatched path does.
+        record.id = self._record_inbound(message) or 0
         self._log.write(
             f"answered command from {message.user_id}: {message.text.split()[0]}"
         )
@@ -1148,18 +1460,21 @@ class Listener:
                 source=source,
                 destination=SOURCE_USER_WECHAT,
                 delivery=DELIVERY_PENDING,
+                session_id=self._known_session(user_id),
             )
         )
         try:
             await self._adapter.send_text(user_id, context_token, text)
         except Exception:
             self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
-            self._record_outbound(
+            record.id = self._record_outbound(
                 user_id, text, "text", DELIVERY_FAILED, source
-            )
+            ) or 0
             raise
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
-        self._record_outbound(user_id, text, "text", source=source)
+        record.id = self._record_outbound(
+            user_id, text, "text", source=source
+        ) or 0
 
     async def _send_system_text(self, user_id: str, text: str) -> None:
         """Send one listener-generated status line as a system message.
@@ -1175,7 +1490,12 @@ class Listener:
         await self._send_text(user_id, text, source=SOURCE_SYSTEM)
 
     async def _send_bridge_text(
-        self, user_id: str, text: str, source: str = SOURCE_AGENT
+        self,
+        user_id: str,
+        text: str,
+        source: str = SOURCE_AGENT,
+        *,
+        row_id: int | None = None,
     ) -> None:
         """Send text already persisted by the bridge without writing it twice.
 
@@ -1184,6 +1504,7 @@ class Listener:
             text (str): The persisted message text.
             source (str): The provenance of the message, so a bridge-delivered
                 reply keeps the source it was dispatched with.
+            row_id (int | None): The bridge row written before this delivery.
 
         Raises:
             RuntimeError: When WeChat delivery is unavailable.
@@ -1203,6 +1524,8 @@ class Listener:
                 source=source,
                 destination=SOURCE_USER_WECHAT,
                 delivery=DELIVERY_PENDING,
+                session_id=self._known_session(user_id),
+                id=row_id or 0,
             )
         )
         try:
@@ -1263,6 +1586,7 @@ class Listener:
                 source=SOURCE_AGENT,
                 destination=SOURCE_USER_WECHAT,
                 delivery=DELIVERY_PENDING,
+                session_id=self._known_session(user_id),
             )
         )
         try:
@@ -1271,12 +1595,14 @@ class Listener:
             )
         except Exception:
             self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
-            self._record_outbound(
+            record.id = self._record_outbound(
                 user_id, f"[{kind} message]", kind, DELIVERY_FAILED
-            )
+            ) or 0
             raise
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
-        self._record_outbound(user_id, f"[{kind} message]", kind)
+        record.id = self._record_outbound(
+            user_id, f"[{kind} message]", kind
+        ) or 0
 
     async def _send_media_item(
         self,
@@ -1312,7 +1638,7 @@ class Listener:
         }
         await senders[kind](user_id, context_token, media_path)
 
-    def _record_inbound(self, message: InboundMessage) -> None:
+    def _record_inbound(self, message: InboundMessage) -> int | None:
         """Persist one inbound message that never reached the bus.
 
         A handled command is answered without an agent turn, so it never passes
@@ -1321,11 +1647,14 @@ class Listener:
 
         Args:
             message (InboundMessage): The inbound message that was handled.
+
+        Returns:
+            int | None: The persisted row id, or None when no store is available.
         """
         bus = getattr(self, "_bridge_bus", None)
         if bus is None:
-            return
-        bus.record(
+            return None
+        return bus.record(
             BridgeMessage(
                 source=message.source or SOURCE_USER_WECHAT,
                 text=message.text,
@@ -1345,7 +1674,7 @@ class Listener:
         kind: str,
         delivery: str = DELIVERY_SENT,
         source: str = SOURCE_AGENT,
-    ) -> None:
+    ) -> int | None:
         """Persist one outbound message the listener sent to WeChat.
 
         The bus owns the store, so the listener asks the bus to record the
@@ -1359,11 +1688,14 @@ class Listener:
             delivery (str): The delivery outcome of the WeChat leg.
             source (str): The provenance of the message, so a progress line or
                 a command reply is not recorded as an agent answer.
+
+        Returns:
+            int | None: The persisted row id, or None when no store is available.
         """
         bus = getattr(self, "_bridge_bus", None)
         if bus is None:
-            return
-        bus.record(
+            return None
+        return bus.record(
             BridgeMessage(
                 source=source,
                 text=text,
@@ -1401,6 +1733,7 @@ class Listener:
                 source=row.source,
                 destination=row.destination,
                 delivery=row.delivery,
+                session_id=getattr(row, "session_id", "") or "",
             )
             for row in reversed(rows)
             if row.source == SOURCE_AGENT and row.destination == SOURCE_IM_WEB
@@ -1520,6 +1853,8 @@ class Listener:
         """
         if self._should_stop_agent():
             self._supervisor.stop()
+            for supervisor in self._user_supervisors.values():
+                supervisor.stop()
 
 
 def _install_signal_handlers(listener: Listener, loop: asyncio.AbstractEventLoop) -> None:

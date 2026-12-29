@@ -20,7 +20,9 @@ class UserWechatEndpoint:
         """Store the send callback.
 
         Args:
-            send: Coroutine taking (user_id, text, source) that sends one text.
+            send: Coroutine taking (user_id, text, source, row_id) that sends
+                one text, keeps its provenance, and identifies the row the
+                bridge persisted before delivery.
         """
         self._send = send
 
@@ -35,4 +37,9 @@ class UserWechatEndpoint:
         Args:
             message (BridgeMessage): The message to deliver.
         """
-        await self._send(message.user_id, message.text, source=message.source)
+        await self._send(
+            message.user_id,
+            message.text,
+            source=message.source,
+            row_id=message.row_id,
+        )

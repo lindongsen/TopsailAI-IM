@@ -209,3 +209,71 @@ def test_dispatch_marks_a_failed_delivery_on_the_same_row():
     result = asyncio.run(bus.dispatch(message))
     assert not result.ok
     assert store.updates == [(1, im_bridge.DELIVERY_FAILED)]
+
+
+class _HistoryRow:
+    """One persisted row as the store returns it."""
+
+    def __init__(self, timestamp_ms, created_at_ms):
+        self.id = 1
+        self.source = "agent"
+        self.destination = "im_web"
+        self.user_id = "user-a"
+        self.text = "reply"
+        self.kind = "text"
+        self.timestamp_ms = timestamp_ms
+        self.direction = "out"
+        self.delivery = "sent"
+        self.created_at_ms = created_at_ms
+        self.session_id = ""
+
+
+class _HistoryStore:
+    """A store double whose history returns one supplied row."""
+
+    def __init__(self, row):
+        self._row = row
+
+    def history(self, limit, after_id=None, before_id=None, session_id=None):
+        return [self._row]
+
+
+def test_history_falls_back_to_created_at_when_timestamp_is_zero():
+    """A row written without a timestamp still shows the time it was stored."""
+    bus = im_bridge.ImBridge(store=_HistoryStore(_HistoryRow(0, 1700000000000)))
+    messages = bus.history(10)
+    assert messages[0]["timestamp_ms"] == 1700000000000
+
+
+def test_history_keeps_the_message_timestamp_when_present():
+    """A row that carries its own timestamp is unchanged."""
+    bus = im_bridge.ImBridge(store=_HistoryStore(_HistoryRow(1234, 1700000000000)))
+    messages = bus.history(10)
+    assert messages[0]["timestamp_ms"] == 1234
+
+
+def test_dispatch_stamps_the_persisted_row_id_on_the_message():
+    """The endpoint receives the id of the row the bus just wrote."""
+    store = RecordingStore()
+    bus = im_bridge.ImBridge(store=store)
+    agent = RecordingEndpoint("agent")
+    bus.register(agent)
+    message = im_bridge.BridgeMessage(source="user_wechat", text="hello")
+
+    result = asyncio.run(bus.dispatch(message))
+
+    assert result.row_id == 1
+    assert message.row_id == 1
+    assert agent.received[0].row_id == 1
+
+
+def test_dispatch_leaves_the_row_id_unset_without_a_store():
+    """A bus with no store never invents an id."""
+    bus = im_bridge.ImBridge()
+    agent = RecordingEndpoint("agent")
+    bus.register(agent)
+    message = im_bridge.BridgeMessage(source="user_wechat", text="hello")
+
+    asyncio.run(bus.dispatch(message))
+
+    assert message.row_id is None

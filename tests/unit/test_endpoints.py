@@ -131,34 +131,36 @@ def test_agent_endpoint_reports_a_full_queue():
 
 
 def test_user_wechat_endpoint_awaits_the_send_callback():
-    """The WeChat endpoint awaits the send callback with the message fields."""
+    """The WeChat endpoint forwards the persisted row id with the message."""
     calls = []
 
-    async def send(user_id, text, source="agent"):
-        calls.append((user_id, text, source))
+    async def send(user_id, text, source="agent", row_id=None):
+        calls.append((user_id, text, source, row_id))
 
     endpoint = UserWechatEndpoint(send)
-    message = BridgeMessage(source="agent", text="reply", user_id=SENDER)
+    message = BridgeMessage(
+        source="agent", text="reply", user_id=SENDER, row_id=42
+    )
 
     asyncio.run(endpoint.deliver(message))
 
     assert endpoint.name == SOURCE_USER_WECHAT
-    assert calls == [(SENDER, "reply", "agent")]
+    assert calls == [(SENDER, "reply", "agent", 42)]
 
 
 def test_user_wechat_endpoint_passes_the_message_source():
     """The message's own source reaches the send callback, not a default."""
     calls = []
 
-    async def send(user_id, text, source="agent"):
-        calls.append((user_id, text, source))
+    async def send(user_id, text, source="agent", row_id=None):
+        calls.append((user_id, text, source, row_id))
 
     endpoint = UserWechatEndpoint(send)
     message = BridgeMessage(source="command", text="reply", user_id=SENDER)
 
     asyncio.run(endpoint.deliver(message))
 
-    assert calls == [(SENDER, "reply", "command")]
+    assert calls == [(SENDER, "reply", "command", None)]
 
 
 def test_listener_registers_the_agent_and_wechat_endpoints(tmp_path):

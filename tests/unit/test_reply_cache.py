@@ -850,3 +850,21 @@ def test_deliver_or_cache_keeps_the_source_of_a_failed_command_reply():
     assert calls == [("user-a", "listed 3 tasks", "command")]
     entries = shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries_with_source()
     assert entries == []
+
+
+def test_deliver_or_cache_forwards_the_row_id_only_to_the_direct_send():
+    """A persisted row id reaches the immediate send, not a later retry."""
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    calls = []
+
+    async def send(user_id, text, source="agent", row_id=None):
+        calls.append((user_id, text, source, row_id))
+
+    _run(
+        reply_cache.deliver_or_cache(
+            shared, send, "user-a", "answer", reply_cache.DIRECTION_WECHAT, row_id=7
+        )
+    )
+
+    assert calls == [("user-a", "answer", "agent", 7)]

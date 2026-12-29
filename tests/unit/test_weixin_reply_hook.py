@@ -249,3 +249,66 @@ def test_main_sends_the_manager_identity_without_a_task_id(hook, monkeypatch):
 
     assert hook.main() == 0
     assert captured["payload"]["agent_id"] == "TopsailAI"
+
+
+def test_resolve_session_id_reads_the_agent_session(hook, monkeypatch):
+    """TopsailAI forwards the session id to every hook by default."""
+    monkeypatch.setenv("TOPSAILAI_SESSION_ID", "u-user-a-1234")
+    monkeypatch.delenv("SESSION_ID", raising=False)
+
+    assert hook.resolve_session_id() == "u-user-a-1234"
+
+
+def test_resolve_session_id_falls_back_to_the_plain_variable(hook, monkeypatch):
+    """A launcher that sets only SESSION_ID still names the session."""
+    monkeypatch.delenv("TOPSAILAI_SESSION_ID", raising=False)
+    monkeypatch.setenv("SESSION_ID", "u-user-b-5678")
+
+    assert hook.resolve_session_id() == "u-user-b-5678"
+
+
+def test_resolve_session_id_is_empty_when_absent(hook, monkeypatch):
+    """An absent session id keeps the shared single-user slot."""
+    monkeypatch.delenv("TOPSAILAI_SESSION_ID", raising=False)
+    monkeypatch.delenv("SESSION_ID", raising=False)
+
+    assert hook.resolve_session_id() == ""
+
+
+def test_main_sends_the_session_id_with_the_answer(hook, monkeypatch):
+    """The bridge needs the session id to pick that session's pending slot."""
+    captured = {}
+
+    def fake_call_bridge(payload, socket_path, timeout_s):
+        captured["payload"] = payload
+        return {"ok": True, "sent": True, "to": "user-a"}
+
+    monkeypatch.setattr(hook, "call_bridge", fake_call_bridge)
+    monkeypatch.setenv("TOPSAILAI_FINAL_ANSWER", "manager answer")
+    monkeypatch.delenv("TOPSAILAI_TASK_ID", raising=False)
+    monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "TopsailAI")
+    monkeypatch.setenv("TOPSAILAI_SESSION_ID", "u-user-a-1234")
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+
+    assert hook.main() == 0
+    assert captured["payload"]["session_id"] == "u-user-a-1234"
+
+
+def test_main_omits_the_session_id_when_it_is_absent(hook, monkeypatch):
+    """Single-user mode sends no session id, so the payload is unchanged."""
+    captured = {}
+
+    def fake_call_bridge(payload, socket_path, timeout_s):
+        captured["payload"] = payload
+        return {"ok": True, "sent": True, "to": "user-a"}
+
+    monkeypatch.setattr(hook, "call_bridge", fake_call_bridge)
+    monkeypatch.setenv("TOPSAILAI_FINAL_ANSWER", "manager answer")
+    monkeypatch.delenv("TOPSAILAI_TASK_ID", raising=False)
+    monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "TopsailAI")
+    monkeypatch.delenv("TOPSAILAI_SESSION_ID", raising=False)
+    monkeypatch.delenv("SESSION_ID", raising=False)
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+
+    assert hook.main() == 0
+    assert "session_id" not in captured["payload"]

@@ -175,6 +175,23 @@ def session_meta_dir() -> str:
     return os.path.join(os.path.expanduser("~"), ".topsailai", "workspace", "task")
 
 
+def resolve_session_id() -> str:
+    """Return the session id that is waiting for input, or an empty string.
+
+    Multi-user mode keeps one pending-reply slot per session, so the notice
+    must name the session it belongs to. TopsailAI forwards
+    TOPSAILAI_SESSION_ID to every hook by default, so the value arrives with no
+    configuration change. An empty value keeps the shared single-user slot.
+
+    Returns:
+        str: The session id, or an empty string when absent.
+    """
+    return (
+        os.environ.get("TOPSAILAI_SESSION_ID", "").strip()
+        or os.environ.get("SESSION_ID", "").strip()
+    )
+
+
 def resolve_identity_label() -> str:
     """Return the identity tag for this notice: manager, member:<name>, unknown.
 
@@ -316,10 +333,14 @@ def main() -> int:
     )
     socket_path = resolve_socket_path()
     timeout_s = resolve_timeout_s()
+    payload = {"action": "notify_pending", "text": text}
+    session_id = resolve_session_id()
+    if session_id:
+        payload["session_id"] = session_id
 
     try:
         reply = call_bridge(
-            {"action": "notify_pending", "text": text},
+            payload,
             socket_path,
             timeout_s,
         )

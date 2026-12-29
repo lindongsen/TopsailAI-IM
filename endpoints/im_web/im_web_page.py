@@ -20,7 +20,7 @@ PAGE_BODY = r'''<!DOCTYPE html>
 <title>__TITLE__</title>
 </head>
 <body>
-<header><h1>__TITLE__</h1><span id="state">connecting…</span></header>
+<header><h1>__TITLE__</h1><span id="state">connecting…</span><label class="session-filter">Session <input id="session-filter" type="text" placeholder="all sessions"></label></header>
 <main>
   <section id="chat-panel">
     <div id="messages"><p class="empty">No messages yet.</p></div>
@@ -34,11 +34,16 @@ PAGE_BODY = r'''<!DOCTYPE html>
     <div id="notice"></div>
   </section>
   <aside id="ledger-panel">
-    <h2>Task ledger</h2>
+    <div class="ledger-head"><h2>Task ledger</h2><button type="button" id="ledger-refresh">Refresh</button></div>
     <div id="ledger-tree"></div>
-    <article id="ledger-document"><p class="empty">Select a ledger file.</p></article>
   </aside>
 </main>
+<div id="ledger-modal" hidden role="dialog" aria-modal="true" aria-labelledby="ledger-modal-title">
+  <div class="ledger-modal-box">
+    <div class="ledger-modal-head"><h3 id="ledger-modal-title"></h3><button type="button" id="ledger-modal-close" aria-label="Close">×</button></div>
+    <article id="ledger-document"></article>
+  </div>
+</div>
 </body>
 </html>
 '''

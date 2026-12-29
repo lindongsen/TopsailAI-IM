@@ -97,6 +97,7 @@ def test_read_recent_returns_the_newest_rows_oldest_first(tmp_path):
     assert messages[0]["destination"] == "im_web"
     assert messages[0]["direction"] == "out"
     assert messages[0]["delivery"] == "sent"
+    assert [message["id"] for message in messages] == [1, 2]
 
 
 def test_read_recent_raises_when_the_store_is_missing(tmp_path):
@@ -168,3 +169,21 @@ def test_call_bridge_reply_now_refuses_a_store_it_cannot_write(tmp_path):
 
     with pytest.raises(FileNotFoundError):
         weixin_bridge.call_bridge({"action": "reply_now", "text": "hello"}, config)
+
+
+def test_read_recent_falls_back_to_created_at_when_timestamp_is_zero(tmp_path):
+    """A stored row with no message timestamp still shows when it was stored."""
+    store_url = weixin_direct_store.default_store_url(str(tmp_path))
+    weixin_direct_store.record_im_web_message(store_url, "reply", now_ms=1700000000000)
+    connection = sqlite3.connect(str(tmp_path / "messages.db"))
+    try:
+        connection.execute(
+            "UPDATE bridge_messages SET timestamp_ms = 0 WHERE text = ?", ("reply",)
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    messages = weixin_direct_store.read_recent(store_url, limit=10)
+
+    assert messages[0]["timestamp_ms"] == 1700000000000
