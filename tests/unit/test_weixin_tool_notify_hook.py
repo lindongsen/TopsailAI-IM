@@ -76,6 +76,7 @@ def _as_member(monkeypatch):
 
 
 def test_task_pool_submit_notifies_after(hook):
+    """A dispatch reads as a sentence naming the member and the task."""
     payload = _task_pool(
         "submit",
         requests=[{"member_id": "wx-dev", "task": "do the thing"}],
@@ -83,8 +84,24 @@ def test_task_pool_submit_notifies_after(hook):
     payload["duration_sec"] = 0.1
     text = hook.build_notice(payload)
     assert text
-    assert "submit 1 task to wx-dev" in text
-    assert "do the thing" not in text
+    assert "Dispatched a task to wx-dev: do the thing" in text
+    assert "operate_task_pool" not in text
+
+
+def test_task_pool_submit_of_several_tasks_lists_each_member(hook):
+    """A multi-task dispatch names every member on its own line."""
+    payload = _task_pool(
+        "submit",
+        requests=[
+            {"member_id": "wx-dev", "task": "do the thing"},
+            {"member_id": "wx-ops", "task": "check the logs"},
+        ],
+    )
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    assert "Dispatched 2 tasks" in text
+    assert "wx-dev: do the thing" in text
+    assert "wx-ops: check the logs" in text
 
 
 def test_task_pool_wait_notifies_before_only(hook):
@@ -104,21 +121,23 @@ def test_task_pool_query_actions_stay_silent(hook):
 
 
 def test_task_pool_btw_and_cancel_notify_after(hook):
-    btw = _task_pool("btw", task_id="task-7")
+    btw = _task_pool("btw", task_id="task-7", message="please re-run")
     btw["duration_sec"] = 0.1
     cancel = _task_pool("cancel", task_ids=["task-7", "task-8"])
     cancel["duration_sec"] = 0.1
-    assert "btw task task-7" in hook.build_notice(btw)
-    assert "cancel task task-7, task-8" in hook.build_notice(cancel)
+    assert "Sent a follow-up to task task-7: please re-run" in hook.build_notice(btw)
+    assert "Cancelled task task-7, task-8" in hook.build_notice(cancel)
 
 
 def test_ac_mutating_commands_notify_after(hook, monkeypatch):
     """A member's mutating notice names the target and never the text."""
     _as_member(monkeypatch)
     for argv, expected in (
-        (["stop", "ac.topsail", "res_abc"], "ac stop ac.topsail res_abc"),
-        (["btw", "ac.topsail", "res_abc", "hello world"], "ac btw ac.topsail res_abc"),
-        (["send", "ac.topsail", "res_abc", "hello world"], "ac send ac.topsail res_abc"),
+        (["stop", "ac.topsail", "res_abc"], "Stopped ac.topsail (session res_abc)"),
+        (["btw", "ac.topsail", "res_abc", "hello world"],
+         "Sent a message to ac.topsail (session res_abc)"),
+        (["send", "ac.topsail", "res_abc", "hello world"],
+         "Sent input to ac.topsail (session res_abc)"),
     ):
         payload = _ac(argv)
         payload["duration_sec"] = 0.1
@@ -146,7 +165,7 @@ def test_ac_start_names_the_launch_not_the_placeholder(hook):
     ])
     payload["duration_sec"] = 0.1
     text = hook.build_notice(payload)
-    assert "ac start ac.topsail" in text
+    assert "Started a new agent on ac.topsail" in text
     assert "ignored" not in text
     assert ".../work/workspace" in text
     assert "res_5e008617bdff66ddb4a97da1741921de" not in text
@@ -168,14 +187,15 @@ def test_ac_start_names_a_readable_profile(hook):
 
 
 def test_ac_start_task_from_stdin_is_named(hook):
+    """A stdin task with no payload says so in words, not as a raw token."""
     payload = _ac([
         "start", "ac.topsail", "ignored",
         "--profile", "res_x", "--folder", "/a/b", "--task", "-", "--yes",
     ])
     payload["duration_sec"] = 0.1
     text = hook.build_notice(payload)
-    assert "task from stdin" in text
-
+    assert "task: (sent on stdin)" in text
+    assert "task from stdin" not in text
 
 def test_ac_start_task_summary_is_bounded_and_one_line(hook, monkeypatch):
     """A member's launch task is cut at the launch-task bound."""
@@ -214,7 +234,7 @@ def test_manager_ac_btw_carries_the_message_text(hook):
     payload = _ac(["btw", "ac.topsail", "res_abc", "please re-run the suite"])
     payload["duration_sec"] = 0.1
     text = hook.build_notice(payload)
-    assert "ac btw ac.topsail res_abc" in text
+    assert "Sent a message to ac.topsail (session res_abc)" in text
     assert "message: please re-run the suite" in text
 
 
@@ -223,7 +243,7 @@ def test_manager_ac_stop_names_the_target_without_a_reason(hook):
     payload = _ac(["stop", "ac.topsail", "res_abc", "--yes"])
     payload["duration_sec"] = 0.1
     text = hook.build_notice(payload)
-    assert "ac stop ac.topsail res_abc" in text
+    assert "Stopped ac.topsail (session res_abc)" in text
     assert "reason:" not in text
 
 
@@ -235,7 +255,7 @@ def test_manager_ac_btw_reads_the_stdin_sentinel(hook):
     )
     payload["duration_sec"] = 0.1
     text = hook.build_notice(payload)
-    assert "ac btw ac.topsail res_abc" in text
+    assert "Sent a message to ac.topsail (session res_abc)" in text
     assert "message: please re-run the suite" in text
 
 
@@ -247,8 +267,51 @@ def test_manager_ac_btw_names_a_truncated_stdin_payload(hook):
     )
     payload["duration_sec"] = 0.1
     text = hook.build_notice(payload)
-    assert "message from stdin (too long to show)" in text
+    assert "message: (too long to show)" in text
     assert hook.CORE_TRUNCATED_MARKER not in text
+
+
+def test_manager_ac_btw_recovers_a_truncated_argv_text_from_the_events_file(
+    hook, monkeypatch, tmp_path
+):
+    """A long argv message is recovered from the session events file.
+
+    The Hook Point payload bounds every string to 512 characters, so the real
+    btw shape (the message as an argv element) arrives as the truncation
+    marker. The events file records the same call with the full text.
+    """
+    task_dir = tmp_path / ".topsailai" / "workspace" / "task"
+    task_dir.mkdir(parents=True)
+    argv = ["btw", "ac.topsail", "res_abc", hook.CORE_TRUNCATED_MARKER, "--yes"]
+    full = ["btw", "ac.topsail", "res_abc", "the real long message", "--yes"]
+    record = {
+        "event_type": hook.EVENTS_TOOL_CALL_START,
+        "payload": {"tool_name": hook.AC_TOOL, "args": {"argv": full}},
+    }
+    (task_dir / f"wa-test.{os.getpid()}.session.events").write_text(
+        json.dumps(record) + "\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TOPSAILAI_SESSION_ID", "wa-test")
+    payload = _ac(argv)
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    assert "message: the real long message" in text
+    assert hook.CORE_TRUNCATED_MARKER not in text
+
+
+def test_manager_ac_btw_falls_back_when_the_events_file_is_missing(
+    hook, monkeypatch, tmp_path
+):
+    """A missing events file degrades to the payload-only wording."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TOPSAILAI_SESSION_ID", "wa-test")
+    payload = _ac(["btw", "ac.topsail", "res_abc", hook.CORE_TRUNCATED_MARKER])
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    assert "message: (too long to show)" in text
+    assert hook.CORE_TRUNCATED_MARKER not in text
+
 
 def test_manager_ac_content_is_bounded_to_one_line(hook):
     """A long Manager message is cut at the content bound on one line."""
@@ -278,16 +341,15 @@ def test_manager_content_switch_off_keeps_metadata_only(hook, monkeypatch):
     payload = _ac(["btw", "ac.topsail", "res_abc", "please re-run the suite"])
     payload["duration_sec"] = 0.1
     text = hook.build_notice(payload)
-    assert "ac btw ac.topsail res_abc" in text
+    assert "Sent a message to ac.topsail (session res_abc)" in text
     assert "message:" not in text
 
 
 def test_manager_content_drops_the_core_truncation_marker(hook):
-    """A text the core replaced with its marker is not forwarded."""
+    """A text the core replaced with its marker is never forwarded."""
     payload = _ac(["btw", "ac.topsail", "res_abc", hook.CORE_TRUNCATED_MARKER])
     payload["duration_sec"] = 0.1
     text = hook.build_notice(payload)
-    assert "message:" not in text
     assert hook.CORE_TRUNCATED_MARKER not in text
 
 
@@ -300,7 +362,7 @@ def test_manager_ac_start_with_stdin_task_names_the_stdin_summary(hook):
     )
     payload["duration_sec"] = 0.1
     text = hook.build_notice(payload)
-    assert "task from stdin: the long task body that travels on stdin" in text
+    assert "task: the long task body that travels on stdin" in text
 
 
 def test_ac_start_without_task_omits_the_task_line(hook):
@@ -331,7 +393,7 @@ def test_ac_read_only_commands_stay_silent(hook):
 def test_ac_command_skips_global_option_values(hook):
     payload = _ac(["--json", "start", "ac.topsail", "res_abc"])
     payload["duration_sec"] = 0.1
-    assert "ac start ac.topsail" in hook.build_notice(payload)
+    assert "Started a new agent on ac.topsail" in hook.build_notice(payload)
 
 
 def test_ac_argv_accepts_json_string(hook):
@@ -340,8 +402,47 @@ def test_ac_argv_accepts_json_string(hook):
         "argument_values": {"argv": json.dumps(["btw", "ac.topsail", "res_abc", "hi"])},
         "duration_sec": 0.1,
     }
-    assert "ac btw ac.topsail res_abc" in hook.build_notice(payload)
+    assert "Sent a message to ac.topsail (session res_abc)" in hook.build_notice(payload)
 
+
+def test_ac_control_commands_read_as_sentences(hook):
+    """Every ac control command the operator named reads as a plain sentence."""
+    for argv, expected in (
+        (["interrupt", "soft", "ac.topsail", "res_abc", "please stop"],
+         "Interrupted ac.topsail (session res_abc) (soft)"),
+        (["resume", "ac.ai-dev", "-s", "wa-abc", "--yes"],
+         "Resumed ac.ai-dev (session wa-abc)"),
+        (["clean", "ac.topsail", "res_abc", "--yes"],
+         "Cleaned up ac.topsail (session res_abc)"),
+        (["model", "set", "ac.ai-dev", "res_abc", "--yes"],
+         "Switched ac.ai-dev to model res_abc"),
+        (["project", "add", "ac.topsail", "/opt/x/workspace", "--yes"],
+         "Added a project to ac.topsail: /opt/x/workspace"),
+        (["project", "remove", "ac.topsail", "proj-123", "--yes"],
+         "Removed a project from ac.topsail: proj-123"),
+    ):
+        payload = _ac(argv)
+        payload["duration_sec"] = 0.1
+        text = hook.build_notice(payload)
+        assert expected in text, (argv, text)
+        assert "ac " not in text.split(hook.NOTICE_TAG, 1)[1]
+
+
+def test_ac_interrupt_names_the_message_not_the_resource(hook):
+    """The interrupt mode positional shifts the text slot by one."""
+    payload = _ac(["interrupt", "soft", "ac.topsail", "res_abc", "please stop"])
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    assert "message: please stop" in text
+    assert "message: res_abc" not in text
+
+
+def test_ac_read_only_subcommands_stay_silent(hook):
+    """model registry and project list are queries, not control operations."""
+    for argv in (["model", "registry"], ["project", "list"]):
+        payload = _ac(argv)
+        payload["duration_sec"] = 0.1
+        assert hook.build_notice(payload) == ""
 
 def test_ac_before_phase_stays_silent(hook):
     assert hook.build_notice(_ac(["start", "ac.topsail", "res_abc"])) == ""
@@ -520,7 +621,8 @@ def _all_mutating_payloads():
 
     The switch must cover the whole class, so the list names every mutating
     action of both tools: operate_task_pool submit, btw, cancel and wait, and
-    ac start, stop, btw and send.
+    the ac control commands start, stop, btw, send, interrupt, resume, clean,
+    model set, project add and project remove.
     """
     submit = _task_pool(
         "submit", requests=[{"member_id": "wx-dev", "task": "do the thing"}]
@@ -543,17 +645,34 @@ def _all_mutating_payloads():
     ac_btw["duration_sec"] = 0.1
     ac_send = _ac(["send", "ac.topsail", "res_abc", "hello world"])
     ac_send["duration_sec"] = 0.1
-    return [submit, btw, cancel, wait, start, stop, ac_btw, ac_send]
+    interrupt = _ac(["interrupt", "soft", "ac.topsail", "res_abc", "please stop"])
+    interrupt["duration_sec"] = 0.1
+    resume = _ac(["resume", "ac.ai-dev", "-s", "wa-abc", "--yes"])
+    resume["duration_sec"] = 0.1
+    clean = _ac(["clean", "ac.topsail", "res_abc", "--yes"])
+    clean["duration_sec"] = 0.1
+    model_set = _ac(["model", "set", "ac.ai-dev", "res_abc", "--yes"])
+    model_set["duration_sec"] = 0.1
+    project_add = _ac(["project", "add", "ac.topsail", "/opt/x/workspace", "--yes"])
+    project_add["duration_sec"] = 0.1
+    project_remove = _ac(["project", "remove", "ac.topsail", "proj-123", "--yes"])
+    project_remove["duration_sec"] = 0.1
+    return [
+        submit, btw, cancel, wait, start, stop, ac_btw, ac_send,
+        interrupt, resume, clean, model_set, project_add, project_remove,
+    ]
 
 
-def test_switch_off_silences_the_class_but_keeps_the_manager_ac_content_notices(
+def test_switch_off_silences_the_class_but_keeps_the_manager_control_notices(
     hook, monkeypatch
 ):
-    """The Manager's ac start/btw/stop notices are their own class.
+    """The Manager's control notices are their own class.
 
     The general switch exists to silence the noisy task-pool notices; the
-    operator asked to keep seeing what the Manager dispatched, so those three
-    notices still go out while the rest of the class stays silent.
+    operator asked to keep seeing what the Manager dispatched, so the Manager's
+    control notices of both families still go out while the rest of the class
+    stays silent. The before-phase wait notice is not a control notice, so it
+    stays silent.
     """
     calls = []
 
@@ -569,13 +688,13 @@ def test_switch_off_silences_the_class_but_keeps_the_manager_ac_content_notices(
     payloads = _all_mutating_payloads()
     results = [hook.main(**payload) for payload in payloads]
     sent = [result["sent"] for result in results]
-    assert sent == [False, False, False, False, True, True, True, False]
+    assert sent == [True, True, True, False] + [True] * 10
     assert all(
         result["reason"] == "disabled"
         for result, ok in zip(results, sent)
         if not ok
     )
-    assert len(calls) == 3
+    assert len(calls) == 13
     assert all(call["action"] == "send" for call in calls)
 
 

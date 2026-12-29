@@ -52,11 +52,11 @@ def test_an_unknown_event_fallback_is_a_hint():
 @pytest.mark.parametrize(
     "text",
     [
-        "🔄 [manager] [Summary] user2agent: generate started",
-        "✅ [manager] [Summary] agent2llm: apply succeeded",
-        "❌ [member:wx-ops] [Summary] user2agent: generate failed",
-        "🛠️ [manager] [Tool call] operate_task_pool submit task-1",
-        "⏳ [manager] [Tool call] operate_task_pool waiting for a task message",
+        "🔄 [manager] [Summary] Started asking the model to summarize it for the conversation history you see",
+        "✅ [manager] [Summary] Finished writing the summary back for the agent's working context",
+        "❌ [member:wx-ops] [Summary] Failed asking the model to summarize it for the conversation history you see",
+        "🛠️ [manager] [Tool call] Dispatched a task to wx-dev: do the thing",
+        "⏳ [manager] [Tool call] waiting for a task message",
         "❓ [manager] [Input needed] The agent is waiting for your answer.",
         "❓ [unknown] [Input needed] pick one",
     ],

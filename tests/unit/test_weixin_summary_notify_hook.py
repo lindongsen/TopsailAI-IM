@@ -113,32 +113,35 @@ def _context(payload):
 
 def test_before_generate_notifies_start_for_both_layers(hook, monkeypatch):
     monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "wx-dev")
-    for layer in ("user2agent", "agent2llm"):
+    for layer, layer_phrase in (
+        ("user2agent", "the conversation history you see"),
+        ("agent2llm", "the agent's working context"),
+    ):
         text = hook.build_notice(_before(layer))
         assert text.startswith(hook.START_EMOJI)
         assert f"[wx-dev]" in text
         assert hook.SUMMARY_TAG in text
-        assert f"{layer}: generate started" in text
-        assert "outcome=before" in text
-        assert "op=op-summary-1" in text
+        assert f"Started asking the model to summarize it for {layer_phrase}" in text
+        assert "outcome=" not in text
+        assert "op=" not in text
 
 
 def test_after_apply_notifies_completion(hook, monkeypatch):
     monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "wx-dev")
     text = hook.build_notice(_after_apply("user2agent"))
     assert text.startswith(hook.DONE_EMOJI)
-    assert "user2agent: apply succeeded" in text
-    assert "outcome=success" in text
+    assert "Finished writing the summary back for the conversation history you see" in text
+    assert "outcome=" not in text
 
 
 def test_error_generate_notifies_with_classification(hook, monkeypatch):
     monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "wx-dev")
     text = hook.build_notice(_error_generate("agent2llm"))
     assert text.startswith(hook.FAILED_EMOJI)
-    assert "agent2llm: generate failed" in text
-    assert "outcome=error" in text
-    assert "category=timeout" in text
-    assert "stage=generation_request" in text
+    assert "Failed asking the model to summarize it for the agent's working context" in text
+    assert "it timed out while asking the model" in text
+    assert "category=" not in text
+    assert "stage=" not in text
     assert "partial_apply_possible" not in text
 
 
@@ -146,10 +149,9 @@ def test_error_apply_reports_partial_apply_possible(hook, monkeypatch):
     monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "wx-dev")
     text = hook.build_notice(_error_apply("user2agent"))
     assert text.startswith(hook.FAILED_EMOJI)
-    assert "user2agent: apply failed" in text
-    assert "category=persistence" in text
-    assert "stage=session_write" in text
-    assert "partial_apply_possible=true" in text
+    assert "Failed writing the summary back for the conversation history you see" in text
+    assert "saving it failed while saving the session" in text
+    assert "some of it may already have been applied" in text
 
 
 def test_error_apply_with_false_partial_flag_is_explicit(hook, monkeypatch):
@@ -157,7 +159,7 @@ def test_error_apply_with_false_partial_flag_is_explicit(hook, monkeypatch):
     payload = _error_apply("agent2llm")
     payload["partial_apply_possible"] = False
     text = hook.build_notice(payload)
-    assert "partial_apply_possible=false" in text
+    assert "some of it may already have been applied" not in text
 
 
 def test_foreign_point_name_stays_silent(hook):
@@ -203,7 +205,9 @@ def test_hook_context_payload_is_unwrapped(hook, monkeypatch):
     context = _context(_before("agent2llm"))
     payload = hook._payload(context)
     assert payload["point_name"] == "hook__context__before__summary_generate_agent2llm"
-    assert hook.build_notice(payload).endswith("(outcome=before, op=op-summary-1)")
+    assert hook.build_notice(payload).endswith(
+        "Started asking the model to summarize it for the agent's working context"
+    )
 
 
 def test_hook_context_works_when_it_is_a_frozen_mapping(hook, monkeypatch):
@@ -293,7 +297,7 @@ def test_main_sends_one_send_request(hook, monkeypatch):
     assert result["sent"] is True
     assert sent["action"] == "send"
     assert sent["to"] == "user-a"
-    assert "user2agent: generate started" in sent["text"]
+    assert "Started asking the model to summarize it for the conversation history you see" in sent["text"]
     assert sent["_timeout"] == hook.MAX_TIMEOUT_MS / 1000.0
 
 

@@ -73,6 +73,45 @@ SUMMARY_LAYERS = frozenset({"user2agent", "agent2llm"})
 SUMMARY_ACTIONS = frozenset({"generate", "apply"})
 PHASE_OUTCOMES = {"before": "before", "after": "success", "error": "error"}
 
+# Plain-English names for the two context layers. The point names carry the
+# internal identifiers (user2agent, agent2llm, generate, apply); the operator
+# asked for a notice a person can read, so the notice names the layer and the
+# work in words instead of printing those identifiers. The wording follows the
+# framework's own vocabulary: the layer compresses its conversation history and
+# the action is either asking the model for that summary or writing it back.
+LAYER_PHRASES = {
+    "user2agent": "the conversation history you see",
+    "agent2llm": "the agent's working context",
+}
+ACTION_PHRASES = {
+    "generate": "asking the model to summarize it",
+    "apply": "writing the summary back",
+}
+# Plain-English names for the bounded failure classifications the framework
+# reports. The raw values stay in the log; the notice uses words.
+CATEGORY_PHRASES = {
+    "timeout": "it timed out",
+    "transport": "the connection failed",
+    "provider": "the model provider rejected it",
+    "invalid_response": "the model returned something unusable",
+    "persistence": "saving it failed",
+    "state_update": "updating the state failed",
+    "unknown": "something went wrong",
+}
+STAGE_PHRASES = {
+    "generation_request": "asking the model",
+    "generation_validate": "checking the answer",
+    "generation_unknown": "an unknown step",
+    "session_write": "saving the session",
+    "history_delete": "trimming the old history",
+    "session_reload": "reloading the session",
+    "memory_update": "updating the memory",
+    "runtime_rebuild": "rebuilding the runtime",
+    "tool_pairing": "pairing the tool calls",
+    "token_stat_update": "updating the token counts",
+    "application_unknown": "an unknown step",
+}
+
 
 def _thaw(value):
     """Convert a framework snapshot or container into plain JSON-like values.
@@ -314,21 +353,51 @@ def call_bridge(payload: dict, socket_path: str, timeout_s: float) -> dict:
     return json.loads(raw.decode("utf-8"))
 
 
-def _phrase(phase: str, action: str) -> tuple:
-    """Return the leading emoji and the wording for one summary phase.
+def _phrase(phase: str, action: str, layer: str) -> tuple:
+    """Return the leading emoji and the plain-English wording for one phase.
+
+    The operator asked for a notice a person can read, not a field dump, so
+    the wording names the context layer and the work in a sentence and the
+    outcome is carried by the verb rather than by an ``outcome=`` field.
 
     Args:
         phase (str): "before", "after", or "error".
         action (str): "generate" or "apply".
+        layer (str): "user2agent" or "agent2llm".
 
     Returns:
         tuple: (emoji, phrase).
     """
+    layer_phrase = LAYER_PHRASES.get(layer, layer)
+    action_phrase = ACTION_PHRASES.get(action, action)
     if phase == "after":
-        return DONE_EMOJI, f"{action} succeeded"
+        return DONE_EMOJI, f"Finished {action_phrase} for {layer_phrase}"
     if phase == "error":
-        return FAILED_EMOJI, f"{action} failed"
-    return START_EMOJI, f"{action} started"
+        return FAILED_EMOJI, f"Failed {action_phrase} for {layer_phrase}"
+    return START_EMOJI, f"Started {action_phrase} for {layer_phrase}"
+
+
+def _error_detail(payload: dict) -> str:
+    """Return the plain-English failure detail, or "" when there is none.
+
+    The framework reports a bounded category and stage; both are translated
+    into words so the notice reads as a sentence instead of a field dump.
+
+    Args:
+        payload (dict): The summary hook payload.
+
+    Returns:
+        str: The detail sentence, or "" when the payload carries no detail.
+    """
+    category = payload.get("error_category")
+    stage = payload.get("failed_stage")
+    category_phrase = CATEGORY_PHRASES.get(category) if isinstance(category, str) else None
+    if category_phrase is None:
+        return ""
+    stage_phrase = STAGE_PHRASES.get(stage) if isinstance(stage, str) else None
+    if stage_phrase:
+        return f" ({category_phrase} while {stage_phrase})"
+    return f" ({category_phrase})"
 
 
 def build_notice(payload: dict) -> str:
@@ -351,23 +420,12 @@ def build_notice(payload: dict) -> str:
     if outcome != PHASE_OUTCOMES[phase]:
         return ""
 
-    emoji, phrase = _phrase(phase, action)
+    emoji, phrase = _phrase(phase, action, layer)
     label = resolve_identity_label()
-    parts = [f"outcome={outcome}"]
-    if phase == "error":
-        category = payload.get("error_category")
-        stage = payload.get("failed_stage")
-        parts.append(f"category={category or UNKNOWN_LABEL}")
-        parts.append(f"stage={stage or UNKNOWN_LABEL}")
-        if "partial_apply_possible" in payload:
-            parts.append(f"partial_apply_possible={str(bool(payload['partial_apply_possible'])).lower()}")
-    operation_id = payload.get("operation_id")
-    if isinstance(operation_id, str) and operation_id:
-        parts.append(f"op={operation_id}")
-    return (
-        f"{emoji} [{label}] {SUMMARY_TAG} {layer}: {phrase} "
-        f"({', '.join(parts)})"
-    )
+    detail = _error_detail(payload) if phase == "error" else ""
+    if phase == "error" and payload.get("partial_apply_possible"):
+        detail += " (some of it may already have been applied)"
+    return f"{emoji} [{label}] {SUMMARY_TAG} {phrase}{detail}"
 
 
 def main(*, hook_context) -> dict:
