@@ -18,9 +18,13 @@ import pytest
 import im_web_page
 
 
-def page_script() -> str:
-    """Return the whole page script, including the renderer and event wiring."""
-    document = im_web_page.render_page()
+def page_script(show_meta: bool = False) -> str:
+    """Return the whole page script, including the renderer and event wiring.
+
+    Args:
+        show_meta (bool): Whether the page is rendered with the metadata line.
+    """
+    document = im_web_page.render_page(show_meta=show_meta)
     start = document.index("<script>") + len("<script>")
     end = document.index("</script>")
     return document[start:end]

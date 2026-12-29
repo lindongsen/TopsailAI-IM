@@ -321,6 +321,14 @@ def test_im_web_env_template_declares_the_channel_keys_with_code_defaults():
     upload = "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR"
     assert f'{upload}="${{{upload}:-}}"' in template, "missing upload dir declaration"
 
+    # The metadata switch is a boolean: the code default is False, so the
+    # template declares the shell spelling of off.
+    show_meta = im_web_config.ENV_SHOW_META
+    assert f'{show_meta}="${{{show_meta}:-0}}"' in template, (
+        "missing show-meta declaration"
+    )
+    assert im_web_config.DEFAULT_SHOW_META is False
+
     # The ledger object has no default either: empty disables the browser, so
     # the template declares it empty rather than naming one deployment's object.
     ledger = im_web_config.ENV_LEDGER_OBJECT

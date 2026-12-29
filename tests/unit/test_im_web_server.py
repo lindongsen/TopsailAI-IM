@@ -257,6 +257,26 @@ def test_page_is_served_without_a_user_id(channel):
     assert "operator@im.wechat" not in body
 
 
+def test_page_hides_the_metadata_line_by_default(channel):
+    """The served page carries the metadata switch off unless configured on."""
+    status, body = channel.get("/")
+
+    assert status == 200
+    assert "var SHOW_META = false;" in body
+
+
+def test_page_shows_the_metadata_line_when_the_option_is_enabled(tmp_path):
+    """A channel configured with show_meta serves the page with the labels on."""
+    instance = Channel(tmp_path, show_meta=True)
+    try:
+        status, body = instance.get("/")
+    finally:
+        instance.close()
+
+    assert status == 200
+    assert "var SHOW_META = true;" in body
+
+
 def test_messages_endpoint_shows_inbound_text_without_user_id(channel):
     """The message list must carry the text and never the sender id."""
     channel.bridge.bridge.reply_for(
@@ -566,6 +586,7 @@ def test_config_defaults_are_loopback(monkeypatch):
         "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES",
         "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS",
         "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR",
+        "TOPSAILAI_WEIXIN_IM_WEB_SHOW_META",
         "TOPSAILAI_WEIXIN_LEDGER_OBJECT",
         "TOPSAILAI_WEIXIN_MEDIA_DIR",
         "TOPSAILAI_WEIXIN_STATE_DIR",
@@ -582,6 +603,44 @@ def test_config_defaults_are_loopback(monkeypatch):
     assert resolved.operator_user == "user-a"
     assert resolved.allowed_hosts == im_web_config.DEFAULT_ALLOWED_HOSTS
     assert resolved.upload_dir.endswith(os.path.join("media", "im-web-uploads"))
+    assert resolved.show_meta is False
+
+
+def test_config_show_meta_is_off_by_default(monkeypatch):
+    """The metadata line is hidden unless the operator turns it on."""
+    monkeypatch.delenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", raising=False)
+
+    assert im_web_config.load_config().show_meta is False
+
+
+def test_config_show_meta_is_on_when_the_flag_is_set(monkeypatch):
+    """A truthy flag turns the metadata line on."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", "1")
+
+    assert im_web_config.load_config().show_meta is True
+
+
+def test_config_show_meta_accepts_the_other_true_spellings(monkeypatch):
+    """The flag reads the same spellings the listener's boolean flags use."""
+    for value in ("true", "yes", "on", "TRUE"):
+        monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", value)
+
+        assert im_web_config.load_config().show_meta is True
+
+
+def test_config_show_meta_is_off_for_every_false_spelling(monkeypatch):
+    """An explicit false spelling keeps the metadata line hidden."""
+    for value in ("0", "false", "no", "off", "FALSE"):
+        monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", value)
+
+        assert im_web_config.load_config().show_meta is False
+
+
+def test_config_show_meta_falls_back_on_an_empty_value(monkeypatch):
+    """An empty value means unset, so the default decides."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", "   ")
+
+    assert im_web_config.load_config().show_meta is False
 
 
 def test_config_upload_dir_follows_the_media_dir(monkeypatch, tmp_path):

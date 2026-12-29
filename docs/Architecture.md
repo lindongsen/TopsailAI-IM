@@ -418,7 +418,10 @@ reader selects the row id (`plugin_weixin/weixin_direct_store.py:283`), so a
 socket read and a durable read of the same message agree on its identity. Each
 message's meta line shows that id first, then source, destination, kind,
 direction, delivery, and time
-(`endpoints/im_web/im_web_page_script.py:248`).
+(`endpoints/im_web/im_web_page_script.py:248`). The provenance labels are
+gated by `SHOW_META`, which the server injects from
+`TOPSAILAI_WEIXIN_IM_WEB_SHOW_META` and which is off by default, so the
+default page keeps only the time and the quote action.
 
 It has **no cache of its own**: it never imports the message store, never reads
 the listener's state files, and never owns the bot token. One recorded
