@@ -395,7 +395,7 @@ It uses four existing bridge actions and adds none: `status`
 (`endpoints/im_web/im_web_bridge.py:220`).
 
 The page polls `api/messages` every 2 s
-(`endpoints/im_web/im_web_page_script.py:716`), which reads the listener's
+(`endpoints/im_web/im_web_page_script.py:448`), which reads the listener's
 recent view through `recent` with `include_outbound`, `include_meta`, and
 `persisted` (`endpoints/im_web/im_web_bridge.py:147`). The in-memory buffer is
 the listener's own bounded deque of 200 messages per direction
@@ -403,22 +403,22 @@ the listener's own bounded deque of 200 messages per direction
 (`listener/bridge_server.py:1103`), which is also the channel's default
 (`endpoints/im_web/im_web_config.py:33`). The page keeps a cursor: `refresh`
 asks for messages after the newest id it holds
-(`endpoints/im_web/im_web_page_script.py:503`) and `loadOlder` asks for messages
-before the oldest (`endpoints/im_web/im_web_page_script.py:522`), both through
+(`endpoints/im_web/im_web_page_script.py:235`) and `loadOlder` asks for messages
+before the oldest (`endpoints/im_web/im_web_page_script.py:254`), both through
 the `after_id` / `before_id` parameters of `recent`
 (`listener/bridge_server.py:1126`). A session filter box narrows the view
 through the same action's `session_id` parameter
-(`endpoints/im_web/im_web_page_script.py:36`).
+(`endpoints/im_web/im_web_page_script.py:40`).
 
 Both reads land in one list through `mergeMessages`
-(`endpoints/im_web/im_web_page_script.py:374`), which drops a message already
+(`endpoints/im_web/im_web_page_script.py:106`), which drops a message already
 held by id and, when a read carries no id, by a content key of timestamp,
-source, and text (`endpoints/im_web/im_web_page_script.py:370`). The durable
+source, and text (`endpoints/im_web/im_web_page_script.py:102`). The durable
 reader selects the row id (`plugin_weixin/weixin_direct_store.py:283`), so a
 socket read and a durable read of the same message agree on its identity. Each
 message's meta line shows that id first, then source, destination, kind,
 direction, delivery, and time
-(`endpoints/im_web/im_web_page_script.py:460`).
+(`endpoints/im_web/im_web_page_script.py:192`).
 
 It has **no cache of its own**: it never imports the message store, never reads
 the listener's state files, and never owns the bot token. One recorded
@@ -441,9 +441,9 @@ sent by the bridge's `send_media`, and is deleted once the bridge answers.
 
 The page also carries a quote action: choosing a message prefixes the sent text
 with a `[Quoted message] ... [End quote]` block
-(`endpoints/im_web/im_web_page_script.py:589`), and an incoming text in that
+(`endpoints/im_web/im_web_page_script.py:321`), and an incoming text in that
 shape is rendered with the quoted part collapsed
-(`endpoints/im_web/im_web_page_script.py:405`).
+(`endpoints/im_web/im_web_page_script.py:137`).
 
 A sidebar browses one configured `topsailai-data` ledger object through
 `GET /api/ledger/tree` and `GET /api/ledger/file`
@@ -457,7 +457,8 @@ files, and caps one file at 256 KiB
 
 The page markup, script, and style are three modules:
 `endpoints/im_web/im_web_page.py` (`render_page` at `:52`),
-`endpoints/im_web/im_web_page_script.py`, and
+`endpoints/im_web/im_web_page_script.py` (with the pure Markdown parser in
+`endpoints/im_web/im_web_page_parser.py`), and
 `endpoints/im_web/im_web_page_style.py`.
 
 ### The cluster state watcher
@@ -654,7 +655,7 @@ target record (`listener/weixin_listener.py:570`).
 | `_send_text` | `WeixinAdapter.send_text` | in-process | `listener/weixin_listener.py:1467` |
 | `_send_text` | `ImBridge.record` | in-process | `listener/weixin_listener.py:1698` |
 | `ImBridge.record` | `MessageStore.record_id` | in-process | `im_bridge/im_bridge.py:259` |
-| im_web page | `ImWebChannel` | HTTP, loopback | `endpoints/im_web/im_web_page_script.py:505` |
+| im_web page | `ImWebChannel` | HTTP, loopback | `endpoints/im_web/im_web_page_script.py:237` |
 | `ImWebChannel` | `BridgeServer` | Unix socket, JSON line | `endpoints/im_web/im_web_bridge.py:65` |
 | `ImWebChannel` | `LedgerReader` | `topsailai-data` CLI | `endpoints/im_web/im_web_ledger.py:75` |
 | scheduler CLI | `BridgeServer` | Unix socket, JSON line | `endpoints/scheduler/weixin_inject.py:223` |

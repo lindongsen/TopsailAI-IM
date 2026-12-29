@@ -123,6 +123,7 @@ PAYLOAD_IM_WEB := \
 	endpoints/im_web/im_web_media.py \
 	endpoints/im_web/im_web_ledger.py \
 	endpoints/im_web/im_web_page.py \
+	endpoints/im_web/im_web_page_parser.py \
 	endpoints/im_web/im_web_page_script.py \
 	endpoints/im_web/im_web_page_style.py \
 	endpoints/im_web/im_web_server.py
@@ -364,7 +365,7 @@ verify-im-web-package: deb-im-web
 		root = sys.argv[1]; \
 		sys.path.insert(0, root + '/endpoints/im_web'); \
 		sys.path.insert(0, root + '/plugin_weixin'); \
-		import im_web_config, im_web_bridge, im_web_ledger, im_web_page, im_web_page_script, im_web_page_style, im_web_server; \
+		import im_web_config, im_web_bridge, im_web_ledger, im_web_page, im_web_page_parser, im_web_page_script, im_web_page_style, im_web_server; \
 		print('[verify-im-web] ok: the channel imports with the system interpreter')" \
 		"$(TMP_DIR)/verify-im-web$(IM_WEB_INSTALL_DIR)"
 	@TOKEN_FILE="$${TOPSAILAI_WEIXIN_TOKEN_PATH:-$$(readlink -f "$${TOPSAILAI_HOME:-$$HOME/.topsailai}")/gateway/$(PACKAGE)/credentials.json}"; \
