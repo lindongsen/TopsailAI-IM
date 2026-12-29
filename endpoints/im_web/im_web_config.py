@@ -41,6 +41,14 @@ DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "::1")
 # the message body already say who spoke, so the provenance labels are opt-in.
 DEFAULT_SHOW_META = False
 
+# How a message timestamp is rendered. The default is the message's own local
+# time, which is what the page showed before the relative form was introduced;
+# the relative form ("1 min ago") is opt-in.
+TIME_FORMAT_LOCAL = "local"
+TIME_FORMAT_RELATIVE = "relative"
+DEFAULT_TIME_FORMAT = TIME_FORMAT_LOCAL
+TIME_FORMATS = (TIME_FORMAT_LOCAL, TIME_FORMAT_RELATIVE)
+
 # The channel keys, and the legacy spelling each one replaced. The legacy name
 # is read only when the new one is unset or empty, so an operator who already
 # edited the old conffile keeps their value after the rename.
@@ -50,6 +58,7 @@ ENV_MAX_MESSAGES = "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES"
 ENV_ALLOWED_HOSTS = "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS"
 ENV_UPLOAD_DIR = "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR"
 ENV_SHOW_META = "TOPSAILAI_WEIXIN_IM_WEB_SHOW_META"
+ENV_TIME_FORMAT = "TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT"
 ENV_LEDGER_OBJECT = "TOPSAILAI_WEIXIN_LEDGER_OBJECT"
 LEGACY_ENV_HOST = "TOPSAILAI_WEIXIN_WEB_HOST"
 LEGACY_ENV_PORT = "TOPSAILAI_WEIXIN_WEB_PORT"
@@ -83,6 +92,9 @@ class ImWebConfig:
     # destination, kind, direction, delivery, and the compact id). Off by
     # default: the bubble colour already names the source.
     show_meta: bool = DEFAULT_SHOW_META
+    # How a message timestamp is rendered: the message's own local time
+    # (`local`, the default) or the relative form (`relative`, "1 min ago").
+    time_format: str = DEFAULT_TIME_FORMAT
 
 
 def _read_env(name: str, legacy_name: str) -> str:
@@ -276,6 +288,26 @@ def _read_bool(name: str, default: bool) -> bool:
     return True
 
 
+def _read_time_format(name: str, default: str) -> str:
+    """Read how a message timestamp is rendered.
+
+    An unknown or empty value falls back to the default instead of being
+    forwarded to the page, so a typo cannot leave the page with a mode it does
+    not implement.
+
+    Args:
+        name (str): Environment variable name.
+        default (str): Value used when unset or invalid.
+
+    Returns:
+        str: One of `TIME_FORMATS`.
+    """
+    raw = os.environ.get(name, "").strip().lower()
+    if raw in TIME_FORMATS:
+        return raw
+    return default
+
+
 def load_config() -> ImWebConfig:
     """Build the im_web channel configuration from the environment.
 
@@ -307,4 +339,5 @@ def load_config() -> ImWebConfig:
         ledger_object=(os.environ.get(ENV_LEDGER_OBJECT) or "").strip(),
         message_store_url=_read_message_store_url(state_dir),
         show_meta=_read_bool(ENV_SHOW_META, DEFAULT_SHOW_META),
+        time_format=_read_time_format(ENV_TIME_FORMAT, DEFAULT_TIME_FORMAT),
     )

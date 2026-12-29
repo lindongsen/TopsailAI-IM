@@ -7,6 +7,9 @@ Purpose: Render the single self-contained page served by im_web.
 
 from __future__ import annotations
 
+import json
+
+from im_web_config import DEFAULT_TIME_FORMAT
 from im_web_page_script import PAGE_SCRIPT
 from im_web_page_style import PAGE_STYLE
 
@@ -51,16 +54,21 @@ PAGE_BODY = r'''<!DOCTYPE html>
 </html>
 '''
 
-
-def render_page(show_meta: bool = False) -> str:
+def render_page(show_meta: bool = False, time_format: str = DEFAULT_TIME_FORMAT) -> str:
     """Return the complete self-contained HTML document.
 
     Args:
         show_meta (bool): Whether the page shows the small message metadata
             line. Off by default, because the bubble colour already names the
             source.
+        time_format (str): How a message timestamp is rendered, one of
+            `TIME_FORMATS`. The default `local` shows the message's own local
+            time; `relative` shows "1 min ago".
     """
-    script = PAGE_SCRIPT.replace("__SHOW_META__", "true" if show_meta else "false")
+    script = (
+        PAGE_SCRIPT.replace("__SHOW_META__", "true" if show_meta else "false")
+        .replace("__TIME_FORMAT__", json.dumps(time_format))
+    )
     return (
         PAGE_BODY.replace("__TITLE__", PAGE_TITLE)
         .replace("</head>", f"<style>{PAGE_STYLE}</style></head>")

@@ -20,6 +20,10 @@ PAGE_SCRIPT = (
   // from TOPSAILAI_WEIXIN_IM_WEB_SHOW_META, and it is off by default: the
   // bubble colour already names the source.
   var SHOW_META = __SHOW_META__;
+  // How a message timestamp is rendered. The server injects this from
+  // TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT: "local" (the default) shows the
+  // message's own local time, "relative" shows "1 min ago".
+  var TIME_FORMAT = __TIME_FORMAT__;
   var messagesBox = document.getElementById("messages");
   var stateBox = document.getElementById("state");
   var noticeBox = document.getElementById("notice");
@@ -239,23 +243,28 @@ PAGE_SCRIPT = (
     return fragment;
   }
 
-  // A timestamp is shown in the reader's own locale, but with a relative form
-  // for the recent past so a chat reads naturally, and a date separator is
-  // inserted when the calendar day changes.
+  // A timestamp is rendered in one of two modes, chosen by the server from
+  // TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT. "local" (the default) shows the
+  // message's own local time, which is what the page showed before the relative
+  // form was introduced. "relative" shows a relative form for the recent past so
+  // a chat reads naturally, and falls back to the local form for older messages.
+  // A date separator is inserted when the calendar day changes either way.
   function formatTime(ms) {
     if (!ms) { return ""; }
     var date = new Date(ms);
     if (isNaN(date.getTime())) { return ""; }
-    var now = Date.now();
-    var delta = now - ms;
-    if (delta >= 0 && delta < 60000) { return "just now"; }
-    if (delta >= 0 && delta < 3600000) {
-      return Math.floor(delta / 60000) + " min ago";
+    if (TIME_FORMAT === "relative") {
+      var now = Date.now();
+      var delta = now - ms;
+      if (delta >= 0 && delta < 60000) { return "just now"; }
+      if (delta >= 0 && delta < 3600000) {
+        return Math.floor(delta / 60000) + " min ago";
+      }
+      if (delta >= 0 && delta < 86400000) {
+        return Math.floor(delta / 3600000) + " h ago";
+      }
     }
-    if (delta >= 0 && delta < 86400000) {
-      return Math.floor(delta / 3600000) + " h ago";
-    }
-    var sameYear = date.getFullYear() === new Date(now).getFullYear();
+    var sameYear = date.getFullYear() === new Date().getFullYear();
     var month = String(date.getMonth() + 1).padStart(2, "0");
     var day = String(date.getDate()).padStart(2, "0");
     var hours = String(date.getHours()).padStart(2, "0");
@@ -821,6 +830,7 @@ PAGE_SCRIPT = (
   __imweb.setState = setState;
   __imweb.refresh = refresh;
   __imweb.render = render;
+  __imweb.formatTime = formatTime;
   __imweb.messageRows = function () {
     return Array.prototype.filter.call(messagesBox.children, function (row) {
       return (" " + row.className + " ").indexOf(" message ") >= 0;

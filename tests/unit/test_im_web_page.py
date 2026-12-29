@@ -82,16 +82,17 @@ def _parse(text: str):
     return json.loads(_run_node(script))
 
 
-def _page_script(show_meta: bool = False) -> str:
+def _page_script(show_meta: bool = False, time_format: str = "local") -> str:
     """Return the whole page script, including the renderer and event wiring.
 
     Args:
         show_meta (bool): Whether the page is rendered with the metadata line.
+        time_format (str): How a message timestamp is rendered.
 
     Returns:
         str: The JavaScript between the script tags.
     """
-    document = im_web_page.render_page(show_meta=show_meta)
+    document = im_web_page.render_page(show_meta=show_meta, time_format=time_format)
     start = document.index("<script>") + len("<script>")
     end = document.index("</script>")
     return document[start:end]
@@ -596,3 +597,71 @@ def test_bubble_is_wide_enough_for_the_meta_row_to_stay_on_one_line():
 
     assert ".message {\n    max-width: min(100%, 52rem);" in document
     assert "width: 0;\n    min-width: 100%;" not in document
+def test_time_format_defaults_to_local():
+    """The page script carries the local time mode unless configured otherwise."""
+    document = im_web_page.render_page()
+
+    assert 'var TIME_FORMAT = "local";' in document
+
+
+def test_time_format_relative_is_injected_when_configured():
+    """A channel configured with the relative mode injects it into the page."""
+    document = im_web_page.render_page(time_format="relative")
+
+    assert 'var TIME_FORMAT = "relative";' in document
+
+
+def test_local_mode_renders_the_message_local_time():
+    """In local mode a recent message shows its own clock time, not "min ago"."""
+    result = json.loads(
+        _run_node(
+            _DOM_HARNESS
+            + "\n"
+            + _page_script(time_format="local")
+            + "\n"
+            + """
+(async function () {
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var now = Date.now();
+  var item = messageRows()[0];
+  var meta = item.children.filter(function (child) { return child.className === "meta"; });
+  var time = meta.length ? meta[0].children.filter(function (c) { return c.className === "time"; }) : [];
+  process.stdout.write(JSON.stringify({
+    timeText: time.length ? time[0].textContent : "",
+    local: __imweb.formatTime(now)
+  }));
+})();
+"""
+        )
+    )
+
+    # The message timestamp is 1 ms, so local mode shows the 1970 date, never
+    # a relative form; formatTime(now) is today's clock time.
+    assert "ago" not in result["timeText"]
+    assert "1970" in result["timeText"]
+    assert "ago" not in result["local"]
+
+
+def test_relative_mode_renders_a_relative_form():
+    """In relative mode a recent message shows "min ago", not its clock time."""
+    result = json.loads(
+        _run_node(
+            _DOM_HARNESS
+            + "\n"
+            + _page_script(time_format="relative")
+            + "\n"
+            + """
+(async function () {
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var now = Date.now();
+  process.stdout.write(JSON.stringify({
+    recent: __imweb.formatTime(now),
+    minute: __imweb.formatTime(now - 5 * 60000)
+  }));
+})();
+"""
+        )
+    )
+
+    assert result["recent"] == "just now"
+    assert result["minute"] == "5 min ago"

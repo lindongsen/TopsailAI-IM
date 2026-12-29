@@ -293,6 +293,26 @@ def test_page_shows_the_metadata_line_when_the_option_is_enabled(tmp_path):
     assert "var SHOW_META = true;" in body
 
 
+def test_page_defaults_to_the_local_time_format(channel):
+    """The served page carries the local time mode unless configured otherwise."""
+    status, body = channel.get("/")
+
+    assert status == 200
+    assert 'var TIME_FORMAT = "local";' in body
+
+
+def test_page_uses_the_relative_time_format_when_configured(tmp_path):
+    """A channel configured with the relative mode serves the page with it on."""
+    instance = Channel(tmp_path, time_format="relative")
+    try:
+        status, body = instance.get("/")
+    finally:
+        instance.close()
+
+    assert status == 200
+    assert 'var TIME_FORMAT = "relative";' in body
+
+
 def test_messages_endpoint_shows_inbound_text_without_user_id(channel):
     """The message list must carry the text and never the sender id."""
     channel.bridge.bridge.reply_for(
@@ -677,6 +697,41 @@ def test_config_show_meta_accepts_the_other_true_spellings(monkeypatch):
         monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", value)
 
         assert im_web_config.load_config().show_meta is True
+
+
+def test_config_time_format_defaults_to_local(monkeypatch):
+    """The timestamp shows the message's own local time unless configured."""
+    monkeypatch.delenv("TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT", raising=False)
+
+    assert im_web_config.load_config().time_format == "local"
+
+
+def test_config_time_format_accepts_relative(monkeypatch):
+    """The relative mode is selected by its exact spelling."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT", "relative")
+
+    assert im_web_config.load_config().time_format == "relative"
+
+
+def test_config_time_format_is_case_insensitive(monkeypatch):
+    """The mode reads regardless of the operator's capitalisation."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT", "RELATIVE")
+
+    assert im_web_config.load_config().time_format == "relative"
+
+
+def test_config_time_format_falls_back_on_an_unknown_value(monkeypatch):
+    """An unknown mode falls back to local instead of reaching the page."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT", "epoch")
+
+    assert im_web_config.load_config().time_format == "local"
+
+
+def test_config_time_format_falls_back_on_an_empty_value(monkeypatch):
+    """An empty value means unset, so the default decides."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT", "   ")
+
+    assert im_web_config.load_config().time_format == "local"
 
 
 def test_config_show_meta_is_off_for_every_false_spelling(monkeypatch):
