@@ -425,9 +425,39 @@ def test_enter_sends_and_shift_enter_keeps_a_newline():
 
 
 def test_page_shows_a_short_id_when_the_message_has_one():
-    """The page renders the persisted id as a compact bilingual label."""
+    """The page renders the persisted id as a compact label at the meta start."""
     document = im_web_page.render_page()
 
-    assert 'appendLabel("id / 编号", "#" + message.id, "label-id")' in document
+    assert 'appendLabel("", "#" + message.id, "label-id")' in document
     assert "if (message.id)" in document
     assert ".message .label-id { color: inherit;" in document
+    assert "id / 编号" not in document
+
+
+def test_the_id_label_is_the_first_meta_label():
+    """The id chip leads the meta line, ahead of source and the other labels."""
+    result = json.loads(
+        _run_node(
+            _DOM_HARNESS
+            + "\n"
+            + _page_script()
+            + "\n"
+            + """
+(async function () {
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var meta = elements.messages.children[0].children.filter(function (child) {
+    return child.className === "meta";
+  })[0];
+  process.stdout.write(JSON.stringify({
+    classes: meta.children.map(function (child) { return child.className; }),
+    texts: meta.children.map(function (child) { return child.textContent; })
+  }));
+})();
+"""
+        )
+    )
+
+    assert result["classes"][0] == "label label-id"
+    assert result["texts"][0] == "#1"
+    assert result["classes"][1] == "label label-source"
+    assert result["texts"][1] == "source: user_wechat"

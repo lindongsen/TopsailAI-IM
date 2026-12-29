@@ -435,13 +435,13 @@ PAGE_SCRIPT = r'''
       function appendLabel(name, value, className) {
         var label = document.createElement("span");
         label.className = "label " + className;
-        label.textContent = name + ": " + (value || "unknown");
+        label.textContent = (name ? name + ": " : "") + (value || "unknown");
         meta.appendChild(label);
       }
+      if (message.id) { appendLabel("", "#" + message.id, "label-id"); }
       appendLabel("source", message.source, "label-source");
       appendLabel("destination", message.destination, "label-destination");
       appendLabel("kind", message.kind, "label-kind");
-      if (message.id) { appendLabel("id / 编号", "#" + message.id, "label-id"); }
       if (message.direction) { appendLabel("direction", message.direction, "label-secondary"); }
       if (message.delivery) { appendLabel("delivery", message.delivery, "label-secondary"); }
       var time = document.createElement("span");
