@@ -93,7 +93,8 @@ var elements = {};
   "messages", "state", "notice", "send-form", "text", "file", "attachments",
   "quote-preview", "quote-text", "quote-clear", "ledger-tree", "ledger-document",
   "ledger-refresh", "ledger-filter", "ledger-modal", "ledger-modal-title",
-  "ledger-modal-close", "scroll-hint", "session-filter", "session-clear"
+  "ledger-modal-close", "scroll-hint", "session-filter", "session-clear",
+  "ledger-panel", "ledger-toggle", "ledger-close"
 ].forEach(function (id) {
   elements[id] = makeElement("div");
 });

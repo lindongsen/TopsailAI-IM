@@ -25,6 +25,9 @@ PAGE_SCRIPT = (
   var ledgerTree = document.getElementById("ledger-tree");
   var ledgerRefresh = document.getElementById("ledger-refresh");
   var ledgerFilter = document.getElementById("ledger-filter");
+  var ledgerPanel = document.getElementById("ledger-panel");
+  var ledgerToggle = document.getElementById("ledger-toggle");
+  var ledgerClose = document.getElementById("ledger-close");
   var ledgerModal = document.getElementById("ledger-modal");
   var ledgerModalTitle = document.getElementById("ledger-modal-title");
   var ledgerModalClose = document.getElementById("ledger-modal-close");
@@ -544,6 +547,17 @@ PAGE_SCRIPT = (
   if (ledgerFilter) {
     ledgerFilter.addEventListener("input", applyLedgerFilter);
   }
+  function setLedgerOpen(open) {
+    if (!ledgerPanel) { return; }
+    ledgerPanel.className = open ? "open" : "";
+    if (ledgerToggle) { ledgerToggle.hidden = open; }
+  }
+  if (ledgerToggle) {
+    ledgerToggle.addEventListener("click", function () { setLedgerOpen(true); });
+  }
+  if (ledgerClose) {
+    ledgerClose.addEventListener("click", function () { setLedgerOpen(false); });
+  }
   if (ledgerRefresh) {
     ledgerRefresh.addEventListener("click", function () {
       loadLedgerFolder(".", ledgerTree);
@@ -558,7 +572,9 @@ PAGE_SCRIPT = (
     });
   }
   document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && ledgerModal && !ledgerModal.hidden) { closeLedgerModal(); }
+    if (event.key !== "Escape") { return; }
+    if (ledgerModal && !ledgerModal.hidden) { closeLedgerModal(); return; }
+    if (ledgerPanel && ledgerPanel.className === "open") { setLedgerOpen(false); }
   });
   refresh(true);
   loadLedgerFolder(".", ledgerTree);

@@ -527,3 +527,41 @@ def test_opening_a_ledger_file_moves_focus_into_the_modal():
 
     assert result["modalHidden"] is False
     assert result["focused"] is True
+
+
+def test_ledger_toggle_opens_the_panel_on_a_phone_and_escape_closes_it():
+    """The header toggle opens the ledger panel and Escape closes it again."""
+    result = probe(
+        """
+  elements["ledger-modal"].hidden = true;
+  elements["ledger-toggle"].dispatch("click");
+  var opened = elements["ledger-panel"].className;
+  var toggleHidden = elements["ledger-toggle"].hidden;
+  document.dispatch("keydown", { key: "Escape" });
+  process.stdout.write(JSON.stringify({
+    opened: opened, toggleHidden: toggleHidden,
+    closed: elements["ledger-panel"].className
+  }));
+"""
+    )
+
+    assert result["opened"] == "open"
+    assert result["toggleHidden"] is True
+    assert result["closed"] == ""
+
+
+def test_ledger_close_button_hides_the_panel_again():
+    """The panel's own close button returns to the chat view."""
+    result = probe(
+        """
+  elements["ledger-toggle"].dispatch("click");
+  elements["ledger-close"].dispatch("click");
+  process.stdout.write(JSON.stringify({
+    className: elements["ledger-panel"].className,
+    toggleHidden: elements["ledger-toggle"].hidden
+  }));
+"""
+    )
+
+    assert result["className"] == ""
+    assert result["toggleHidden"] is False

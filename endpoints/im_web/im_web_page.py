@@ -20,7 +20,7 @@ PAGE_BODY = r'''<!DOCTYPE html>
 <title>__TITLE__</title>
 </head>
 <body>
-<header><h1>__TITLE__</h1><span id="state">connecting…</span><label class="session-filter">Session <input id="session-filter" type="text" placeholder="all sessions"></label><button type="button" id="session-clear" hidden aria-label="Clear session filter">×</button></header>
+<header><h1>__TITLE__</h1><span id="state">connecting…</span><label class="session-filter">Session <input id="session-filter" type="text" placeholder="all sessions"></label><button type="button" id="session-clear" hidden aria-label="Clear session filter">×</button><button type="button" id="ledger-toggle" aria-label="Show task ledger">Ledger</button></header>
 <main>
   <section id="chat-panel">
     <div class="messages-wrap">
@@ -36,7 +36,7 @@ PAGE_BODY = r'''<!DOCTYPE html>
     <div id="notice"></div>
   </section>
   <aside id="ledger-panel">
-    <div class="ledger-head"><h2>Task ledger</h2><button type="button" id="ledger-refresh">Refresh</button></div>
+    <div class="ledger-head"><h2>Task ledger</h2><button type="button" id="ledger-refresh">Refresh</button><button type="button" id="ledger-close" aria-label="Close task ledger">×</button></div>
     <input id="ledger-filter" type="search" placeholder="Filter ledger" aria-label="Filter ledger entries">
     <div id="ledger-tree"></div>
   </aside>

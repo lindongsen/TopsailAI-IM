@@ -383,9 +383,38 @@ PAGE_STYLE = '''
     opacity: 0.75;
     margin-bottom: 0.4rem;
   }
+  #ledger-toggle, #ledger-close { display: none; }
+  #ledger-toggle {
+    border: 1px solid var(--border);
+    border-radius: var(--control-radius);
+    background: var(--surface-2);
+    font-size: 0.8rem;
+    padding: 0.3rem 0.7rem;
+  }
+  #ledger-toggle:hover { border-color: var(--accent); color: var(--accent); }
+  #ledger-toggle[hidden] { display: none; }
+  #ledger-close {
+    border: 0;
+    background: transparent;
+    padding: 0.1rem 0.35rem;
+    font-size: 0.9rem;
+    border-radius: var(--pill-radius);
+    color: var(--muted);
+  }
+  #ledger-close:hover { background: var(--surface-2); color: var(--text); }
   @media (max-width: 800px) {
     main { grid-template-columns: 1fr; }
+    #ledger-toggle { display: inline-block; }
     #ledger-panel { display: none; }
+    #ledger-panel.open {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      border-left: 0;
+      overflow: auto;
+    }
+    #ledger-panel.open #ledger-close { display: inline-block; }
     .message { max-width: min(100%, 88%); }
   }
 '''
