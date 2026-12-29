@@ -154,17 +154,18 @@ def _config(tmp_path, **overrides):
 class Channel:
     """A running im_web channel plus its fake bridge."""
 
-    def __init__(self, tmp_path, **overrides) -> None:
+    def __init__(self, tmp_path, log_sink=None, **overrides) -> None:
         """Start the bridge and the HTTP server.
 
         Args:
             tmp_path: The pytest temporary directory.
+            log_sink: Optional sink exposing `write(text)`.
             **overrides: Config fields to replace.
         """
         self.config = _config(tmp_path, **overrides)
         self.bridge = BridgeThread(self.config.bridge_socket)
         self.bridge.start()
-        self.server = im_web_server.build_server(self.config)
+        self.server = im_web_server.build_server(self.config, log_sink=log_sink)
         self.port = self.server.server_address[1]
         self._thread = threading.Thread(
             target=self.server.serve_forever, daemon=True
@@ -706,6 +707,56 @@ def test_a_bridge_refusal_is_reported_and_the_upload_is_deleted(channel):
     sent = channel.bridge.bridge.requests[0]
     assert not os.path.exists(sent["media_path"])
 
+
+
+class _RecordingLog:
+    """Record channel log lines in memory."""
+
+    def __init__(self) -> None:
+        self.lines = []
+
+    def write(self, message: str) -> None:
+        """Record one line."""
+        self.lines.append(message)
+
+
+def test_a_refused_upload_writes_one_log_line(tmp_path):
+    """A refused upload must leave a diagnosable line in the channel log."""
+    log = _RecordingLog()
+    channel = Channel(tmp_path, log_sink=log, operator_user="")
+    try:
+        status, body = channel.post(
+            "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+        )
+    finally:
+        channel.close()
+
+    assert status == 400
+    refused = [line for line in log.lines if "media upload refused" in line]
+    assert len(refused) == 1
+    assert refused[0].startswith("im_web: media upload refused: name=shot.png")
+
+
+def test_a_bridge_refusal_writes_one_log_line(tmp_path):
+    """A bridge refusal must leave a diagnosable line in the channel log."""
+    log = _RecordingLog()
+    channel = Channel(tmp_path, log_sink=log)
+    channel.bridge.bridge.reply_for(
+        "send_media", {"ok": False, "error": "media path is outside the approved directories"}
+    )
+    try:
+        status, body = channel.post(
+            "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+        )
+    finally:
+        channel.close()
+
+    assert status == 400
+    failed = [line for line in log.lines if "media send failed" in line]
+    assert failed == [
+        "im_web: media send failed: kind=image "
+        "error=media path is outside the approved directories"
+    ]
 
 def test_upload_requires_the_octet_stream_content_type(channel):
     """A form post cannot reach the upload endpoint."""

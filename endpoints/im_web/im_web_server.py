@@ -100,8 +100,18 @@ class ImWebChannel:
             log_sink: Optional sink exposing `write(text)`.
         """
         self._config = config
+        self._log = log_sink
         self._uploads = im_web_media.UploadStore(config.upload_dir, log=log_sink)
         self._ledger = im_web_ledger.LedgerReader(config.ledger_object)
+
+    def _write_log(self, text: str) -> None:
+        """Write one line to the log sink when one is configured.
+
+        Args:
+            text (str): The line to record.
+        """
+        if self._log is not None:
+            self._log.write("im_web: " + text)
 
     def messages(self, after_id=None, before_id=None):
         """Read the newest messages in both directions and the login state.
@@ -263,21 +273,28 @@ class ImWebChannel:
         """
         refusal = self.media_refusal(name, length)
         if refusal:
+            self._write_log(f"media upload refused: name={name} reason={refusal}")
             return {"ok": False, "error": refusal}
         kind = im_web_media.kind_for(name)
         try:
             path = self._uploads.save(name, stream, length)
         except (OSError, ValueError) as error:
+            self._write_log(f"media upload could not be stored: {error}")
             return {"ok": False, "error": f"upload could not be stored: {error}"}
         try:
             reply = im_web_bridge.send_media(
                 self._config, self._config.operator_user, path, kind
             )
         except im_web_bridge.BridgeError as error:
+            self._write_log(f"media send failed: kind={kind} error={error}")
             return {"ok": False, "error": str(error)}
         finally:
             self._uploads.remove(path)
         if not reply.get("ok"):
+            self._write_log(
+                f"media send failed: kind={kind} "
+                f"error={reply.get('error') or 'the bridge refused the media send'}"
+            )
             return {
                 "ok": False,
                 "error": reply.get("error") or "the bridge refused the media send",
@@ -477,6 +494,9 @@ class ImWebHandler(BaseHTTPRequestHandler):
         if refusal:
             # The body is deliberately not read: a refused upload must not be
             # written anywhere, and the connection closes with the reply.
+            self.channel._write_log(
+                f"media upload refused: name={name} reason={refusal}"
+            )
             self.close_connection = True
             self._send_json(400, {"ok": False, "error": refusal})
             return
@@ -527,6 +547,19 @@ def build_server(config: ImWebConfig, log_sink=None) -> ThreadingHTTPServer:
     return server
 
 
+class StderrLog:
+    """Write channel log lines to stderr, which the unit sends to journald."""
+
+    def write(self, message: str) -> None:
+        """Write one line to stderr and flush it.
+
+        Args:
+            message (str): The line to record.
+        """
+        sys.stderr.write(f"[weixin-im-web] {message}\n")
+        sys.stderr.flush()
+
+
 def main() -> int:
     """Run the im_web channel until it is stopped.
 
@@ -534,7 +567,7 @@ def main() -> int:
         int: Process exit code.
     """
     config = load_config()
-    server = build_server(config)
+    server = build_server(config, log_sink=StderrLog())
     host, port = server.server_address[:2]
     sys.stderr.write(f"[weixin-im-web] listening on http://{host}:{port}\n")
     sys.stderr.flush()

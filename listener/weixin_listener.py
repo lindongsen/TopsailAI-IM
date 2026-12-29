@@ -1269,10 +1269,14 @@ class Listener:
             await self._send_media_item(
                 user_id, context_token, media_path, kind, fallback_as_file
             )
-        except Exception:
+        except Exception as error:
             self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
             self._record_outbound(
                 user_id, f"[{kind} message]", kind, DELIVERY_FAILED
+            )
+            self._log.write(
+                f"media send failed: kind={kind} "
+                f"error={type(error).__name__}: {error}"
             )
             raise
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
