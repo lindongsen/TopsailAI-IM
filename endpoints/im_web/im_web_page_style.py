@@ -23,8 +23,10 @@ PAGE_STYLE = '''
   }
   header h1 { font-size: 1rem; margin: 0; }
   #state { font-size: 0.8rem; opacity: 0.7; }
-  .session-filter { margin-left: auto; font-size: 0.8rem; opacity: 0.8; }
-  .session-filter input { font-size: 0.8rem; padding: 0.15rem 0.35rem; }
+  .session-filter { margin-left: auto; font-size: 0.8rem; opacity: 0.8; display: flex; align-items: center; gap: 0.25rem; min-width: 0; }
+  .session-filter input { font-size: 0.8rem; padding: 0.15rem 0.35rem; width: 8rem; max-width: 100%; min-width: 0; }
+  #session-clear { border: 0; background: transparent; padding: 0.1rem 0.3rem; font-size: 0.9rem; cursor: pointer; }
+  #session-clear[hidden] { display: none; }
   #messages {
     flex: 1;
     overflow-y: auto;

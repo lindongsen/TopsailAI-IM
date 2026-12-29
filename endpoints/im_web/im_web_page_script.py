@@ -34,11 +34,15 @@ PAGE_SCRIPT = (
   var lastKey = "";
   var hintBox = document.getElementById("scroll-hint");
   var sessionFilter = document.getElementById("session-filter");
+  var sessionClear = document.getElementById("session-clear");
   // The session filter is a plain text box: an empty value shows every
   // session, and a non-empty value narrows the list to that one session.
   function sessionQuery() {
     var value = sessionFilter && sessionFilter.value ? sessionFilter.value.trim() : "";
     return value ? "session_id=" + encodeURIComponent(value) : "";
+  }
+  function sessionActive() {
+    return !!sessionQuery();
   }
   function queryString(parts) {
     var kept = parts.filter(function (part) { return !!part; });
@@ -224,7 +228,9 @@ PAGE_SCRIPT = (
     if (!current.length) {
       var empty = document.createElement("p");
       empty.className = "empty";
-      empty.textContent = "No messages yet.";
+      empty.textContent = sessionActive()
+        ? "No message matches this session."
+        : "No messages yet.";
       messagesBox.appendChild(empty);
       return;
     }
@@ -472,12 +478,29 @@ PAGE_SCRIPT = (
   } catch (ignored) {}
   // Changing the session filter starts a fresh list: the cursor belongs to the
   // previous selection, so it is dropped and the first read has no after_id.
+  function applySessionFilter() {
+    if (sessionClear) { sessionClear.hidden = !sessionActive(); }
+    messages = [];
+    lastKey = "";
+    messagesBox.textContent = "";
+    refresh(true);
+  }
   if (sessionFilter) {
-    sessionFilter.addEventListener("change", function () {
-      messages = [];
-      lastKey = "";
-      messagesBox.textContent = "";
-      refresh(true);
+    sessionFilter.addEventListener("change", applySessionFilter);
+    sessionFilter.addEventListener("input", function () {
+      if (sessionClear) { sessionClear.hidden = !sessionActive(); }
+    });
+    sessionFilter.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" || event.isComposing) { return; }
+      event.preventDefault();
+      applySessionFilter();
+    });
+  }
+  if (sessionClear) {
+    sessionClear.addEventListener("click", function () {
+      sessionFilter.value = "";
+      applySessionFilter();
+      if (sessionFilter.focus) { sessionFilter.focus(); }
     });
   }
   if (ledgerRefresh) {

@@ -102,7 +102,7 @@ var elements = {};
   "messages", "state", "notice", "send-form", "text", "file", "attachments",
   "quote-preview", "quote-text", "quote-clear", "ledger-tree", "ledger-document",
   "ledger-refresh", "ledger-modal", "ledger-modal-title", "ledger-modal-close",
-  "scroll-hint", "session-filter"
+  "scroll-hint", "session-filter", "session-clear"
 ].forEach(function (id) {
   elements[id] = makeElement("div");
 });
@@ -547,3 +547,69 @@ def test_a_durable_read_without_ids_does_not_duplicate_the_messages_already_show
     assert result["before"] == 5
     assert result["after"] == 5
     assert result["state"] == "listener down — showing stored history"
+
+
+def test_session_filter_applies_on_enter_without_a_blur():
+    """Pressing Enter in the session box narrows the list immediately."""
+    result = _probe(
+        """
+  elements["session-filter"].value = "u-user-a-1234";
+  elements["session-filter"].dispatch("keydown", {
+    key: "Enter", isComposing: false, preventDefault: function () {}
+  });
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({ urls: fetchUrls }));
+"""
+    )
+
+    assert "api/messages?session_id=u-user-a-1234" in result["urls"]
+
+
+def test_session_clear_button_empties_the_filter_and_reloads_every_session():
+    """The clear control restores the unfiltered list and hides itself."""
+    result = _probe(
+        """
+  elements["session-filter"].value = "u-user-a-1234";
+  elements["session-filter"].dispatch("change");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var shown = elements["session-clear"].hidden;
+  elements["session-clear"].dispatch("click");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({
+    shown: shown,
+    hidden: elements["session-clear"].hidden,
+    value: elements["session-filter"].value,
+    urls: fetchUrls
+  }));
+"""
+    )
+
+    assert result["shown"] is False
+    assert result["hidden"] is True
+    assert result["value"] == ""
+    assert result["urls"][-1] == "api/messages"
+
+
+def test_a_filter_that_matches_nothing_says_so():
+    """An empty list under a session filter is not reported as 'no messages yet'."""
+    result = _probe(
+        """
+  global.fetch = function () {
+    return Promise.resolve({ json: function () { return Promise.resolve({
+      ok: true, logged_in: true, messages: []
+    }); } });
+  };
+  elements["session-filter"].value = "u-user-a-1234";
+  elements["session-filter"].dispatch("change");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var filtered = elements["messages"].children[0].textContent;
+  elements["session-filter"].value = "";
+  elements["session-filter"].dispatch("change");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var unfiltered = elements["messages"].children[0].textContent;
+  process.stdout.write(JSON.stringify({ filtered: filtered, unfiltered: unfiltered }));
+"""
+    )
+
+    assert result["filtered"] == "No message matches this session."
+    assert result["unfiltered"] == "No messages yet."
