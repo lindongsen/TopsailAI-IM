@@ -114,28 +114,54 @@ class ImWebChannel:
         if self._log is not None:
             self._log.write("im_web: " + text)
 
-    def messages(self, after_id=None, before_id=None, session_id=""):
+    def _effective_limit(self, limit):
+        """Resolve the page's requested read size against the configured ceiling.
+
+        The configured maximum stays the ceiling, so a caller can ask for fewer
+        messages than the page shows by default but never for more. An absent
+        value keeps the configured maximum, which is what every caller that
+        does not page gets.
+
+        Args:
+            limit (int | None): The caller's requested size, or None.
+
+        Returns:
+            int: The bounded number of messages to read.
+        """
+        if limit is None:
+            return self._config.max_messages
+        return max(1, min(int(limit), self._config.max_messages))
+
+    def messages(self, after_id=None, before_id=None, session_id="", limit=None):
         """Read the newest messages in both directions and the login state.
         When the bridge socket is unreachable the listener is not running, so
         the read falls back to the durable message store and reports that the
         listener is down. A store that cannot be read is still an explicit
         error, never an empty success.
 
+        Args:
+            after_id (int | None): Select rows newer than this id.
+            before_id (int | None): Select rows older than this id.
+            session_id (str): Optional session filter.
+            limit (int | None): Requested read size, bounded by the configured
+                maximum; None keeps the configured maximum.
+
         Returns:
             dict: `ok`, `messages`, `logged_in`, `durable`, and `error` when
                 neither the bridge nor the durable store could be read.
         """
+        bounded = self._effective_limit(limit)
         try:
             state = im_web_bridge.status(self._config)
             messages = im_web_bridge.recent(
                 self._config,
-                self._config.max_messages,
+                bounded,
                 after_id=after_id,
                 before_id=before_id,
                 session_id=session_id,
             )
         except im_web_bridge.BridgeError as error:
-            return self._durable_messages(str(error), session_id)
+            return self._durable_messages(str(error), session_id, bounded)
         return {
             "ok": True,
             "logged_in": bool(state.get("logged_in")),
@@ -191,12 +217,14 @@ class ImWebChannel:
         except im_web_ledger.LedgerError as error:
             return {"ok": False, "error": str(error)}
         return {"ok": True, **document}
-    def _durable_messages(self, bridge_error, session_id=""):
+    def _durable_messages(self, bridge_error, session_id="", limit=None):
         """Read the durable store after the bridge socket was unreachable.
 
         Args:
             bridge_error (str): The bridge failure that triggered the fallback.
             session_id (str): Optional session filter forwarded to the store.
+            limit (int | None): Requested read size, bounded by the configured
+                maximum; None keeps the configured maximum.
 
         Returns:
             dict: The durable read result, or the bridge error when the store
@@ -204,7 +232,7 @@ class ImWebChannel:
         """
         try:
             messages = im_web_bridge.durable_recent(
-                self._config, self._config.max_messages, session_id
+                self._config, self._effective_limit(limit), session_id
             )
         except im_web_bridge.BridgeError as error:
             return {
@@ -451,11 +479,20 @@ class ImWebHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self._send_json(400, {"ok": False, "error": "message cursor must be an integer"})
                 return
+            limit_raw = (query.get("limit") or [""])[0]
+            try:
+                limit = int(limit_raw) if limit_raw else None
+            except ValueError:
+                self._send_json(400, {"ok": False, "error": "message limit must be an integer"})
+                return
             session_id = (query.get("session_id") or [""])[0]
             self._send_json(
                 200,
                 self.channel.messages(
-                    after_id=after_id, before_id=before_id, session_id=session_id
+                    after_id=after_id,
+                    before_id=before_id,
+                    session_id=session_id,
+                    limit=limit,
                 ),
             )
             return
