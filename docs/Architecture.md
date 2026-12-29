@@ -78,7 +78,7 @@ It constructs and wires everything else in the process: the context-token store
 (`listener/weixin_listener.py:153`), the shared channel state
 (`listener/weixin_listener.py:159`), the WeChat adapter
 (`listener/weixin_listener.py:172`), the message store
-(`listener/weixin_listener.py:197`), the message bus
+(`listener/weixin_listener.py:200`), the message bus
 (`listener/weixin_listener.py:202`) with its two registered endpoints
 (`listener/weixin_listener.py:204-205`), the bridge socket server with its
 channel policy (`listener/weixin_listener.py:220`, policy at `:230`), the
@@ -395,7 +395,7 @@ It uses four existing bridge actions and adds none: `status`
 (`endpoints/im_web/im_web_bridge.py:220`).
 
 The page polls `api/messages` every 2 s
-(`endpoints/im_web/im_web_page_script.py:565`), which reads the listener's
+(`endpoints/im_web/im_web_page_script.py:587`), which reads the listener's
 recent view through `recent` with `include_outbound`, `include_meta`, and
 `persisted` (`endpoints/im_web/im_web_bridge.py:147`). The in-memory buffer is
 the listener's own bounded deque of 200 messages per direction
@@ -403,22 +403,22 @@ the listener's own bounded deque of 200 messages per direction
 (`listener/bridge_server.py:1103`), which is also the channel's default
 (`endpoints/im_web/im_web_config.py:33`). The page keeps a cursor: `refresh`
 asks for messages after the newest id it holds
-(`endpoints/im_web/im_web_page_script.py:296`) and `loadOlder` asks for messages
-before the oldest (`endpoints/im_web/im_web_page_script.py:315`), both through
+(`endpoints/im_web/im_web_page_script.py:299`) and `loadOlder` asks for messages
+before the oldest (`endpoints/im_web/im_web_page_script.py:318`), both through
 the `after_id` / `before_id` parameters of `recent`
 (`listener/bridge_server.py:1126`). A session filter box narrows the view
 through the same action's `session_id` parameter
-(`endpoints/im_web/im_web_page_script.py:42`).
+(`endpoints/im_web/im_web_page_script.py:45`).
 
 Both reads land in one list through `mergeMessages`
-(`endpoints/im_web/im_web_page_script.py:165`), which drops a message already
+(`endpoints/im_web/im_web_page_script.py:168`), which drops a message already
 held by id and, when a read carries no id, by a content key of timestamp,
-source, and text (`endpoints/im_web/im_web_page_script.py:161`). The durable
+source, and text (`endpoints/im_web/im_web_page_script.py:164`). The durable
 reader selects the row id (`plugin_weixin/weixin_direct_store.py:283`), so a
 socket read and a durable read of the same message agree on its identity. Each
 message's meta line shows that id first, then source, destination, kind,
 direction, delivery, and time
-(`endpoints/im_web/im_web_page_script.py:245`).
+(`endpoints/im_web/im_web_page_script.py:248`).
 
 It has **no cache of its own**: it never imports the message store, never reads
 the listener's state files, and never owns the bot token. One recorded
@@ -441,7 +441,7 @@ sent by the bridge's `send_media`, and is deleted once the bridge answers.
 
 The page also carries a quote action: choosing a message prefixes the sent text
 with a `[Quoted message] ... [End quote]` block
-(`endpoints/im_web/im_web_page_script.py:382`), and an incoming text in that
+(`endpoints/im_web/im_web_page_script.py:385`), and an incoming text in that
 shape is rendered with the quoted part collapsed
 (`endpoints/im_web/im_web_page_script.py:197`).
 
@@ -454,6 +454,9 @@ configuration (`TOPSAILAI_WEIXIN_LEDGER_OBJECT`,
 The reader is read-only, refuses a path that traverses, reads only Markdown
 files, and caps one file at 256 KiB
 (`endpoints/im_web/im_web_ledger.py:16`).
+
+Below 800 px the sidebar is hidden and a header toggle opens it as a full-screen
+panel; Escape or the panel's close button returns to the chat.
 
 The page markup, script, and style are four modules:
 `endpoints/im_web/im_web_page.py` (`render_page` at `:55`),
@@ -655,7 +658,7 @@ target record (`listener/weixin_listener.py:570`).
 | `_send_text` | `WeixinAdapter.send_text` | in-process | `listener/weixin_listener.py:1467` |
 | `_send_text` | `ImBridge.record` | in-process | `listener/weixin_listener.py:1698` |
 | `ImBridge.record` | `MessageStore.record_id` | in-process | `im_bridge/im_bridge.py:259` |
-| im_web page | `ImWebChannel` | HTTP, loopback | `endpoints/im_web/im_web_page_script.py:363` |
+| im_web page | `ImWebChannel` | HTTP, loopback | `endpoints/im_web/im_web_page_script.py:366` |
 | `ImWebChannel` | `BridgeServer` | Unix socket, JSON line | `endpoints/im_web/im_web_bridge.py:65` |
 | `ImWebChannel` | `LedgerReader` | `topsailai-data` CLI | `endpoints/im_web/im_web_ledger.py:75` |
 | scheduler CLI | `BridgeServer` | Unix socket, JSON line | `endpoints/scheduler/weixin_inject.py:223` |
