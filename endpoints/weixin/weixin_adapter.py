@@ -37,7 +37,7 @@ from weixin_bot import api, auth
 from weixin_bot.types import MessageItemType, MessageType
 
 from message_index import MessageIndex
-from weixin_media import MediaStore, sanitize_file_name
+from weixin_media import MediaStore, sanitize_file_name, supported_suffixes
 
 MAX_TEXT_BYTES = 4000
 MAX_TEXT_CHARS = 2000
@@ -77,11 +77,26 @@ def _encrypt_media(plaintext: bytes, key: bytes) -> bytes:
     return encryptor.update(padded) + encryptor.finalize()
 
 
-def _convert_voice_to_mp3(data: bytes) -> bytes:
-    """Convert one bounded audio source to a widely playable MP3 file."""
+def _convert_voice_to_mp3(data: bytes) -> bytes | None:
+    """Convert one bounded audio source to a widely playable MP3 file.
+
+    ffmpeg is optional: when it is not installed this returns None so the
+    caller sends the original audio file unchanged instead of failing the
+    delivery. A conversion that runs and fails still raises, because a broken
+    converter must not be reported as a successful MP3.
+
+    Args:
+        data (bytes): The bounded source audio bytes.
+
+    Returns:
+        bytes | None: The MP3 bytes, or None when ffmpeg is not installed.
+
+    Raises:
+        RuntimeError: When ffmpeg is installed but the conversion fails.
+    """
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
-        raise RuntimeError("ffmpeg is required for voice file fallback")
+        return None
     completed = subprocess.run(
         [
             ffmpeg,
@@ -557,6 +572,27 @@ def _video_of(
     return None
 
 
+def _conversion_note(path: str, kind: str) -> str:
+    """Return the note appended when a stored file was not converted.
+
+    ffmpeg is optional, so an unreadable voice or video payload is stored under
+    its original extension when no converter is installed. The delivered text
+    must say so, otherwise the agent would treat an unreadable file as a
+    converted one.
+
+    Args:
+        path (str): The stored absolute path.
+        kind (str): One of voice or video.
+
+    Returns:
+        str: The note, or an empty string when the extension is supported.
+    """
+    suffix = Path(path).suffix.lower()
+    if suffix in supported_suffixes(kind):
+        return ""
+    return "; not converted: ffmpeg is missing"
+
+
 async def _attach_media(
     inbound: InboundMessage,
     item_list: list[dict[str, Any]],
@@ -567,7 +603,8 @@ async def _attach_media(
     A failed fetch leaves the placeholder untouched, so the agent never receives
     a path that does not exist. A video falls back to its thumbnail only when
     the full video cannot be stored, and the delivered text says which one it
-    is, so a thumbnail is never mistaken for the video itself.
+    is, so a thumbnail is never mistaken for the video itself. A payload stored
+    without conversion says so, because ffmpeg is optional.
 
     Args:
         inbound (InboundMessage): The normalised message.
@@ -606,7 +643,8 @@ async def _attach_media(
         if path is None:
             return inbound
         duration = f" ({playtime}s)" if playtime else ""
-        inbound.text = f"{inbound.text}\n[voice saved at {path}{duration}]"
+        note = _conversion_note(path, "voice")
+        inbound.text = f"{inbound.text}\n[voice saved at {path}{duration}{note}]"
         return inbound
 
     video_entry = _video_of(item_list)
@@ -615,7 +653,8 @@ async def _attach_media(
         path = await media_store.fetch_video(media)
         if path is not None:
             duration = f" ({play_length}s)" if play_length else ""
-            inbound.text = f"{inbound.text}\n[video saved at {path}{duration}]"
+            note = _conversion_note(path, "video")
+            inbound.text = f"{inbound.text}\n[video saved at {path}{duration}{note}]"
             return inbound
         if thumb is not None:
             thumb_path = await media_store.fetch_image(thumb)
@@ -1466,10 +1505,23 @@ class WeixinAdapter:
     async def send_voice_as_file(
         self, user_id: str, context_token: str, media_path: str
     ) -> None:
-        """Convert source audio to MP3 and send it as a file attachment."""
+        """Send source audio as a file, converting to MP3 when possible.
+
+        ffmpeg is optional. When no converter is installed the original file is
+        sent unchanged under its own name, so the operator still receives the
+        audio instead of a failed delivery; the skip is logged.
+        """
         path = Path(media_path)
         raw = await asyncio.to_thread(path.read_bytes)
         converted = await asyncio.to_thread(self._voice_file_converter, raw)
+        if converted is None:
+            if self._log is not None:
+                self._log(
+                    f"voice MP3 conversion skipped: ffmpeg is not installed; "
+                    f"sending original file {path.name}"
+                )
+            await self._send_file_bytes(user_id, context_token, raw, path.name)
+            return
         await self._send_file_bytes(
             user_id, context_token, converted, f"{path.stem}.mp3"
         )

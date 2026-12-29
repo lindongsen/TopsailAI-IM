@@ -17,6 +17,7 @@ the video and for its thumbnail, which is what makes the fallback path provable.
 import asyncio
 import base64
 import os
+import shutil
 
 from pytest_bdd import given, parsers, scenarios, then, when
 
@@ -164,6 +165,27 @@ def bridge_running(harness):
     _serve(harness, THUMB_REFERENCE, PNG_BYTES)
 
 
+@given("the bridge is running without ffmpeg")
+def bridge_running_without_ffmpeg(harness, monkeypatch):
+    """Start the bridge on a host where ffmpeg is not installed.
+
+    The listener runs in this process, so hiding ffmpeg from `shutil.which`
+    exercises the real degradation path. Every other lookup still resolves, so
+    the scenario isolates the missing converter rather than a broken PATH.
+    """
+    real_which = shutil.which
+
+    def without_ffmpeg(name, *args, **kwargs):
+        if name == "ffmpeg":
+            return None
+        return real_which(name, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "which", without_ffmpeg)
+    harness.start()
+    _serve(harness, VOICE_REFERENCE, WAV_BYTES)
+    _serve(harness, VIDEO_REFERENCE, MP4_BYTES)
+    _serve(harness, THUMB_REFERENCE, PNG_BYTES)
+
 @given("the bridge is running with a video size cap of 8 bytes")
 def bridge_running_with_small_video_cap(harness):
     """Start the bridge with a video cap smaller than any real video."""
@@ -299,6 +321,22 @@ def stored_voice_holds_plaintext(harness):
     path = _path_after(harness, "[voice saved at ")
     with open(path, "rb") as handle:
         assert handle.read() == WAV_BYTES
+
+
+@then("the stored voice keeps the original AMR bytes")
+def stored_voice_keeps_the_original_amr_bytes(harness):
+    """Assert the unconverted payload is stored under its real extension."""
+    path = _path_after(harness, "[voice saved at ")
+    assert path.endswith(".amr"), path
+    with open(path, "rb") as handle:
+        assert handle.read() == AMR_BYTES
+
+
+@then("the delivered text says the conversion was skipped")
+def delivered_text_says_conversion_was_skipped(harness):
+    """Assert the agent is told the file was not converted."""
+    delivered = _delivered(harness)
+    assert "not converted: ffmpeg is missing" in delivered, delivered
 
 
 @then("the agent receives the transcription")

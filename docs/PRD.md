@@ -109,7 +109,7 @@ Must have.
 - Given an agent requests image, video, or file delivery to a conversation with a cached context token, when the source is a regular non-empty file inside an approved outbound-media directory and passes the kind and size policy, then the bridge uploads it and sends the matching iLink media item.
 - Given a requested media path is relative, outside all approved directories, escapes through a symlink, is not a regular file, is empty, exceeds its kind limit, or does not match the requested kind, then the bridge refuses it before upload and reports the reason.
 - Given an audio source is sent as voice with `fallback_as_file=false`, then the bridge reports that native bot voice rendering is unsupported and performs no upload.
-- Given an audio source is sent as voice with the default `fallback_as_file=true`, then the bridge converts it to MP3 and sends that MP3 as a normal file attachment.
+- Given an audio source is sent as voice with the default `fallback_as_file=true`, then the bridge converts it to MP3 and sends that MP3 as a normal file attachment; when ffmpeg is not installed the bridge sends the original file unchanged under its own name and logs the skipped conversion, so the audio is still delivered.
 - Given image or video native upload or final send reports failure, then the tool reports that failure and does not send the source as a file.
 - Given file is requested, then the bridge sends it as a file directly and attempts it once.
 - Given `fallback_as_file=false`, then image, video, and file keep their requested representation, and voice reports unsupported before upload.
@@ -209,7 +209,7 @@ Must have.
 - Given an inbound voice message is downloaded and decrypted, then the delivered text names a local audio file whose extension the agent's multimodal tool accepts, and the file is deleted by the bounded retention rule.
 - Given an inbound voice message carries WeChat's own transcription, then the delivered text contains that transcription ahead of the audio path, so the agent can read the text and re-check the audio when it doubts the transcription.
 - Given an inbound voice message carries no transcription, then the delivered text keeps the voice placeholder instead of inventing text.
-- Given an inbound voice payload is in an encoding the agent cannot read, then the bridge converts it to a supported audio format before handoff, and when no converter is available the placeholder is kept rather than a path the agent cannot open.
+- Given an inbound voice payload is in an encoding the agent cannot read, then the bridge converts it to a supported audio format before handoff; when ffmpeg is not installed the original bytes are stored under their real extension and the delivered text states that the conversion was skipped, so the message is never dropped; when ffmpeg is installed but the conversion fails, the placeholder is kept rather than a path the agent cannot open.
 - Given an inbound video is downloaded and decrypted, then the delivered text names a local video file whose extension the agent's multimodal tool accepts, and the file is deleted by the bounded retention rule.
 - Given an inbound video exceeds the video size cap, then the delivered text keeps the video placeholder and the failure is logged, so one message cannot exhaust memory or disk.
 - Given an inbound video cannot be stored and the item carries a thumbnail, then the delivered text names the thumbnail path and states that the video was unavailable, so a thumbnail is never mistaken for the video itself.
