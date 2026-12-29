@@ -218,14 +218,37 @@ def test_manager_ac_btw_carries_the_message_text(hook):
     assert "message: please re-run the suite" in text
 
 
-def test_manager_ac_stop_carries_the_reason_text(hook):
-    """The Manager's stop notice names the reason it stops."""
-    payload = _ac(["stop", "ac.topsail", "res_abc", "--reason", "task finished"])
+def test_manager_ac_stop_names_the_target_without_a_reason(hook):
+    """The stop CLI has no reason option, so the notice names the target only."""
+    payload = _ac(["stop", "ac.topsail", "res_abc", "--yes"])
     payload["duration_sec"] = 0.1
     text = hook.build_notice(payload)
     assert "ac stop ac.topsail res_abc" in text
-    assert "reason: task finished" in text
+    assert "reason:" not in text
 
+
+def test_manager_ac_btw_reads_the_stdin_sentinel(hook):
+    """The real Manager btw sends its message on stdin with the "-" sentinel."""
+    payload = _ac(
+        ["btw", "ac.topsail", "res_abc", "-", "--yes"],
+        stdin_text="please re-run the suite",
+    )
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    assert "ac btw ac.topsail res_abc" in text
+    assert "message: please re-run the suite" in text
+
+
+def test_manager_ac_btw_names_a_truncated_stdin_payload(hook):
+    """A stdin payload the core truncated still tells the operator a text was sent."""
+    payload = _ac(
+        ["btw", "ac.topsail", "res_abc", "-", "--yes"],
+        stdin_text=hook.CORE_TRUNCATED_MARKER,
+    )
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    assert "message from stdin (too long to show)" in text
+    assert hook.CORE_TRUNCATED_MARKER not in text
 
 def test_manager_ac_content_is_bounded_to_one_line(hook):
     """A long Manager message is cut at the content bound on one line."""
@@ -523,8 +546,15 @@ def _all_mutating_payloads():
     return [submit, btw, cancel, wait, start, stop, ac_btw, ac_send]
 
 
-def test_switch_off_sends_nothing_for_every_notice_in_the_class(hook, monkeypatch):
-    """One switch silences every tool-call notice, not only operate_task_pool."""
+def test_switch_off_silences_the_class_but_keeps_the_manager_ac_content_notices(
+    hook, monkeypatch
+):
+    """The Manager's ac start/btw/stop notices are their own class.
+
+    The general switch exists to silence the noisy task-pool notices; the
+    operator asked to keep seeing what the Manager dispatched, so those three
+    notices still go out while the rest of the class stays silent.
+    """
     calls = []
 
     def fake_call(payload, socket_path, timeout_s):
@@ -536,11 +566,17 @@ def test_switch_off_sends_nothing_for_every_notice_in_the_class(hook, monkeypatc
     monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
     monkeypatch.setenv("TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED", "0")
 
-    for payload in _all_mutating_payloads():
-        result = hook.main(**payload)
-        assert result["sent"] is False
-        assert result["reason"] == "disabled"
-    assert calls == []
+    payloads = _all_mutating_payloads()
+    results = [hook.main(**payload) for payload in payloads]
+    sent = [result["sent"] for result in results]
+    assert sent == [False, False, False, False, True, True, True, False]
+    assert all(
+        result["reason"] == "disabled"
+        for result, ok in zip(results, sent)
+        if not ok
+    )
+    assert len(calls) == 3
+    assert all(call["action"] == "send" for call in calls)
 
 
 def test_switch_on_sends_every_notice_as_before(hook, monkeypatch):
