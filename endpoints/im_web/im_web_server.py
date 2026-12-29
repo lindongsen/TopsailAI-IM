@@ -48,7 +48,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import im_web_bridge  # noqa: E402  (path is prepared above)
 import im_web_media  # noqa: E402  (path is prepared above)
 import im_web_ledger  # noqa: E402  (path is prepared above)
-from im_web_config import ImWebConfig, load_config  # noqa: E402
+from im_web_config import DEFAULT_TIME_FORMAT, ImWebConfig, load_config  # noqa: E402
 from im_web_page import render_page  # noqa: E402
 
 # A message body is bounded: the bridge refuses text above 8000 characters, and
@@ -453,6 +453,9 @@ class ImWebHandler(BaseHTTPRequestHandler):
     # Whether the page shows the small message metadata line; bound from the
     # channel configuration by build_server.
     show_meta: bool = False
+    # How a message timestamp is rendered ("local" or "relative"); bound from
+    # the channel configuration by build_server.
+    time_format: str = DEFAULT_TIME_FORMAT
     log_sink = None
 
     def log_message(self, format, *args):  # noqa: A002 (stdlib signature)
@@ -535,7 +538,7 @@ class ImWebHandler(BaseHTTPRequestHandler):
             return
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
-            self._send_html(200, render_page(show_meta=self.show_meta))
+            self._send_html(200, render_page(show_meta=self.show_meta, time_format=self.time_format))
             return
         if path == "/api/messages":
             query = parse_qs(urlsplit(self.path).query)
@@ -753,6 +756,7 @@ def build_server(config: ImWebConfig, log_sink=None) -> ThreadingHTTPServer:
         host.lower() for host in config.allowed_hosts
     )
     BoundHandler.show_meta = bool(config.show_meta)
+    BoundHandler.time_format = config.time_format
     BoundHandler.log_sink = log_sink
 
     server = ThreadingHTTPServer((config.host, config.port), BoundHandler)

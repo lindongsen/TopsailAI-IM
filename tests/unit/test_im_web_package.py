@@ -329,6 +329,14 @@ def test_im_web_env_template_declares_the_channel_keys_with_code_defaults():
     )
     assert im_web_config.DEFAULT_SHOW_META is False
 
+    # The time format is a mode: the code default is local, so the template
+    # declares that spelling.
+    time_format = im_web_config.ENV_TIME_FORMAT
+    assert f'{time_format}="${{{time_format}:-{im_web_config.DEFAULT_TIME_FORMAT}}}"' in template, (
+        "missing time-format declaration"
+    )
+    assert im_web_config.DEFAULT_TIME_FORMAT == "local"
+
     # The ledger object has no default either: empty disables the browser, so
     # the template declares it empty rather than naming one deployment's object.
     ledger = im_web_config.ENV_LEDGER_OBJECT
