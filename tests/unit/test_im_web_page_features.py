@@ -101,8 +101,8 @@ var elements = {};
 [
   "messages", "state", "notice", "send-form", "text", "file", "attachments",
   "quote-preview", "quote-text", "quote-clear", "ledger-tree", "ledger-document",
-  "ledger-refresh", "ledger-modal", "ledger-modal-title", "ledger-modal-close",
-  "scroll-hint", "session-filter", "session-clear"
+  "ledger-refresh", "ledger-filter", "ledger-modal", "ledger-modal-title",
+  "ledger-modal-close", "scroll-hint", "session-filter", "session-clear"
 ].forEach(function (id) {
   elements[id] = makeElement("div");
 });
@@ -613,3 +613,86 @@ def test_a_filter_that_matches_nothing_says_so():
 
     assert result["filtered"] == "No message matches this session."
     assert result["unfiltered"] == "No messages yet."
+
+
+def test_ledger_filter_hides_rows_that_do_not_match():
+    """Typing in the ledger filter hides the rows whose label does not match."""
+    result = _probe(
+        """
+  var tree = elements["ledger-tree"];
+  var before = tree.children.map(function (row) { return row.hidden; });
+  elements["ledger-filter"].value = "ledger";
+  elements["ledger-filter"].dispatch("input");
+  var after = tree.children.map(function (row) { return row.hidden; });
+  elements["ledger-filter"].value = "";
+  elements["ledger-filter"].dispatch("input");
+  var cleared = tree.children.map(function (row) { return row.hidden; });
+  process.stdout.write(JSON.stringify({
+    before: before, after: after, cleared: cleared
+  }));
+"""
+    )
+
+    assert result["before"] == [False, False]
+    assert result["after"] == [True, False]
+    assert result["cleared"] == [False, False]
+
+
+def test_ledger_filter_keeps_a_folder_whose_child_matches():
+    """A folder stays visible when one of its loaded children matches."""
+    result = _probe(
+        """
+  var tree = elements["ledger-tree"];
+  tree.children[0].children[0].dispatch("click");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  elements["ledger-filter"].value = "done";
+  elements["ledger-filter"].dispatch("input");
+  var folderHidden = tree.children[0].hidden;
+  var childHidden = tree.children[0].children[1].children[0].hidden;
+  process.stdout.write(JSON.stringify({
+    folderHidden: folderHidden, childHidden: childHidden
+  }));
+"""
+    )
+
+    assert result["folderHidden"] is False
+    assert result["childHidden"] is False
+
+
+def test_ledger_refresh_keeps_the_folders_the_user_expanded():
+    """Refresh re-reads the root but leaves an expanded folder open."""
+    result = _probe(
+        """
+  var tree = elements["ledger-tree"];
+  tree.children[0].children[0].dispatch("click");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var expanded = tree.children[0].children.length;
+  elements["ledger-refresh"].dispatch("click");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var afterRefresh = tree.children[0].children.length;
+  process.stdout.write(JSON.stringify({
+    expanded: expanded, afterRefresh: afterRefresh
+  }));
+"""
+    )
+
+    assert result["expanded"] == 2
+    assert result["afterRefresh"] == 2
+
+
+def test_opening_a_ledger_file_moves_focus_into_the_modal():
+    """Opening a file puts keyboard focus on the modal's close control."""
+    result = _probe(
+        """
+  var focused = false;
+  elements["ledger-modal-close"].focus = function () { focused = true; };
+  elements["ledger-tree"].children[1].children[0].dispatch("click");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({
+    focused: focused, modalHidden: elements["ledger-modal"].hidden
+  }));
+"""
+    )
+
+    assert result["modalHidden"] is False
+    assert result["focused"] is True

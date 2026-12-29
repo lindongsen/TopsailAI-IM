@@ -37,6 +37,7 @@ PAGE_BODY = r'''<!DOCTYPE html>
   </section>
   <aside id="ledger-panel">
     <div class="ledger-head"><h2>Task ledger</h2><button type="button" id="ledger-refresh">Refresh</button></div>
+    <input id="ledger-filter" type="search" placeholder="Filter ledger" aria-label="Filter ledger entries">
     <div id="ledger-tree"></div>
   </aside>
 </main>

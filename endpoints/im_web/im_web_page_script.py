@@ -24,10 +24,12 @@ PAGE_SCRIPT = (
   var quoteClear = document.getElementById("quote-clear");
   var ledgerTree = document.getElementById("ledger-tree");
   var ledgerRefresh = document.getElementById("ledger-refresh");
+  var ledgerFilter = document.getElementById("ledger-filter");
   var ledgerModal = document.getElementById("ledger-modal");
   var ledgerModalTitle = document.getElementById("ledger-modal-title");
   var ledgerModalClose = document.getElementById("ledger-modal-close");
   var ledgerDocument = document.getElementById("ledger-document");
+  var expandedPaths = {};
   var selectedFiles = [];
   var selectedQuote = null;
   var messages = [];
@@ -418,12 +420,39 @@ PAGE_SCRIPT = (
     ledgerDocument.textContent = "";
     ledgerDocument.appendChild(renderMarkdown(content));
     ledgerModal.hidden = false;
+    if (ledgerModalClose && ledgerModalClose.focus) { ledgerModalClose.focus(); }
   }
 
   function showLedgerError(name, message) {
     ledgerModalTitle.textContent = name;
     ledgerDocument.textContent = message;
     ledgerModal.hidden = false;
+    if (ledgerModalClose && ledgerModalClose.focus) { ledgerModalClose.focus(); }
+  }
+
+  // The filter narrows what is already loaded: a row stays visible when its
+  // own label matches or when one of its loaded children matches, so a folder
+  // that holds a match is never hidden behind a collapsed parent.
+  function ledgerFilterQuery() {
+    return ledgerFilter ? String(ledgerFilter.value || "").trim().toLowerCase() : "";
+  }
+
+  function filterLedgerRows(container, query) {
+    var any = false;
+    Array.prototype.slice.call(container.children || []).forEach(function (row) {
+      var button = row.children[0];
+      var children = row.children[1];
+      var label = button ? String(button.textContent || "").toLowerCase() : "";
+      var childMatch = children ? filterLedgerRows(children, query) : false;
+      var match = !query || label.indexOf(query) >= 0 || childMatch;
+      row.hidden = !match;
+      if (match) { any = true; }
+    });
+    return any;
+  }
+
+  function applyLedgerFilter() {
+    filterLedgerRows(ledgerTree, ledgerFilterQuery());
   }
 
   function loadLedgerFolder(path, parent) {
@@ -445,11 +474,13 @@ PAGE_SCRIPT = (
                 children.textContent = "";
                 row.removeChild(children);
                 children = null;
+                delete expandedPaths[childPath];
                 return;
               }
               children = document.createElement("div");
               children.className = "ledger-children";
               row.appendChild(children);
+              expandedPaths[childPath] = true;
               loadLedgerFolder(childPath, children);
             } else {
               fetch("api/ledger/file?path=" + encodeURIComponent(childPath), { cache: "no-store" })
@@ -465,7 +496,14 @@ PAGE_SCRIPT = (
           });
           row.appendChild(button);
           parent.appendChild(row);
+          if (entry.folder && expandedPaths[childPath]) {
+            children = document.createElement("div");
+            children.className = "ledger-children";
+            row.appendChild(children);
+            loadLedgerFolder(childPath, children);
+          }
         });
+        applyLedgerFilter();
       });
   }
 
@@ -502,6 +540,9 @@ PAGE_SCRIPT = (
       applySessionFilter();
       if (sessionFilter.focus) { sessionFilter.focus(); }
     });
+  }
+  if (ledgerFilter) {
+    ledgerFilter.addEventListener("input", applyLedgerFilter);
   }
   if (ledgerRefresh) {
     ledgerRefresh.addEventListener("click", function () {

@@ -234,6 +234,16 @@ PAGE_STYLE = '''
   }
   .ledger-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
   #ledger-panel h2 { font-size: 0.95rem; margin: 0; font-weight: 650; }
+  #ledger-filter {
+    width: 100%;
+    font-size: 0.8rem;
+    padding: 0.3rem 0.55rem;
+    margin-bottom: 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--control-radius);
+    background: var(--surface-2);
+  }
+  #ledger-tree > div[hidden] { display: none; }
   #ledger-refresh {
     font-size: 0.8rem;
     padding: 0.25rem 0.6rem;
