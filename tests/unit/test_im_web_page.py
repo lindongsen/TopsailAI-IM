@@ -483,6 +483,64 @@ def test_render_places_user_sources_right_and_keeps_the_reader_scroll():
     assert result["afterClick"]["hintHidden"] is True
 
 
+_COLLECTION_HARNESS = """
+function collectionView(list) {
+  var view = { length: list.length };
+  for (var index = 0; index < list.length; index += 1) { view[index] = list[index]; }
+  return view;
+}
+(function () {
+  var backing = [];
+  var box = elements.messages;
+  Object.defineProperty(box, "children", {
+    get: function () { return collectionView(backing); },
+    set: function (value) { backing = value; }
+  });
+  box.appendChild = function (child) { backing.push(child); return child; };
+  box.insertBefore = function (child, reference) {
+    if (!reference) { backing.push(child); return child; }
+    var index = backing.indexOf(reference);
+    if (index < 0) { backing.push(child); return child; }
+    backing.splice(index, 0, child);
+    return child;
+  };
+  box.removeChild = function (child) {
+    var index = backing.indexOf(child);
+    if (index >= 0) { backing.splice(index, 1); }
+    return child;
+  };
+})();
+"""
+
+_COLLECTION_PROBE = """
+(async function () {
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({
+    rows: __imweb.messageRows().length,
+    state: elements.state.textContent
+  }));
+})();
+"""
+
+
+def test_render_works_when_children_is_an_html_collection():
+    """A browser exposes children as an HTMLCollection, which has no array methods."""
+    result = json.loads(
+        _run_node(
+            _DOM_HARNESS
+            + "\n"
+            + _COLLECTION_HARNESS
+            + "\n"
+            + _page_script()
+            + "\n"
+            + _COLLECTION_PROBE
+        )
+    )
+
+    assert result["rows"] == 3
+    assert result["state"] == "connected"
+
+
 def test_enter_sends_and_shift_enter_keeps_a_newline():
     """Plain Enter submits while Shift+Enter retains textarea behaviour."""
     document = im_web_page.render_page()
