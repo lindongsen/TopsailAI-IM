@@ -333,6 +333,52 @@ def test_user_source_messages_sit_on_the_right_and_colour_the_bubble():
     assert 'appendLabel("kind", message.kind, "label-kind")' in document
 
 
+def test_bubble_background_is_prominent_and_covers_the_small_text():
+    """The bubble colour is strong and the small labels do not paint over it."""
+    document = im_web_page.render_page()
+
+    assert ".message.source-user-wechat { background: #2563eb55; }" in document
+    assert ".message.source-im-web { background: #7c3aed55; }" in document
+    assert ".message.source-agent { background: #04785755; }" in document
+    assert ".message.source-scheduler { background: #b4530955; }" in document
+    assert ".message.source-hook { background: #a21caf55; }" in document
+    assert ".message.source-system { background: #47556955; }" in document
+    assert ".message.source-command { background: #0369a155; }" in document
+    assert ".message .label-source { color: inherit; background: transparent; }" in document
+    assert ".message .label-destination { color: inherit; background: transparent; }" in document
+    assert ".message .label-kind { color: inherit; background: transparent; }" in document
+    assert ".message .label-secondary { color: inherit; background: transparent; }" in document
+
+
+def test_meta_text_sits_inside_the_message_box():
+    """The small meta text is a child of the message element, not a sibling."""
+    result = json.loads(
+        _run_node(
+            _DOM_HARNESS
+            + "\n"
+            + _page_script()
+            + "\n"
+            + """
+(async function () {
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var item = elements.messages.children[0];
+  var meta = item.children.filter(function (child) { return child.className === "meta"; });
+  process.stdout.write(JSON.stringify({
+    childClasses: item.children.map(function (child) { return child.className; }),
+    metaCount: meta.length,
+    metaLabels: meta.length ? meta[0].children.map(function (c) { return c.className; }) : []
+  }));
+})();
+"""
+        )
+    )
+
+    assert result["childClasses"] == ["meta", "body"]
+    assert result["metaCount"] == 1
+    assert "label label-source" in result["metaLabels"]
+    assert "time" in result["metaLabels"]
+
+
 def test_render_places_user_sources_right_and_keeps_the_reader_scroll():
     """Rendered classes follow the source, and a scrolled-up reader keeps position."""
     result = json.loads(
