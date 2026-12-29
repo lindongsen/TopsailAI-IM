@@ -23,8 +23,10 @@ PAGE_BODY = r'''<!DOCTYPE html>
 <header><h1>__TITLE__</h1><span id="state">connecting…</span><label class="session-filter">Session <input id="session-filter" type="text" placeholder="all sessions"></label><button type="button" id="session-clear" hidden aria-label="Clear session filter">×</button></header>
 <main>
   <section id="chat-panel">
-    <div id="messages"><p class="empty">No messages yet.</p></div>
-    <button type="button" id="scroll-hint" hidden>New messages below</button>
+    <div class="messages-wrap">
+      <div id="messages"><p class="empty">No messages yet.</p></div>
+      <button type="button" id="scroll-hint" hidden>New messages below</button>
+    </div>
     <form id="send-form">
       <div id="quote-preview" hidden><span id="quote-text"></span><button type="button" id="quote-clear">×</button></div>
       <textarea id="text" placeholder="Type a message; Enter sends, Shift+Enter adds a newline" rows="5"></textarea>
