@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import socket
+import time
 from pathlib import Path
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
@@ -52,6 +53,15 @@ MEDIA_SUFFIXES = {
 # session can start an unbounded number of members, and an unbounded map would
 # grow until the process is killed. Eviction only costs one duplicate check.
 MAX_AGENT_DIGESTS = 200
+
+
+def _now_ms() -> int:
+    """Return the current wall-clock time in epoch milliseconds.
+
+    Returns:
+        int: Milliseconds since the Unix epoch.
+    """
+    return int(time.time() * 1000)
 
 SendText = Callable[[str, str], Awaitable[None]]
 SendMedia = Callable[[str, str, str, bool], Awaitable[None]]
@@ -633,6 +643,7 @@ class BridgeServer:
             source=SOURCE_AGENT,
             text=text,
             user_id=user_id,
+            timestamp_ms=_now_ms(),
             destination=SOURCE_IM_WEB,
             direction=DIRECTION_OUT,
             delivery=DELIVERY_SENT,
@@ -734,6 +745,7 @@ class BridgeServer:
             source=SOURCE_AGENT,
             text=self._channel.decorate_reply(text),
             user_id=user_id,
+            timestamp_ms=_now_ms(),
             destination=destination,
             direction=DIRECTION_OUT,
             delivery=DELIVERY_PENDING,

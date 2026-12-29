@@ -285,7 +285,7 @@ class ImBridge:
             {
                 "id": row.id, "source": row.source, "destination": row.destination,
                 "user_id": row.user_id, "text": row.text, "kind": row.kind,
-                "timestamp_ms": row.timestamp_ms, "direction": row.direction,
+                "timestamp_ms": row.timestamp_ms or row.created_at_ms, "direction": row.direction,
                 "delivery": row.delivery,
             }
             for row in self._store.history(limit, after_id=after_id, before_id=before_id)

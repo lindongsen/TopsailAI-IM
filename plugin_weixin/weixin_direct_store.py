@@ -245,7 +245,7 @@ def read_recent(store_url: str, limit: int = 50) -> list[dict]:
     try:
         rows = connection.execute(
             "SELECT user_id, text, kind, timestamp_ms, source, destination, "
-            "direction, delivery FROM bridge_messages "
+            "direction, delivery, created_at_ms FROM bridge_messages "
             "ORDER BY id DESC LIMIT ?",
             (bounded,),
         ).fetchall()
@@ -256,7 +256,7 @@ def read_recent(store_url: str, limit: int = 50) -> list[dict]:
             "user_id": row[0],
             "text": row[1],
             "kind": row[2],
-            "timestamp_ms": row[3],
+            "timestamp_ms": row[3] or row[8],
             "source": row[4],
             "destination": row[5],
             "direction": row[6],
