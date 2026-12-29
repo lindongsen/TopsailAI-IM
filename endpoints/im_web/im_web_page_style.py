@@ -129,7 +129,14 @@ PAGE_STYLE = '''
   #ledger-panel { border-left: 1px solid #8884; padding: 0.75rem; overflow: auto; }
   .ledger-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
   #ledger-panel h2 { font-size: 0.95rem; margin: 0; }
-  #ledger-refresh { font-size: 0.8rem; padding: 0.15rem 0.5rem; }
+  #ledger-refresh {
+    font-size: 0.8rem;
+    padding: 0.15rem 0.5rem;
+    border: 1px solid #8886;
+    border-radius: 0.25rem;
+    background: transparent;
+    cursor: pointer;
+  }
   #ledger-tree button { border: 0; background: transparent; padding: 0.15rem; text-align: left; }
   .ledger-children { margin-left: 1rem; }
   #ledger-modal {
@@ -163,7 +170,7 @@ PAGE_STYLE = '''
   }
   .ledger-modal-head h3 { font-size: 0.95rem; margin: 0; word-break: break-word; }
   #ledger-modal-close { border: 0; background: transparent; font-size: 1.1rem; padding: 0.1rem 0.4rem; }
-  #ledger-document { padding: 0.75rem; overflow: auto; }
+  #ledger-document { padding: 0.75rem; overflow: auto; overflow-wrap: anywhere; }
   #ledger-document > :first-child { margin-top: 0; }
   #ledger-document > :last-child { margin-bottom: 0; }
   #ledger-document p { margin: 0.5rem 0; }
