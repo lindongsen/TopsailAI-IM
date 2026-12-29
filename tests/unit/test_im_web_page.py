@@ -412,3 +412,12 @@ def test_enter_sends_and_shift_enter_keeps_a_newline():
     assert 'event.key !== "Enter" || event.shiftKey || event.isComposing' in document
     assert "event.preventDefault();" in document
     assert "form.requestSubmit();" in document
+
+
+def test_page_shows_a_short_id_when_the_message_has_one():
+    """The page renders the persisted id as a compact bilingual label."""
+    document = im_web_page.render_page()
+
+    assert 'appendLabel("id / 编号", "#" + message.id, "label-id")' in document
+    assert "if (message.id)" in document
+    assert ".message .label-id { color: inherit;" in document

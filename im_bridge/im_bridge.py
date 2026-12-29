@@ -123,6 +123,10 @@ class BridgeMessage:
     direction: str = DIRECTION_IN
     delivery: str = DELIVERY_SENT
     session_id: str = ""
+    # The persisted row id, stamped by `dispatch` before delivery so an endpoint
+    # that records the message names the same row. None means the message was
+    # never persisted.
+    row_id: int | None = None
 
 
 class Endpoint(Protocol):
@@ -350,7 +354,10 @@ class ImBridge:
         row_id = self.record(message, delivery=DELIVERY_PENDING)
         if require_persistence and row_id is None:
             return DispatchResult()
-
+        # The row id is stamped on the message before delivery, so an endpoint
+        # that records the message names the same persisted row instead of
+        # writing a second one.
+        message.row_id = row_id
         delivered: list[str] = []
         failed: dict[str, str] = {}
         for endpoint in endpoints:

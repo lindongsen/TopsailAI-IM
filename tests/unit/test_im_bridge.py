@@ -250,3 +250,30 @@ def test_history_keeps_the_message_timestamp_when_present():
     bus = im_bridge.ImBridge(store=_HistoryStore(_HistoryRow(1234, 1700000000000)))
     messages = bus.history(10)
     assert messages[0]["timestamp_ms"] == 1234
+
+
+def test_dispatch_stamps_the_persisted_row_id_on_the_message():
+    """The endpoint receives the id of the row the bus just wrote."""
+    store = RecordingStore()
+    bus = im_bridge.ImBridge(store=store)
+    agent = RecordingEndpoint("agent")
+    bus.register(agent)
+    message = im_bridge.BridgeMessage(source="user_wechat", text="hello")
+
+    result = asyncio.run(bus.dispatch(message))
+
+    assert result.row_id == 1
+    assert message.row_id == 1
+    assert agent.received[0].row_id == 1
+
+
+def test_dispatch_leaves_the_row_id_unset_without_a_store():
+    """A bus with no store never invents an id."""
+    bus = im_bridge.ImBridge()
+    agent = RecordingEndpoint("agent")
+    bus.register(agent)
+    message = im_bridge.BridgeMessage(source="user_wechat", text="hello")
+
+    asyncio.run(bus.dispatch(message))
+
+    assert message.row_id is None
