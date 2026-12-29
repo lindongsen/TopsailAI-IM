@@ -151,6 +151,27 @@ PAGE_SCRIPT = (
     return fragment;
   }
 
+  function renderMedia(message) {
+    var fragment = document.createDocumentFragment();
+    if (!message.media || !message.id) { return fragment; }
+    var source = "api/media/" + encodeURIComponent(message.id);
+    var name = message.media.name || "media";
+    if (message.media.kind === "image") {
+      var image = document.createElement("img");
+      image.className = "media-image";
+      image.src = source;
+      image.alt = name;
+      fragment.appendChild(image);
+    }
+    var link = document.createElement("a");
+    link.className = "media-link";
+    link.href = source;
+    link.download = name;
+    link.textContent = name;
+    fragment.appendChild(link);
+    return fragment;
+  }
+
   function formatTime(ms) {
     if (!ms) { return ""; }
     var date = new Date(ms);
@@ -281,6 +302,7 @@ PAGE_SCRIPT = (
       } else {
         body.appendChild(renderMarkdown(message.text || ""));
       }
+      body.appendChild(renderMedia(message));
       item.appendChild(meta);
       item.appendChild(body);
       messagesBox.appendChild(item);

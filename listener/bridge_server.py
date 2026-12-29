@@ -64,7 +64,10 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 SendText = Callable[[str, str], Awaitable[None]]
-SendMedia = Callable[[str, str, str, bool], Awaitable[None]]
+# A media send returns the persisted row id of the outbound record it wrote, or
+# None when no message bus recorded it. The bridge passes that id back to the
+# caller so a reader can name the record the media belongs to.
+SendMedia = Callable[[str, str, str, bool], Awaitable[int | None]]
 
 # Feeds one synthetic inbound message through the listener's own intake, so an
 # injected message passes the same allowlist, command dispatch, short-message
@@ -458,7 +461,9 @@ class BridgeServer:
             return {"ok": False, "error": "media sending is not configured"}
         try:
             path = self._validate_media_path(media_path, kind)
-            await self._send_media(user_id, str(path), kind, fallback_as_file)
+            row_id = await self._send_media(
+                user_id, str(path), kind, fallback_as_file
+            )
         except ValueError as error:
             return {"ok": False, "error": str(error)}
         except Exception as error:
@@ -466,7 +471,10 @@ class BridgeServer:
                 f"media send failed: {type(error).__name__}: {error}"
             )
             return {"ok": False, "error": f"media send failed: {error}"}
-        return {"ok": True}
+        reply: dict[str, Any] = {"ok": True}
+        if isinstance(row_id, int) and row_id > 0:
+            reply["message_id"] = row_id
+        return reply
 
     async def _action_send_media_now(self, request: dict[str, Any]) -> dict[str, Any]:
         """Send one media item to the waiting conversation, keeping the marker.
@@ -511,7 +519,9 @@ class BridgeServer:
             return {"ok": False, "error": "media sending is not configured"}
         try:
             path = self._validate_media_path(media_path, kind)
-            await self._send_media(user_id, str(path), kind, fallback_as_file)
+            row_id = await self._send_media(
+                user_id, str(path), kind, fallback_as_file
+            )
         except ValueError as error:
             return {"ok": False, "error": str(error)}
         except Exception as error:
@@ -523,7 +533,10 @@ class BridgeServer:
                 "error": f"media send failed: {error}",
                 "to": user_id,
             }
-        return {"ok": True, "sent": True, "to": user_id}
+        reply: dict[str, Any] = {"ok": True, "sent": True, "to": user_id}
+        if isinstance(row_id, int) and row_id > 0:
+            reply["message_id"] = row_id
+        return reply
 
     async def _action_reply_pending(self, request: dict[str, Any]) -> dict[str, Any]:
         """Send text to the conversation that is waiting for a reply.

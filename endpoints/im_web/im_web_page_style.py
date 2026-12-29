@@ -185,6 +185,8 @@ PAGE_STYLE = '''
   .message .body ul, .message .body ol { margin: 0.4rem 0; padding-left: 1.4rem; }
   .message .body hr { border: none; border-top: 1px solid #8886; margin: 0.6rem 0; }
   .message .body a { color: var(--accent); }
+  .message .body .media-image { display: block; max-width: 100%; max-height: 24rem; margin: 0.4rem 0; border-radius: 0.25rem; }
+  .message .body .media-link { display: inline-block; margin: 0.2rem 0; font-size: 0.85rem; }
   .empty { color: var(--muted); font-size: 0.9rem; text-align: center; margin: 2rem 0; }
   #scroll-hint {
     position: absolute;
@@ -200,8 +202,7 @@ PAGE_STYLE = '''
     box-shadow: var(--shadow);
     z-index: 2;
   }
-  #scroll-hint[hidden] { display: none; }
-  form {
+  #scroll-hint[hidden] { display: none; }  form {
     display: flex;
     gap: 0.5rem;
     padding: 0.75rem 1rem;

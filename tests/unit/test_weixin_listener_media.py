@@ -73,9 +73,12 @@ def _listener(adapter):
 class _LogStub:
     """Accept log writes without touching the disk."""
 
-    def write(self, message: str) -> None:
-        """Discard one log line."""
+    def __init__(self) -> None:
+        self.lines = []
 
+    def write(self, message: str) -> None:
+        """Record one log line."""
+        self.lines.append(message)
 
 def test_image_failure_is_final_and_does_not_fall_back_to_file():
     """An observable native image failure is reported once, with no file retry."""
@@ -173,3 +176,20 @@ def test_session_expiry_never_falls_back_to_file():
         raise AssertionError("session expiry was hidden by file fallback")
 
     assert [call[0] for call in adapter.calls] == ["image"]
+
+
+def test_media_failure_writes_one_log_line_with_kind_and_error():
+    """A failed media send must leave a diagnosable line in the listener log."""
+    adapter = AdapterRecorder(fail_kind="image")
+    listener = _listener(adapter)
+
+    try:
+        asyncio.run(listener._send_media("user-a", "/media/a.jpg", "image", True))
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("native image failure was not raised")
+
+    assert listener._log.lines == [
+        "media send failed: kind=image error=RuntimeError: native image failed"
+    ]
