@@ -752,7 +752,8 @@ def test_an_inbound_record_does_not_claim_a_delivery():
     return row.children[0].children.map(function (label) { return label.textContent; });
   });
   process.stdout.write(JSON.stringify({ labels: labels }));
-"""
+""",
+        show_meta=True,
     )
 
     inbound = [row for row in result["labels"] if row[0] == "#10"]
@@ -818,3 +819,95 @@ def test_the_quote_button_is_a_visible_button():
 
     assert ".quote-action" in style
     assert "cursor: pointer" in style
+def test_a_message_with_a_kept_upload_renders_the_image_and_a_link():
+    """A media message shows the image the channel kept for it."""
+    result = probe(
+        """
+  messagePayloads.length = 0;
+  messagePayloads.push({ ok: true, logged_in: true, messages: [
+    { id: 9, source: "agent", destination: "user_wechat", kind: "image",
+      text: "[image message]", timestamp_ms: 9,
+      media: { kind: "image", name: "shot.png" } }
+  ] });
+  messageIndex = 0;
+  intervalFn();
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var image = null;
+  var link = null;
+  function walk(node) {
+    (node.children || []).forEach(function (child) {
+      if (child.className === "media-image") { image = child; }
+      if (child.className === "media-link") { link = child; }
+      walk(child);
+    });
+  }
+  walk(elements["messages"]);
+  process.stdout.write(JSON.stringify({
+    imageSrc: image ? image.src : null,
+    imageAlt: image ? image.alt : null,
+    linkHref: link ? link.href : null,
+    linkText: link ? link.textContent : null
+  }));
+"""
+    )
+
+    assert result["imageSrc"] == "api/media/9"
+    assert result["imageAlt"] == "shot.png"
+    assert result["linkHref"] == "api/media/9"
+    assert result["linkText"] == "shot.png"
+
+
+def test_a_message_without_a_kept_upload_renders_no_media():
+    """A plain message must not gain an image or a link."""
+    result = probe(
+        """
+  var classes = [];
+  function walk(node) {
+    (node.children || []).forEach(function (child) {
+      classes.push(child.className);
+      walk(child);
+    });
+  }
+  walk(elements["messages"]);
+  process.stdout.write(JSON.stringify({ classes: classes }));
+"""
+    )
+
+    assert "media-image" not in result["classes"]
+    assert "media-link" not in result["classes"]
+
+
+def test_a_non_image_upload_renders_a_link_without_an_image():
+    """A video or file upload is offered as a link, not an image."""
+    result = probe(
+        """
+  messagePayloads.length = 0;
+  messagePayloads.push({ ok: true, logged_in: true, messages: [
+    { id: 10, source: "agent", destination: "user_wechat", kind: "file",
+      text: "[file message]", timestamp_ms: 10,
+      media: { kind: "file", name: "report.pdf" } }
+  ] });
+  messageIndex = 0;
+  intervalFn();
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var classes = [];
+  var link = null;
+  function walk(node) {
+    (node.children || []).forEach(function (child) {
+      classes.push(child.className);
+      if (child.className === "media-link") { link = child; }
+      walk(child);
+    });
+  }
+  walk(elements["messages"]);
+  process.stdout.write(JSON.stringify({
+    classes: classes,
+    linkHref: link ? link.href : null,
+    linkText: link ? link.textContent : null
+  }));
+"""
+    )
+
+    assert "media-image" not in result["classes"]
+    assert result["linkHref"] == "api/media/10"
+    assert result["linkText"] == "report.pdf"

@@ -154,17 +154,18 @@ def _config(tmp_path, **overrides):
 class Channel:
     """A running im_web channel plus its fake bridge."""
 
-    def __init__(self, tmp_path, **overrides) -> None:
+    def __init__(self, tmp_path, log_sink=None, **overrides) -> None:
         """Start the bridge and the HTTP server.
 
         Args:
             tmp_path: The pytest temporary directory.
+            log_sink: Optional sink exposing `write(text)`.
             **overrides: Config fields to replace.
         """
         self.config = _config(tmp_path, **overrides)
         self.bridge = BridgeThread(self.config.bridge_socket)
         self.bridge.start()
-        self.server = im_web_server.build_server(self.config)
+        self.server = im_web_server.build_server(self.config, log_sink=log_sink)
         self.port = self.server.server_address[1]
         self._thread = threading.Thread(
             target=self.server.serve_forever, daemon=True
@@ -270,6 +271,26 @@ def test_page_is_served_without_a_user_id(channel):
     assert "TopsailAI IM" in body
     assert "user_id" not in body
     assert "operator@im.wechat" not in body
+
+
+def test_page_hides_the_metadata_line_by_default(channel):
+    """The served page carries the metadata switch off unless configured on."""
+    status, body = channel.get("/")
+
+    assert status == 200
+    assert "var SHOW_META = false;" in body
+
+
+def test_page_shows_the_metadata_line_when_the_option_is_enabled(tmp_path):
+    """A channel configured with show_meta serves the page with the labels on."""
+    instance = Channel(tmp_path, show_meta=True)
+    try:
+        status, body = instance.get("/")
+    finally:
+        instance.close()
+
+    assert status == 200
+    assert "var SHOW_META = true;" in body
 
 
 def test_messages_endpoint_shows_inbound_text_without_user_id(channel):
@@ -616,6 +637,7 @@ def test_config_defaults_are_loopback(monkeypatch):
         "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES",
         "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS",
         "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR",
+        "TOPSAILAI_WEIXIN_IM_WEB_SHOW_META",
         "TOPSAILAI_WEIXIN_LEDGER_OBJECT",
         "TOPSAILAI_WEIXIN_MEDIA_DIR",
         "TOPSAILAI_WEIXIN_STATE_DIR",
@@ -632,6 +654,44 @@ def test_config_defaults_are_loopback(monkeypatch):
     assert resolved.operator_user == "user-a"
     assert resolved.allowed_hosts == im_web_config.DEFAULT_ALLOWED_HOSTS
     assert resolved.upload_dir.endswith(os.path.join("media", "im-web-uploads"))
+    assert resolved.show_meta is False
+
+
+def test_config_show_meta_is_off_by_default(monkeypatch):
+    """The metadata line is hidden unless the operator turns it on."""
+    monkeypatch.delenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", raising=False)
+
+    assert im_web_config.load_config().show_meta is False
+
+
+def test_config_show_meta_is_on_when_the_flag_is_set(monkeypatch):
+    """A truthy flag turns the metadata line on."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", "1")
+
+    assert im_web_config.load_config().show_meta is True
+
+
+def test_config_show_meta_accepts_the_other_true_spellings(monkeypatch):
+    """The flag reads the same spellings the listener's boolean flags use."""
+    for value in ("true", "yes", "on", "TRUE"):
+        monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", value)
+
+        assert im_web_config.load_config().show_meta is True
+
+
+def test_config_show_meta_is_off_for_every_false_spelling(monkeypatch):
+    """An explicit false spelling keeps the metadata line hidden."""
+    for value in ("0", "false", "no", "off", "FALSE"):
+        monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", value)
+
+        assert im_web_config.load_config().show_meta is False
+
+
+def test_config_show_meta_falls_back_on_an_empty_value(monkeypatch):
+    """An empty value means unset, so the default decides."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", "   ")
+
+    assert im_web_config.load_config().show_meta is False
 
 
 def test_config_upload_dir_follows_the_media_dir(monkeypatch, tmp_path):
@@ -1209,3 +1269,226 @@ def test_messages_endpoint_filters_the_durable_store_by_session(tmp_path):
 
     assert result["ok"] is True
     assert [message["text"] for message in result["messages"]] == ["answer a"]
+
+
+class _RecordingLog:
+    """Record channel log lines in memory."""
+
+    def __init__(self) -> None:
+        self.lines = []
+
+    def write(self, message: str) -> None:
+        """Record one line."""
+        self.lines.append(message)
+
+
+def test_a_refused_upload_writes_one_log_line(tmp_path):
+    """A refused upload must leave a diagnosable line in the channel log."""
+    log = _RecordingLog()
+    channel = Channel(tmp_path, log_sink=log, operator_user="")
+    try:
+        status, body = channel.post(
+            "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+        )
+    finally:
+        channel.close()
+
+    assert status == 400
+    refused = [line for line in log.lines if "media upload refused" in line]
+    assert len(refused) == 1
+    assert refused[0].startswith("im_web: media upload refused: name=shot.png")
+
+
+def test_a_bridge_refusal_writes_one_log_line(tmp_path):
+    """A bridge refusal must leave a diagnosable line in the channel log."""
+    log = _RecordingLog()
+    channel = Channel(tmp_path, log_sink=log)
+    channel.bridge.bridge.reply_for(
+        "send_media", {"ok": False, "error": "media path is outside the approved directories"}
+    )
+    try:
+        status, body = channel.post(
+            "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+        )
+    finally:
+        channel.close()
+
+    assert status == 400
+    failed = [line for line in log.lines if "media send failed" in line]
+    assert failed == [
+        "im_web: media send failed: kind=image "
+        "error=media path is outside the approved directories"
+    ]
+
+
+def _get_bytes(channel, path: str, host: str | None = None):
+    """Perform one GET request and return the status, headers and raw bytes."""
+    request = urllib.request.Request(channel.url(path))
+    if host is not None:
+        request.add_header("Host", host)
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, dict(response.headers), response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, dict(error.headers), error.read()
+
+
+def test_a_delivered_upload_is_kept_and_named_by_the_message_id(channel):
+    """A delivered upload stays on disk and the reply names its record."""
+    channel.bridge.bridge.reply_for("send_media", {"ok": True, "message_id": 7})
+
+    status, body = channel.post(
+        "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+    )
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload == {
+        "ok": True,
+        "sent": True,
+        "kind": "image",
+        "message_id": 7,
+    }
+    sent = channel.bridge.bridge.requests[0]
+    assert os.path.exists(sent["media_path"]), "a delivered upload is kept"
+
+
+def test_a_delivered_upload_is_served_by_its_message_id(channel):
+    """The page can fetch the bytes of the upload it sent."""
+    channel.bridge.bridge.reply_for("send_media", {"ok": True, "message_id": 7})
+    channel.post("/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS)
+
+    status, headers, body = _get_bytes(channel, "/api/media/7")
+
+    assert status == 200
+    assert body == b"png-bytes"
+    assert headers["Content-Type"] == "image/png"
+    assert headers["Content-Length"] == str(len(b"png-bytes"))
+
+
+def test_the_media_route_refuses_an_unknown_message_id(channel):
+    """A message the channel never indexed has no media to serve."""
+    status, headers, body = _get_bytes(channel, "/api/media/999")
+
+    assert status == 404
+    assert json.loads(body)["ok"] is False
+
+
+def test_the_media_route_refuses_a_foreign_host(channel):
+    """A foreign Host header must not reach the media route."""
+    channel.bridge.bridge.reply_for("send_media", {"ok": True, "message_id": 7})
+    channel.post("/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS)
+
+    status, headers, body = _get_bytes(channel, "/api/media/7", host="evil.example")
+
+    assert status == 403
+    assert json.loads(body)["error"] == "host not allowed"
+
+
+def test_the_media_route_refuses_a_path_like_message_id(channel):
+    """A traversal attempt has no indexed message to resolve against."""
+    status, headers, body = _get_bytes(channel, "/api/media/../../etc/passwd")
+
+    assert status == 404
+
+
+def test_a_message_with_a_kept_upload_carries_its_media_reference(channel):
+    """The message list names the media the page may show for one record."""
+    channel.bridge.bridge.reply_for("send_media", {"ok": True, "message_id": 7})
+    channel.post("/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS)
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for(
+        "recent",
+        {
+            "ok": True,
+            "messages": [
+                {
+                    "id": 7,
+                    "text": "[image message]",
+                    "kind": "image",
+                    "timestamp_ms": 1700000000000,
+                    "source": "agent",
+                    "destination": "user_wechat",
+                    "direction": "out",
+                    "delivery": "sent",
+                }
+            ],
+        },
+    )
+
+    status, body = channel.get("/api/messages")
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["messages"][0]["media"] == {"kind": "image", "name": "shot.png"}
+
+
+def test_a_message_without_a_kept_upload_carries_no_media_reference(channel):
+    """A pruned or unknown upload leaves the message as plain text."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for(
+        "recent",
+        {
+            "ok": True,
+            "messages": [
+                {
+                    "id": 8,
+                    "text": "[image message]",
+                    "kind": "image",
+                    "timestamp_ms": 1700000000000,
+                    "source": "agent",
+                    "destination": "user_wechat",
+                    "direction": "out",
+                    "delivery": "sent",
+                }
+            ],
+        },
+    )
+
+    status, body = channel.get("/api/messages")
+
+    payload = json.loads(body)
+    assert status == 200
+    assert "media" not in payload["messages"][0]
+
+
+def test_a_recorded_upload_whose_wechat_leg_failed_is_kept_and_shown(tmp_path):
+    """A recorded message is a success even when the WeChat leg failed."""
+    log = _RecordingLog()
+    channel = Channel(tmp_path, log_sink=log)
+    channel.bridge.bridge.reply_for(
+        "send_media",
+        {
+            "ok": True,
+            "accepted": True,
+            "sent": False,
+            "message_id": 9,
+            "reason": "ApiError: prepare failed",
+        },
+    )
+    try:
+        status, body = channel.post(
+            "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+        )
+        sent = channel.bridge.bridge.requests[0]
+        kept = os.path.exists(sent["media_path"])
+        served_status, _, served_body = _get_bytes(channel, "/api/media/9")
+    finally:
+        channel.close()
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload == {
+        "ok": True,
+        "sent": True,
+        "kind": "image",
+        "message_id": 9,
+    }
+    assert kept, "a recorded upload is kept for the page"
+    assert served_status == 200
+    assert served_body == b"png-bytes"
+    assert any("media recorded but not delivered" in line for line in log.lines)

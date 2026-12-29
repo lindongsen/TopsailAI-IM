@@ -82,13 +82,16 @@ def _parse(text: str):
     return json.loads(_run_node(script))
 
 
-def _page_script() -> str:
+def _page_script(show_meta: bool = False) -> str:
     """Return the whole page script, including the renderer and event wiring.
+
+    Args:
+        show_meta (bool): Whether the page is rendered with the metadata line.
 
     Returns:
         str: The JavaScript between the script tags.
     """
-    document = im_web_page.render_page()
+    document = im_web_page.render_page(show_meta=show_meta)
     start = document.index("<script>") + len("<script>")
     end = document.index("</script>")
     return document[start:end]
@@ -378,7 +381,7 @@ def test_meta_text_sits_inside_the_message_box():
         _run_node(
             _DOM_HARNESS
             + "\n"
-            + _page_script()
+            + _page_script(show_meta=True)
             + "\n"
             + """
 (async function () {
@@ -399,6 +402,60 @@ def test_meta_text_sits_inside_the_message_box():
     assert result["metaCount"] == 1
     assert "label label-source" in result["metaLabels"]
     assert "time" in result["metaLabels"]
+
+
+def test_meta_labels_are_hidden_by_default():
+    """The small metadata line is off by default, so only time and Quote remain."""
+    result = json.loads(
+        _run_node(
+            _DOM_HARNESS
+            + "\n"
+            + _page_script()
+            + "\n"
+            + """
+(async function () {
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var item = messageRows()[0];
+  var meta = item.children.filter(function (child) { return child.className === "meta"; });
+  process.stdout.write(JSON.stringify({
+    metaLabels: meta.length ? meta[0].children.map(function (c) { return c.className; }) : [],
+    metaText: meta.length ? meta[0].children.map(function (c) { return c.textContent; }) : []
+  }));
+})();
+"""
+        )
+    )
+
+    assert result["metaLabels"] == ["time", "quote-action"]
+    assert all("source:" not in text for text in result["metaText"])
+    assert all("destination:" not in text for text in result["metaText"])
+    assert all("kind:" not in text for text in result["metaText"])
+
+
+def test_meta_labels_appear_when_the_option_is_enabled():
+    """Enabling the option restores the source, destination and kind labels."""
+    result = json.loads(
+        _run_node(
+            _DOM_HARNESS
+            + "\n"
+            + _page_script(show_meta=True)
+            + "\n"
+            + """
+(async function () {
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var item = messageRows()[0];
+  var meta = item.children.filter(function (child) { return child.className === "meta"; });
+  process.stdout.write(JSON.stringify({
+    metaText: meta.length ? meta[0].children.map(function (c) { return c.textContent; }) : []
+  }));
+})();
+"""
+        )
+    )
+
+    assert "source: user_wechat" in result["metaText"]
+    assert "destination: agent" in result["metaText"]
+    assert "kind: text" in result["metaText"]
 
 
 def test_render_places_user_sources_right_and_keeps_the_reader_scroll():
@@ -452,7 +509,7 @@ def test_the_id_label_is_the_first_meta_label():
         _run_node(
             _DOM_HARNESS
             + "\n"
-            + _page_script()
+            + _page_script(show_meta=True)
             + "\n"
             + """
 (async function () {
@@ -473,3 +530,11 @@ def test_the_id_label_is_the_first_meta_label():
     assert result["texts"][0] == "#1"
     assert result["classes"][1] == "label label-source"
     assert result["texts"][1] == "source: user_wechat"
+
+
+def test_bubble_is_wide_enough_for_the_meta_row_to_stay_on_one_line():
+    """The bubble may grow to hold the whole meta row, so the row does not wrap."""
+    document = im_web_page.render_page()
+
+    assert ".message {\n    max-width: min(100%, 52rem);" in document
+    assert "width: 0;\n    min-width: 100%;" not in document

@@ -16,6 +16,10 @@ PAGE_SCRIPT = (
   // functions it drives directly; the page itself keeps them private.
   var __imweb = {};
 
+  // Whether the small message metadata line is shown. The server injects this
+  // from TOPSAILAI_WEIXIN_IM_WEB_SHOW_META, and it is off by default: the
+  // bubble colour already names the source.
+  var SHOW_META = __SHOW_META__;
   var messagesBox = document.getElementById("messages");
   var stateBox = document.getElementById("state");
   var noticeBox = document.getElementById("notice");
@@ -214,6 +218,27 @@ PAGE_SCRIPT = (
     return fragment;
   }
 
+  function renderMedia(message) {
+    var fragment = document.createDocumentFragment();
+    if (!message.media || !message.id) { return fragment; }
+    var source = "api/media/" + encodeURIComponent(message.id);
+    var name = message.media.name || "media";
+    if (message.media.kind === "image") {
+      var image = document.createElement("img");
+      image.className = "media-image";
+      image.src = source;
+      image.alt = name;
+      fragment.appendChild(image);
+    }
+    var link = document.createElement("a");
+    link.className = "media-link";
+    link.href = source;
+    link.download = name;
+    link.textContent = name;
+    fragment.appendChild(link);
+    return fragment;
+  }
+
   // A timestamp is shown in the reader's own locale, but with a relative form
   // for the recent past so a chat reads naturally, and a date separator is
   // inserted when the calendar day changes.
@@ -343,15 +368,17 @@ PAGE_SCRIPT = (
       label.textContent = (name ? name + ": " : "") + (value || "unknown");
       meta.appendChild(label);
     }
-    if (message.id) { appendLabel("", "#" + message.id, "label-id"); }
-    appendLabel("source", message.source, "label-source");
-    appendLabel("destination", message.destination, "label-destination");
-    appendLabel("kind", message.kind, "label-kind");
-    if (message.direction) { appendLabel("direction", message.direction, "label-secondary"); }
-    // An inbound record was never delivered anywhere, so its delivery label
-    // says nothing; only an outbound record or a failed one carries meaning.
-    if (message.delivery && (message.direction !== "in" || message.delivery === "failed")) {
-      appendLabel("delivery", message.delivery, "label-secondary");
+    if (SHOW_META) {
+      if (message.id) { appendLabel("", "#" + message.id, "label-id"); }
+      appendLabel("source", message.source, "label-source");
+      appendLabel("destination", message.destination, "label-destination");
+      appendLabel("kind", message.kind, "label-kind");
+      if (message.direction) { appendLabel("direction", message.direction, "label-secondary"); }
+      // An inbound record was never delivered anywhere, so its delivery label
+      // says nothing; only an outbound record or a failed one carries meaning.
+      if (message.delivery && (message.direction !== "in" || message.delivery === "failed")) {
+        appendLabel("delivery", message.delivery, "label-secondary");
+      }
     }
     var time = document.createElement("span");
     time.className = "time";
@@ -375,6 +402,7 @@ PAGE_SCRIPT = (
     } else {
       body.appendChild(renderMarkdown(message.text || ""));
     }
+    body.appendChild(renderMedia(message));
     item.appendChild(meta);
     item.appendChild(body);
     return item;

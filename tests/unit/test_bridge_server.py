@@ -2447,16 +2447,18 @@ def test_inject_btw_ignores_a_non_string_session_id(tmp_path):
 class MediaRecorder:
     """Capture media calls accepted by the bridge."""
 
-    def __init__(self, fail: bool = False) -> None:
+    def __init__(self, fail: bool = False, row_id: int | None = None) -> None:
         self.calls = []
         self._fail = fail
+        self._row_id = row_id
 
     async def __call__(
         self, user_id: str, media_path: str, kind: str, fallback_as_file: bool
-    ) -> None:
+    ) -> int | None:
         self.calls.append((user_id, media_path, kind, fallback_as_file))
         if self._fail:
             raise RuntimeError("media transport down")
+        return self._row_id
 
 
 def test_send_media_accepts_an_allowlisted_file(tmp_path):
@@ -3012,7 +3014,6 @@ def test_send_media_now_reports_transport_failure(tmp_path):
     assert reply["to"] == "user-a"
     assert shared.peek_pending_reply() == "user-a"
 
-
 def test_send_media_now_without_media_transport_is_an_error(tmp_path):
     """A bridge built without a media callback must say so, not claim success."""
     root = tmp_path / "approved"
@@ -3353,3 +3354,225 @@ def test_recent_rejects_a_non_positive_cursor(tmp_path):
     reply = _run(scenario())
     assert reply["ok"] is False
     assert "after_id" in reply["error"]
+
+
+def test_send_media_reports_the_persisted_row_id(tmp_path):
+    """The bridge passes the outbound record id back to the caller."""
+    root = tmp_path / "approved"
+    root.mkdir()
+    media = root / "photo.jpg"
+    media.write_bytes(b"jpeg")
+    socket_path = str(tmp_path / "bridge-media-row.sock")
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    recorder = MediaRecorder(row_id=42)
+    server = bridge_server.BridgeServer(
+        socket_path,
+        shared,
+        Recorder(),
+        send_media=recorder,
+        outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "send_media",
+                    "to": "user-a",
+                    "media_path": str(media),
+                    "kind": "image",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply == {"ok": True, "message_id": 42}
+
+
+def test_send_media_omits_the_row_id_when_nothing_was_recorded(tmp_path):
+    """A send with no persisted record keeps the plain reply shape."""
+    root = tmp_path / "approved"
+    root.mkdir()
+    media = root / "photo.jpg"
+    media.write_bytes(b"jpeg")
+    socket_path = str(tmp_path / "bridge-media-norow.sock")
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    recorder = MediaRecorder()
+    server = bridge_server.BridgeServer(
+        socket_path,
+        shared,
+        Recorder(),
+        send_media=recorder,
+        outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "send_media",
+                    "to": "user-a",
+                    "media_path": str(media),
+                    "kind": "image",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply == {"ok": True}
+
+
+def test_send_media_now_reports_the_persisted_row_id(tmp_path):
+    """The immediate send also names the record it wrote."""
+    root = tmp_path / "approved"
+    root.mkdir()
+    media = root / "photo.jpg"
+    media.write_bytes(b"jpeg")
+    socket_path = str(tmp_path / "bridge-media-now-row.sock")
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    shared.mark_pending_reply("user-a")
+    recorder = MediaRecorder(row_id=43)
+    server = bridge_server.BridgeServer(
+        socket_path,
+        shared,
+        Recorder(),
+        send_media=recorder,
+        outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "send_media_now",
+                    "media_path": str(media),
+                    "kind": "image",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply == {"ok": True, "sent": True, "to": "user-a", "message_id": 43}
+
+
+class MediaResultRecorder:
+    """Return a listener-shaped media result instead of a bare row id."""
+
+    def __init__(self, result) -> None:
+        self.calls = []
+        self._result = result
+
+    async def __call__(
+        self, user_id: str, media_path: str, kind: str, fallback_as_file: bool
+    ):
+        self.calls.append((user_id, media_path, kind, fallback_as_file))
+        return self._result
+
+
+def test_send_media_reports_a_recorded_message_whose_wechat_leg_failed(tmp_path):
+    """A recorded message is accepted even when the WeChat leg failed."""
+    root = tmp_path / "approved"
+    root.mkdir()
+    media = root / "photo.jpg"
+    media.write_bytes(b"jpeg")
+    socket_path = str(tmp_path / "bridge-media-accepted.sock")
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    recorder = MediaResultRecorder(
+        bridge_server.MediaSendResult(
+            row_id=51, sent=False, reason="ApiError: prepare failed"
+        )
+    )
+    server = bridge_server.BridgeServer(
+        socket_path,
+        shared,
+        Recorder(),
+        send_media=recorder,
+        outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "send_media",
+                    "to": "user-a",
+                    "media_path": str(media),
+                    "kind": "image",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is True
+    assert reply["accepted"] is True
+    assert reply["sent"] is False
+    assert reply["message_id"] == 51
+    assert reply["reason"] == "ApiError: prepare failed"
+
+
+def test_send_media_now_reports_a_recorded_message_whose_wechat_leg_failed(tmp_path):
+    """The immediate send keeps the recipient and the failure reason."""
+    root = tmp_path / "approved"
+    root.mkdir()
+    media = root / "photo.jpg"
+    media.write_bytes(b"jpeg")
+    socket_path = str(tmp_path / "bridge-media-now-accepted.sock")
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    shared.mark_pending_reply("user-a")
+    recorder = MediaResultRecorder(
+        bridge_server.MediaSendResult(
+            row_id=52, sent=False, reason="ApiError: prepare failed"
+        )
+    )
+    server = bridge_server.BridgeServer(
+        socket_path,
+        shared,
+        Recorder(),
+        send_media=recorder,
+        outbound_media_dirs=(str(root),),
+        channel_policy=_weixin_policy(shared),
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "send_media_now",
+                    "media_path": str(media),
+                    "kind": "image",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is True
+    assert reply["accepted"] is True
+    assert reply["sent"] is False
+    assert reply["to"] == "user-a"
+    assert reply["message_id"] == 52
+    assert reply["reason"] == "ApiError: prepare failed"
+    assert shared.peek_pending_reply() == "user-a"

@@ -19,6 +19,7 @@ import json
 import os
 import socket
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
@@ -64,7 +65,39 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 SendText = Callable[[str, str], Awaitable[None]]
-SendMedia = Callable[[str, str, str, bool], Awaitable[None]]
+
+
+@dataclass
+class MediaSendResult:
+    """The outcome of one media send: the persisted row and the WeChat leg.
+
+    The durable im_bridge row is the success boundary. `sent` names only the
+    WeChat leg, so a recorded message whose WeChat send failed is still an
+    accepted send and the failure stays a service-layer diagnostic.
+    """
+
+    row_id: int | None = None
+    sent: bool = False
+    reason: str = ""
+
+    @property
+    def accepted(self) -> bool:
+        """Return whether the message was persisted before the send.
+
+        Returns:
+            bool: True when the store returned a positive local row id.
+        """
+        return isinstance(self.row_id, int) and self.row_id > 0
+
+
+# A media send returns the persisted row id of the outbound record it wrote, or
+# None when no message bus recorded it. The bridge passes that id back to the
+# caller so a reader can name the record the media belongs to. A listener that
+# reports the WeChat leg separately returns a `MediaSendResult` instead; a bare
+# row id keeps the older reply shape for callers that only record.
+SendMedia = Callable[
+    [str, str, str, bool], Awaitable["MediaSendResult | int | None"]
+]
 
 # Feeds one synthetic inbound message through the listener's own intake, so an
 # injected message passes the same allowlist, command dispatch, short-message
@@ -447,6 +480,40 @@ class BridgeServer:
             return None, {"ok": False, "error": refusal}
         return (media_path.strip(), kind, fallback_as_file), None
 
+    def _media_reply(
+        self, result: "MediaSendResult | int | None", to: str | None = None
+    ) -> dict[str, Any]:
+        """Build the reply for one media send from the listener's result.
+
+        A `MediaSendResult` separates the durable record from the WeChat leg:
+        the row is the success boundary, so a recorded message whose WeChat
+        send failed still answers `ok` and carries the failure as `reason`.
+        A bare row id keeps the older reply shape for callers that only record.
+
+        Args:
+            result (MediaSendResult | int | None): What the listener returned.
+            to (str | None): The recipient, when the action names one.
+
+        Returns:
+            dict[str, Any]: The reply for the caller.
+        """
+        reply: dict[str, Any] = {"ok": True}
+        if to is not None:
+            reply["to"] = to
+        if isinstance(result, MediaSendResult):
+            reply["accepted"] = result.accepted
+            reply["sent"] = result.sent
+            if isinstance(result.row_id, int) and result.row_id > 0:
+                reply["message_id"] = result.row_id
+            if not result.sent and result.reason:
+                reply["reason"] = result.reason
+            return reply
+        if to is not None:
+            reply["sent"] = True
+        if isinstance(result, int) and result > 0:
+            reply["message_id"] = result
+        return reply
+
     async def _action_send_media(self, request: dict[str, Any]) -> dict[str, Any]:
         """Validate and send one image, video, voice message, or file."""
         user_id = request.get("to")
@@ -464,7 +531,9 @@ class BridgeServer:
             return {"ok": False, "error": "media sending is not configured"}
         try:
             path = self._validate_media_path(media_path, kind)
-            await self._send_media(user_id, str(path), kind, fallback_as_file)
+            result = await self._send_media(
+                user_id, str(path), kind, fallback_as_file
+            )
         except ValueError as error:
             return {"ok": False, "error": str(error)}
         except Exception as error:
@@ -472,7 +541,7 @@ class BridgeServer:
                 f"media send failed: {type(error).__name__}: {error}"
             )
             return {"ok": False, "error": f"media send failed: {error}"}
-        return {"ok": True}
+        return self._media_reply(result)
 
     async def _action_send_media_now(self, request: dict[str, Any]) -> dict[str, Any]:
         """Send one media item to the waiting conversation, keeping the marker.
@@ -517,7 +586,9 @@ class BridgeServer:
             return {"ok": False, "error": "media sending is not configured"}
         try:
             path = self._validate_media_path(media_path, kind)
-            await self._send_media(user_id, str(path), kind, fallback_as_file)
+            result = await self._send_media(
+                user_id, str(path), kind, fallback_as_file
+            )
         except ValueError as error:
             return {"ok": False, "error": str(error)}
         except Exception as error:
@@ -529,7 +600,7 @@ class BridgeServer:
                 "error": f"media send failed: {error}",
                 "to": user_id,
             }
-        return {"ok": True, "sent": True, "to": user_id}
+        return self._media_reply(result, to=user_id)
 
     async def _action_reply_pending(self, request: dict[str, Any]) -> dict[str, Any]:
         """Send text to the conversation that is waiting for a reply.

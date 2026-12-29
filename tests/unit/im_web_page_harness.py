@@ -18,9 +18,13 @@ import pytest
 import im_web_page
 
 
-def page_script() -> str:
-    """Return the whole page script, including the renderer and event wiring."""
-    document = im_web_page.render_page()
+def page_script(show_meta: bool = False) -> str:
+    """Return the whole page script, including the renderer and event wiring.
+
+    Args:
+        show_meta (bool): Whether the page is rendered with the metadata line.
+    """
+    document = im_web_page.render_page(show_meta=show_meta)
     start = document.index("<script>") + len("<script>")
     end = document.index("</script>")
     return document[start:end]
@@ -181,16 +185,20 @@ global.setInterval = function (fn) { intervalFn = fn; return 1; };
 """
 
 
-def probe(body: str) -> dict:
+def probe(body: str, show_meta: bool = False) -> dict:
     """Run one probe body after the page script and return its JSON result.
 
     The page script is one IIFE that exposes its internals on ``__imweb``; the
     probe body reaches them through that object.
+
+    Args:
+        body (str): The probe body to run after the page script.
+        show_meta (bool): Whether the page is rendered with the metadata line.
     """
     script = (
         HARNESS
         + "\n"
-        + page_script()
+        + page_script(show_meta=show_meta)
         + "\n(async function () {\n"
         + "  await new Promise(function (resolve) { setTimeout(resolve, 0); });\n"
         + "  var showNotice = __imweb.showNotice;\n"

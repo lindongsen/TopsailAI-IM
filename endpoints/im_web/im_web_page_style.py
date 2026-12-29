@@ -103,7 +103,7 @@ PAGE_STYLE = '''
     gap: 0.6rem;
   }
   .message {
-    max-width: min(100%, 72%);
+    max-width: min(100%, 52rem);
     width: fit-content;
     box-sizing: border-box;
     padding: 0.55rem 0.85rem;
@@ -131,8 +131,6 @@ PAGE_STYLE = '''
     gap: 0.3rem;
     margin-bottom: 0.35rem;
     font-size: 0.7rem;
-    width: 0;
-    min-width: 100%;
   }
   .message .label {
     padding: 0.08rem 0.35rem;
@@ -214,6 +212,8 @@ PAGE_STYLE = '''
     padding: 0.1rem 0.6rem;
     margin: 0.2rem 0;
   }
+  .message .body .media-image { display: block; max-width: 100%; max-height: 24rem; margin: 0.4rem 0; border-radius: 0.25rem; }
+  .message .body .media-link { display: inline-block; margin: 0.2rem 0; font-size: 0.85rem; }
   .empty { color: var(--muted); font-size: 0.9rem; text-align: center; margin: 2rem 0; }
   #scroll-hint {
     position: absolute;
@@ -229,8 +229,7 @@ PAGE_STYLE = '''
     box-shadow: var(--shadow);
     z-index: 2;
   }
-  #scroll-hint[hidden] { display: none; }
-  form {
+  #scroll-hint[hidden] { display: none; }  form {
     display: flex;
     gap: 0.5rem;
     padding: 0.75rem 1rem;

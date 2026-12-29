@@ -101,12 +101,21 @@ class ImWebChannel:
             log_sink: Optional sink exposing `write(text)`.
         """
         self._config = config
+        self._log = log_sink
         self._uploads = im_web_media.UploadStore(config.upload_dir, log=log_sink)
         self._ledger = im_web_ledger.LedgerReader(config.ledger_object)
 
+    def _write_log(self, text: str) -> None:
+        """Write one line to the log sink when one is configured.
+
+        Args:
+            text (str): The line to record.
+        """
+        if self._log is not None:
+            self._log.write("im_web: " + text)
+
     def messages(self, after_id=None, before_id=None, session_id=""):
         """Read the newest messages in both directions and the login state.
-
         When the bridge socket is unreachable the listener is not running, so
         the read falls back to the durable message store and reports that the
         listener is down. A store that cannot be read is still an explicit
@@ -130,8 +139,42 @@ class ImWebChannel:
         return {
             "ok": True,
             "logged_in": bool(state.get("logged_in")),
-            "messages": [_visible(message) for message in messages],
+            "messages": [self._with_media(message) for message in messages],
         }
+
+    def _with_media(self, message):
+        """Add the media reference the page may show for one message.
+
+        A media message the channel sent carries only the placeholder text, so
+        the page needs the upload it kept to show the image itself. The
+        reference is added only when the upload is still kept, so a message
+        whose file was pruned shows its text and nothing broken.
+
+        Args:
+            message (dict): One message as the bridge reported it.
+
+        Returns:
+            dict: The visible fields, plus `media` when an upload is kept.
+        """
+        visible = _visible(message)
+        media = self._uploads.lookup(message.get("id"))
+        if media is not None:
+            visible["media"] = {
+                "kind": media["kind"],
+                "name": media["name"],
+            }
+        return visible
+
+    def media(self, message_id):
+        """Return the kept upload one persisted message may show.
+
+        Args:
+            message_id (str): The persisted row id from the request path.
+
+        Returns:
+            dict | None: The upload record, or None when it is unknown.
+        """
+        return self._uploads.lookup(message_id)
 
     def ledger_folder(self, path="."):
         """List one configured ledger folder through topsailai-data."""
@@ -173,7 +216,7 @@ class ImWebChannel:
             "ok": True,
             "logged_in": False,
             "durable": True,
-            "messages": [_visible(message) for message in messages],
+            "messages": [self._with_media(message) for message in messages],
         }
 
     def send(self, text):
@@ -261,11 +304,15 @@ class ImWebChannel:
     def send_media(self, name, stream, length):
         """Store one upload and ask the bridge to send it to WeChat.
 
-        The file lives only for this send: it is deleted once the bridge
-        answers, whether the send succeeded or failed, so the upload directory
-        cannot grow with every screenshot. Media goes to WeChat only and is not
-        injected into the agent's intake, because the operator asked to send it
-        to the conversation, not to start an agent turn.
+        The durable im_bridge record is the success boundary: once the bridge
+        reports the message was recorded, the upload is kept for a bounded
+        display window and indexed by the persisted message id, so the page can
+        show the media it sent. A failed WeChat leg is a service-layer
+        diagnostic and does not turn a recorded message into a refused send.
+        A refused or unrecorded send deletes its file at once, because nothing
+        will ever display it. Media goes to WeChat only and is not injected
+        into the agent's intake, because the operator asked to send it to the
+        conversation, not to start an agent turn.
 
         Args:
             name (str): The uploaded file name.
@@ -273,29 +320,53 @@ class ImWebChannel:
             length (int): The declared body length in bytes.
 
         Returns:
-            dict: `ok`, `sent`, `kind`, and `error` when the send failed.
+            dict: `ok`, `sent`, `kind`, `message_id` when the bridge reported
+                one, and `error` when the send failed.
         """
         refusal = self.media_refusal(name, length)
         if refusal:
+            self._write_log(f"media upload refused: name={name} reason={refusal}")
             return {"ok": False, "error": refusal}
         kind = im_web_media.kind_for(name)
         try:
             path = self._uploads.save(name, stream, length)
         except (OSError, ValueError) as error:
+            self._write_log(f"media upload could not be stored: {error}")
             return {"ok": False, "error": f"upload could not be stored: {error}"}
         try:
             reply = im_web_bridge.send_media(
                 self._config, self._config.operator_user, path, kind
             )
         except im_web_bridge.BridgeError as error:
-            return {"ok": False, "error": str(error)}
-        finally:
             self._uploads.remove(path)
+            self._write_log(f"media send failed: kind={kind} error={error}")
+            return {"ok": False, "error": str(error)}
         if not reply.get("ok"):
+            self._uploads.remove(path)
+            self._write_log(
+                f"media send failed: kind={kind} "
+                f"error={reply.get('error') or 'the bridge refused the media send'}"
+            )
             return {
                 "ok": False,
                 "error": reply.get("error") or "the bridge refused the media send",
             }
+        message_id = reply.get("message_id")
+        if isinstance(message_id, int) and not isinstance(message_id, bool) and message_id > 0:
+            self._uploads.remember(message_id, path, kind, name)
+            if not reply.get("sent", True):
+                self._write_log(
+                    f"media recorded but not delivered: kind={kind} "
+                    f"message_id={message_id} "
+                    f"reason={reply.get('reason') or 'unknown'}"
+                )
+            return {
+                "ok": True,
+                "sent": True,
+                "kind": kind,
+                "message_id": message_id,
+            }
+        self._uploads.remove(path)
         return {"ok": True, "sent": True, "kind": kind}
 
 
@@ -307,6 +378,9 @@ class ImWebHandler(BaseHTTPRequestHandler):
     # replaced by the listener-style log the caller supplies.
     channel: ImWebChannel | None = None
     allowed_hosts: tuple[str, ...] = ()
+    # Whether the page shows the small message metadata line; bound from the
+    # channel configuration by build_server.
+    show_meta: bool = False
     log_sink = None
 
     def log_message(self, format, *args):  # noqa: A002 (stdlib signature)
@@ -389,7 +463,7 @@ class ImWebHandler(BaseHTTPRequestHandler):
             return
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
-            self._send_html(200, render_page())
+            self._send_html(200, render_page(show_meta=self.show_meta))
             return
         if path == "/api/messages":
             query = parse_qs(urlsplit(self.path).query)
@@ -409,6 +483,9 @@ class ImWebHandler(BaseHTTPRequestHandler):
                 ),
             )
             return
+        if path.startswith("/api/media/"):
+            self._get_media(path[len("/api/media/"):])
+            return
         if path == "/api/ledger/tree":
             query = parse_qs(urlsplit(self.path).query)
             result = self.channel.ledger_folder((query.get("path") or ["."])[0])
@@ -420,6 +497,41 @@ class ImWebHandler(BaseHTTPRequestHandler):
             self._send_json(200 if result.get("ok") else 400, result)
             return
         self._send_json(404, {"ok": False, "error": "not found"})
+
+    def _get_media(self, message_id: str) -> None:
+        """Serve the kept upload one persisted message may show.
+
+        The route answers only a message id the channel itself indexed, so a
+        path cannot be named by the caller and a traversal has nothing to
+        resolve against. The file is streamed in bounded chunks, so one large
+        video cannot exhaust memory.
+
+        Args:
+            message_id (str): The persisted row id from the request path.
+        """
+        media = self.channel.media(message_id)
+        if media is None:
+            self._send_json(404, {"ok": False, "error": "media not found"})
+            return
+        try:
+            size = media["path"].stat().st_size
+            handle = open(media["path"], "rb")
+        except OSError as error:
+            self._send_json(404, {"ok": False, "error": f"media unavailable: {error}"})
+            return
+        with handle:
+            self.send_response(200)
+            self.send_header("Content-Type", media["content_type"])
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            remaining = size
+            while remaining > 0:
+                chunk = handle.read(min(im_web_media.CHUNK_BYTES, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
 
     def _read_length(self):
         """Read the declared body length, or report why it is unusable.
@@ -513,6 +625,9 @@ class ImWebHandler(BaseHTTPRequestHandler):
         if refusal:
             # The body is deliberately not read: a refused upload must not be
             # written anywhere, and the connection closes with the reply.
+            self.channel._write_log(
+                f"media upload refused: name={name} reason={refusal}"
+            )
             self.close_connection = True
             self._send_json(400, {"ok": False, "error": refusal})
             return
@@ -556,11 +671,25 @@ def build_server(config: ImWebConfig, log_sink=None) -> ThreadingHTTPServer:
     BoundHandler.allowed_hosts = tuple(
         host.lower() for host in config.allowed_hosts
     )
+    BoundHandler.show_meta = bool(config.show_meta)
     BoundHandler.log_sink = log_sink
 
     server = ThreadingHTTPServer((config.host, config.port), BoundHandler)
     server.daemon_threads = True
     return server
+
+
+class StderrLog:
+    """Write channel log lines to stderr, which the unit sends to journald."""
+
+    def write(self, message: str) -> None:
+        """Write one line to stderr and flush it.
+
+        Args:
+            message (str): The line to record.
+        """
+        sys.stderr.write(f"[weixin-im-web] {message}\n")
+        sys.stderr.flush()
 
 
 def main() -> int:
@@ -570,7 +699,7 @@ def main() -> int:
         int: Process exit code.
     """
     config = load_config()
-    server = build_server(config)
+    server = build_server(config, log_sink=StderrLog())
     host, port = server.server_address[:2]
     sys.stderr.write(f"[weixin-im-web] listening on http://{host}:{port}\n")
     sys.stderr.flush()

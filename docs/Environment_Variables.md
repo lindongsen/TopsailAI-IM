@@ -79,6 +79,7 @@ the gateway file wins over the default here.
 | `TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES` | int | `50` | How many recent messages the page asks the bridge for, both directions included; clamped to the bridge's own limit of 50 |
 | `TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS` | csv | `localhost,127.0.0.1,::1` | Host names the channel answers to; a request with any other Host header is refused, so a foreign page cannot reach the loopback port through DNS rebinding. An empty value falls back to the loopback names rather than disabling the check |
 | `TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR` | path | `<TOPSAILAI_WEIXIN_MEDIA_DIR or <state>/media>/im-web-uploads` | Directory an uploaded file is written to before the bridge sends it. It must sit inside one of the listener's approved outbound-media roots (`TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS`), or the bridge refuses the send; an empty value derives the default above rather than disabling uploads |
+| `TOPSAILAI_WEIXIN_IM_WEB_SHOW_META` | bool | `0` | Whether the page shows the small message metadata line (the compact `#<id>`, `source`, `destination`, `kind`, `direction`, `delivery`). Off by default, because the bubble colour already names the source; `0`, `false`, `no`, `off` and an empty value keep it hidden, any other value shows it |
 | `TOPSAILAI_WEIXIN_LEDGER_OBJECT` | string | empty | topsailai-data object id displayed by the im_web ledger browser; empty disables the browser and no deployment-specific object is guessed |
 
 The bridge socket and timeout follow the listener's own settings:
@@ -340,6 +341,18 @@ false spelling (`0`, `false`, `no`, `off`) disables it, so a typo cannot silentl
 silence the notices. The Module runs inside the agent process, so the value
 reaches it through the listener's environment and a running agent must be
 restarted to pick up a change.
+
+`TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY` (bool, default `1`) controls
+whether the Manager's `ac` start, btw and stop notices carry the call content —
+the task of a start, the message of a btw, and the reason of a stop — in
+addition to the endpoint and target. The Manager is recognised by the absence of
+`TOPSAILAI_TASK_ID`, the same discriminator the reply and summary hooks use; a
+member agent always keeps the metadata-only notice, because the Manager reports
+the member's result and a second copy of its text would only duplicate it. The
+text is bounded to one line of 240 characters and a payload string the core
+already replaced with its truncation marker is dropped rather than forwarded.
+It is on by default and only an explicit false spelling (`0`, `false`, `no`,
+`off`) turns the content off while keeping the metadata-only notice.
 
 ### Summary WeChat notification
 

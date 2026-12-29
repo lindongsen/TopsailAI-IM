@@ -38,4 +38,5 @@ Feature: Local im_web channel
     And the im_web channel is running against the bridge socket
     When the operator uploads the image "shot.png" on the page
     Then the image is sent to the operator
-    And the uploaded file is deleted from the upload directory
+    And the uploaded file is kept for the page to show
+    And the page serves the uploaded image by its message id

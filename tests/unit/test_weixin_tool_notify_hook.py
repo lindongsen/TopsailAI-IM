@@ -42,12 +42,14 @@ def isolate_env(monkeypatch):
     for name in (
         "TOPSAILAI_SESSION_ID",
         "TOPSAILAI_AGENT_NAME",
+        "TOPSAILAI_TASK_ID",
         "TOPSAILAI_WEIXIN_ALLOWED_USERS",
         "TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT",
         "TOPSAILAI_WEIXIN_STATE_DIR",
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET",
         "TOPSAILAI_WEIXIN_TIMEOUT_MS",
         "TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED",
+        "TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -58,8 +60,19 @@ def _task_pool(action, **extra):
     return {"tool_name": "ai_team_tool-operate_task_pool", "argument_values": values}
 
 
-def _ac(argv):
-    return {"tool_name": "ac_tool-execute_ac_command", "argument_values": {"argv": argv}}
+def _ac(argv, **extra):
+    values = {"argv": argv}
+    values.update(extra)
+    return {"tool_name": "ac_tool-execute_ac_command", "argument_values": values}
+
+
+def _as_member(monkeypatch):
+    """Mark the hook as running for a member agent.
+
+    TopsailAI sets TOPSAILAI_TASK_ID for a member and leaves it absent for the
+    Manager, so setting it is what makes the notice metadata-only.
+    """
+    monkeypatch.setenv("TOPSAILAI_TASK_ID", "task-7")
 
 
 def test_task_pool_submit_notifies_after(hook):
@@ -99,7 +112,9 @@ def test_task_pool_btw_and_cancel_notify_after(hook):
     assert "cancel task task-7, task-8" in hook.build_notice(cancel)
 
 
-def test_ac_mutating_commands_notify_after(hook):
+def test_ac_mutating_commands_notify_after(hook, monkeypatch):
+    """A member's mutating notice names the target and never the text."""
+    _as_member(monkeypatch)
     for argv, expected in (
         (["stop", "ac.topsail", "res_abc"], "ac stop ac.topsail res_abc"),
         (["btw", "ac.topsail", "res_abc", "hello world"], "ac btw ac.topsail res_abc"),
@@ -162,7 +177,9 @@ def test_ac_start_task_from_stdin_is_named(hook):
     assert "task from stdin" in text
 
 
-def test_ac_start_task_summary_is_bounded_and_one_line(hook):
+def test_ac_start_task_summary_is_bounded_and_one_line(hook, monkeypatch):
+    """A member's launch task is cut at the launch-task bound."""
+    _as_member(monkeypatch)
     payload = _ac([
         "start", "ac.topsail", "ignored",
         "--profile", "res_x", "--folder", "/a/b",
@@ -175,6 +192,92 @@ def test_ac_start_task_summary_is_bounded_and_one_line(hook):
     assert len(summary) <= hook.TASK_SUMMARY_CHARS
     assert summary.endswith(hook.TASK_SUMMARY_ELLIPSIS)
     assert "line one line two" in summary
+
+
+def test_manager_ac_start_task_summary_uses_the_wider_bound(hook):
+    """The Manager's launch task is cut at the wider content bound."""
+    payload = _ac([
+        "start", "ac.topsail", "ignored",
+        "--profile", "res_x", "--folder", "/a/b",
+        "--task", "line one\nline two " + "x" * 400, "--yes",
+    ])
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    task_line = [line for line in text.splitlines() if "task:" in line][0]
+    summary = task_line.split("task:", 1)[1].strip()
+    assert len(summary) <= hook.MANAGER_CONTENT_CHARS
+    assert len(summary) > hook.TASK_SUMMARY_CHARS
+    assert summary.endswith(hook.TASK_SUMMARY_ELLIPSIS)
+
+def test_manager_ac_btw_carries_the_message_text(hook):
+    """The Manager's btw notice names the message it sends."""
+    payload = _ac(["btw", "ac.topsail", "res_abc", "please re-run the suite"])
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    assert "ac btw ac.topsail res_abc" in text
+    assert "message: please re-run the suite" in text
+
+
+def test_manager_ac_stop_carries_the_reason_text(hook):
+    """The Manager's stop notice names the reason it stops."""
+    payload = _ac(["stop", "ac.topsail", "res_abc", "--reason", "task finished"])
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    assert "ac stop ac.topsail res_abc" in text
+    assert "reason: task finished" in text
+
+
+def test_manager_ac_content_is_bounded_to_one_line(hook):
+    """A long Manager message is cut at the content bound on one line."""
+    payload = _ac(["btw", "ac.topsail", "res_abc", "y" * 600])
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    message_line = [line for line in text.splitlines() if "message:" in line][0]
+    summary = message_line.split("message:", 1)[1].strip()
+    assert len(summary) <= hook.MANAGER_CONTENT_CHARS
+    assert summary.endswith(hook.TASK_SUMMARY_ELLIPSIS)
+
+
+def test_member_ac_notices_never_carry_content(hook, monkeypatch):
+    """A member keeps the metadata-only notice even for btw and stop."""
+    _as_member(monkeypatch)
+    btw = _ac(["btw", "ac.topsail", "res_abc", "secret message text"])
+    btw["duration_sec"] = 0.1
+    assert "message:" not in hook.build_notice(btw)
+    stop = _ac(["stop", "ac.topsail", "res_abc", "--reason", "a reason"])
+    stop["duration_sec"] = 0.1
+    assert "reason:" not in hook.build_notice(stop)
+
+
+def test_manager_content_switch_off_keeps_metadata_only(hook, monkeypatch):
+    """An explicit false spelling drops the content but keeps the notice."""
+    monkeypatch.setenv(hook.MANAGER_CONTENT_ENV, "0")
+    payload = _ac(["btw", "ac.topsail", "res_abc", "please re-run the suite"])
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    assert "ac btw ac.topsail res_abc" in text
+    assert "message:" not in text
+
+
+def test_manager_content_drops_the_core_truncation_marker(hook):
+    """A text the core replaced with its marker is not forwarded."""
+    payload = _ac(["btw", "ac.topsail", "res_abc", hook.CORE_TRUNCATED_MARKER])
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    assert "message:" not in text
+    assert hook.CORE_TRUNCATED_MARKER not in text
+
+
+def test_manager_ac_start_with_stdin_task_names_the_stdin_summary(hook):
+    """A Manager start whose task travels on stdin shows the stdin summary."""
+    payload = _ac(
+        ["start", "ac.topsail", "ignored", "--profile", "res_x",
+         "--folder", "/a/b", "--task", "-", "--yes"],
+        stdin_text="the long task body that travels on stdin",
+    )
+    payload["duration_sec"] = 0.1
+    text = hook.build_notice(payload)
+    assert "task from stdin: the long task body that travels on stdin" in text
 
 
 def test_ac_start_without_task_omits_the_task_line(hook):
@@ -378,7 +481,7 @@ def test_control_start_notice_reports_the_launch_parameters(hook, monkeypatch):
     assert ".../work/workspace" in text
     assert "task: optimize the tool call notice" in text
 
-    def old_summary(command, argv):
+    def old_summary(command, argv, values, content_chars):
         positionals = hook._ac_positionals(argv, command)
         parts = [command] + positionals[:2]
         return " ".join(parts)
@@ -483,4 +586,7 @@ def test_weixin_env_template_declares_the_tool_notify_switch():
         env_file = handle.read()
     assert (
         'TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED="${TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED:-1}"'
+    ) in env_file
+    assert (
+        'TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY="${TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY:-1}"'
     ) in env_file
