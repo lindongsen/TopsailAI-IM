@@ -26,6 +26,17 @@ PAGE_SCRIPT = r'''
   var messages = [];
   var lastKey = "";
   var hintBox = document.getElementById("scroll-hint");
+  var sessionFilter = document.getElementById("session-filter");
+  // The session filter is a plain text box: an empty value shows every
+  // session, and a non-empty value narrows the list to that one session.
+  function sessionQuery() {
+    var value = sessionFilter && sessionFilter.value ? sessionFilter.value.trim() : "";
+    return value ? "session_id=" + encodeURIComponent(value) : "";
+  }
+  function queryString(parts) {
+    var kept = parts.filter(function (part) { return !!part; });
+    return kept.length ? "?" + kept.join("&") : "";
+  }
   // A message whose source belongs to the user sits on the right, and the
   // bubble background colour names the source instead of the small label text.
   var USER_SOURCES = { user_wechat: true, im_web: true };
@@ -462,11 +473,11 @@ PAGE_SCRIPT = r'''
   function cursor(name) {
     if (!messages.length) { return ""; }
     var message = name === "before_id" ? messages[0] : messages[messages.length - 1];
-    return message.id ? "?" + name + "=" + encodeURIComponent(message.id) : "";
+    return message.id ? name + "=" + encodeURIComponent(message.id) : "";
   }
 
   function refresh(initial) {
-    var suffix = initial ? "" : cursor("after_id");
+    var suffix = queryString([initial ? "" : cursor("after_id"), sessionQuery()]);
     fetch("api/messages" + suffix, { cache: "no-store" })
       .then(function (response) { return response.json(); })
       .then(function (payload) {
@@ -486,7 +497,7 @@ PAGE_SCRIPT = r'''
 
   function loadOlder() {
     if (loadingOlder) { return; }
-    var suffix = cursor("before_id");
+    var suffix = queryString([cursor("before_id"), sessionQuery()]);
     if (!suffix) { return; }
     loadingOlder = true;
     var previousHeight = messagesBox.scrollHeight;
@@ -627,6 +638,16 @@ PAGE_SCRIPT = r'''
       if (textBox.style && textBox.style.height) { localStorage.setItem("topsailai-weixin-im-web-composer-height", textBox.style.height); }
     });
   } catch (ignored) {}
+  // Changing the session filter starts a fresh list: the cursor belongs to the
+  // previous selection, so it is dropped and the first read has no after_id.
+  if (sessionFilter) {
+    sessionFilter.addEventListener("change", function () {
+      messages = [];
+      lastKey = "";
+      messagesBox.textContent = "";
+      refresh(true);
+    });
+  }
   refresh(true);
   loadLedgerFolder(".", ledgerTree);
   setInterval(function () { refresh(false); }, 2000);

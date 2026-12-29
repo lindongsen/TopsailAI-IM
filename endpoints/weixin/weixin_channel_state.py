@@ -20,6 +20,11 @@ from reply_cache import DIRECTION_WECHAT, ReplyCache, ReplyCacheSet
 from state import ListenerState
 
 MAX_CONTEXT_TOKENS = 200
+# The pending-reply slots kept in multi-user mode. WeChat traffic is unbounded,
+# so one slot per session would grow until the process is killed. The least
+# recently used slot is evicted at the limit, which only costs a reply to a
+# user who has been silent for a long time.
+MAX_PENDING_SESSIONS = 200
 
 
 @dataclass
@@ -28,6 +33,10 @@ class WeixinChannelState(ListenerState):
 
     _context_tokens: OrderedDict = field(default_factory=OrderedDict)
     _pending_reply: str = ""
+    # The per-session pending-reply slots of multi-user mode. An empty session
+    # id keeps the single shared slot above, so single-user mode and every
+    # existing caller stay unchanged.
+    _pending_by_session: OrderedDict = field(default_factory=OrderedDict)
     # Optional durable sink for the reply tokens. It is None by default so the
     # many existing constructions keep working unchanged, and a store that is
     # present only ever observes writes: the in-memory map stays the authority
@@ -115,7 +124,7 @@ class WeixinChannelState(ListenerState):
                 self._context_tokens.move_to_end(user_id)
             return token
 
-    def mark_pending_reply(self, user_id: str) -> None:
+    def mark_pending_reply(self, user_id: str, session_id: str = "") -> None:
         """Record that the next final answer belongs to one WeChat conversation.
 
         The reply hook runs after every final answer, including turns that have
@@ -123,29 +132,48 @@ class WeixinChannelState(ListenerState):
         answer to whoever last messaged the bot, so the listener records the
         conversation that is actually waiting for a reply.
 
+        In multi-user mode the marker is kept per session, so two users who are
+        both waiting for an answer never overwrite each other's slot. An empty
+        session id keeps the single shared slot, which is what single-user mode
+        and every existing caller use.
+
         Args:
             user_id (str): The WeChat user id that just sent a message.
+            session_id (str): The session that serves this user, or an empty
+                string for the shared single-user slot.
         """
         if not user_id:
             return
         with self._lock:
-            self._pending_reply = user_id
+            if not session_id:
+                self._pending_reply = user_id
+                return
+            self._pending_by_session[session_id] = user_id
+            self._pending_by_session.move_to_end(session_id)
+            while len(self._pending_by_session) > MAX_PENDING_SESSIONS:
+                self._pending_by_session.popitem(last=False)
 
-    def take_pending_reply(self) -> str:
+    def take_pending_reply(self, session_id: str = "") -> str:
         """Consume the pending reply target, if any.
 
         Consuming is atomic so two concurrent hook runs cannot both claim the
         same conversation and send the same answer twice.
 
+        Args:
+            session_id (str): The session whose slot is claimed, or an empty
+                string for the shared single-user slot.
+
         Returns:
             str: The WeChat user id awaiting a reply, or an empty string.
         """
         with self._lock:
-            user_id = self._pending_reply
-            self._pending_reply = ""
-            return user_id
+            if not session_id:
+                user_id = self._pending_reply
+                self._pending_reply = ""
+                return user_id
+            return self._pending_by_session.pop(session_id, "")
 
-    def restore_pending_reply(self, user_id: str) -> None:
+    def restore_pending_reply(self, user_id: str, session_id: str = "") -> None:
         """Put back a claimed reply target that could not be delivered.
 
         The claim is taken before the send so two concurrent hook runs cannot
@@ -161,25 +189,40 @@ class WeixinChannelState(ListenerState):
 
         Args:
             user_id (str): The WeChat user id to put back.
+            session_id (str): The session whose slot is restored, or an empty
+                string for the shared single-user slot.
         """
         if not user_id:
             return
         with self._lock:
-            if not self._pending_reply:
-                self._pending_reply = user_id
+            if not session_id:
+                if not self._pending_reply:
+                    self._pending_reply = user_id
+                return
+            if session_id not in self._pending_by_session:
+                self._pending_by_session[session_id] = user_id
+                self._pending_by_session.move_to_end(session_id)
+                while len(self._pending_by_session) > MAX_PENDING_SESSIONS:
+                    self._pending_by_session.popitem(last=False)
 
-    def peek_pending_reply(self) -> str:
+    def peek_pending_reply(self, session_id: str = "") -> str:
         """Return the pending reply target without consuming it.
 
         The before-input hook fires before the agent reads a message, which is
         earlier than the final answer. It must not consume the marker, or the
         answer hook would find nothing and the reply would be lost.
 
+        Args:
+            session_id (str): The session whose slot is inspected, or an empty
+                string for the shared single-user slot.
+
         Returns:
             str: The WeChat user id awaiting a reply, or an empty string.
         """
         with self._lock:
-            return self._pending_reply
+            if not session_id:
+                return self._pending_reply
+            return self._pending_by_session.get(session_id, "")
 
     def cache_failed_reply(
         self,
@@ -271,7 +314,12 @@ class WeixinChannelState(ListenerState):
         with self._lock:
             payload.update(
                 {
-                    "has_pending_reply": bool(self._pending_reply),
+                    "has_pending_reply": bool(self._pending_reply)
+                    or bool(self._pending_by_session),
+                    # Only the count is reported: the session ids and user ids
+                    # stay private, because a status read must not disclose who
+                    # is talking to the bot.
+                    "pending_reply_sessions": len(self._pending_by_session),
                     # Only the counts are reported: the cached text is the
                     # operator's own conversation, and a status read must not
                     # disclose it. The expired count makes a TTL cleanup visible

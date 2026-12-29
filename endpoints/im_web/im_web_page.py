@@ -20,7 +20,7 @@ PAGE_BODY = r'''<!DOCTYPE html>
 <title>__TITLE__</title>
 </head>
 <body>
-<header><h1>__TITLE__</h1><span id="state">connecting…</span></header>
+<header><h1>__TITLE__</h1><span id="state">connecting…</span><label class="session-filter">Session <input id="session-filter" type="text" placeholder="all sessions"></label></header>
 <main>
   <section id="chat-panel">
     <div id="messages"><p class="empty">No messages yet.</p></div>

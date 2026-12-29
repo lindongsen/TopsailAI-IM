@@ -47,6 +47,11 @@ class CliAgentConfig:
     # the driver from the agent workspace settings. A non-empty value is an
     # explicit override that outranks that configuration.
     driver: str = ""
+    # Empty means the launcher mints the session identity. A non-empty value
+    # fixes it, which is what multi-user mode needs: the listener derives one
+    # session id per WeChat user, so the reply hook can name the session that
+    # produced an answer and the bridge can route it to that user.
+    session_id: str = ""
 
 
 @dataclass
@@ -660,6 +665,12 @@ class TopsailAICliAgent:
         # make `ai_agent_driver` in settings.yaml unreachable.
         if self._config.driver:
             argv.extend(["--driver", self._config.driver])
+        # A fixed session id is what multi-user mode needs: the listener derives
+        # one per WeChat user, so the reply hook can name the session that
+        # produced an answer. The CLI refuses an identity that is live or
+        # unverifiable, which is the correct outcome for a duplicate launch.
+        if self._config.session_id:
+            argv.extend(["--session-id", self._config.session_id])
         argv.append(self._config.workspace)
         receipt = await self._run_command(
             argv,

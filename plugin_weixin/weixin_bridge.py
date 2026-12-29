@@ -46,6 +46,10 @@ class BridgeConfig:
     # socket does not exist. Empty keeps the default derived from the state
     # directory, so an existing construction keeps working unchanged.
     store_url: str = ""
+    # The session that serves this agent, read from TOPSAILAI_SESSION_ID. Multi-
+    # user mode keeps one pending-reply slot per session, so a recipient-less
+    # request names the session it belongs to. Empty keeps the shared slot.
+    session_id: str = ""
 
 
 def load_config() -> BridgeConfig:
@@ -72,10 +76,17 @@ def load_config() -> BridgeConfig:
     if timeout_ms <= 0:
         timeout_ms = DEFAULT_TIMEOUT_MS
 
+    session_id = (
+        os.environ.get("TOPSAILAI_SESSION_ID")
+        or os.environ.get("SESSION_ID")
+        or ""
+    ).strip()
+
     return BridgeConfig(
         socket_path=socket_path,
         timeout_s=timeout_ms / 1000.0,
         store_url=weixin_direct_store.resolve_store_url(state_dir),
+        session_id=session_id,
     )
 
 
@@ -212,15 +223,15 @@ def send_media_now(
     Returns:
         dict: The decoded bridge reply.
     """
-    return call_bridge(
-        {
-            "action": "send_media_now",
-            "media_path": media_path,
-            "kind": kind,
-            "fallback_as_file": fallback_as_file,
-        },
-        config,
-    )
+    payload = {
+        "action": "send_media_now",
+        "media_path": media_path,
+        "kind": kind,
+        "fallback_as_file": fallback_as_file,
+    }
+    if config.session_id:
+        payload["session_id"] = config.session_id
+    return call_bridge(payload, config)
 
 
 def describe_failure(error: Exception, config: BridgeConfig) -> str:

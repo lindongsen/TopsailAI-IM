@@ -99,6 +99,7 @@ As the WeChat bot owner, I want accepted messages to operate one headless Topsai
 | PRD-M07 | Local im_web endpoint view and input | In progress | im_web |
 | PRD-M08 | Connect marker gate for the WeChat connection | In progress | listener |
 | PRD-M09 | im_bridge message bus: endpoints, message source, and routing | In progress | listener |
+| PRD-M10 | Multi-user mode: one agent session per WeChat user | In progress | listener |
 
 ## Priority
 
@@ -318,4 +319,15 @@ Must have.
 - Given delivery to external WeChat fails after an availability check passed, then the failed bridge record remains visible in the im_web page with its source, destination, kind, and failed delivery label; reading that record is not a second delivery.
 - Given a message is accepted by the bridge, then it is persisted through an ORM store that works with SQLite by default and with PostgreSQL or another database by changing the store URL, and the stored record names both the source endpoint and the destination endpoint.
 - Given a stored message is older than the configured retention period, then it is pruned, and a non-positive retention falls back to the default so the store cannot grow without bound.
-- Contract impact: S-01 defines latest-session exclusivity, inbound content translation and quote diagnostics; S-02 defines the mid-turn reply and unavailable-WeChat fallback boundary; S-03 defines the Agent Cluster CLI argv command boundary; S-04 defines the persistent interactive REPL boundary that `/ac` uses; S-09 defines the local im_web channel and durable-read boundary; S-10 defines the connect marker boundary; S-11 defines the im_bridge message bus boundary, source vocabulary, availability routing, and persistence rule.
+- Given multi-user mode is off, then every user shares the one session and the one workspace, and the behaviour is unchanged from before the switch existed.
+- Given multi-user mode is on, when a user sends their first accepted message, then the listener derives a CLI-valid session identifier for that user, launches one session with `--session-id`, and records the mapping; a later message from the same user reuses that session.
+- Given multi-user mode is on, when two different users send messages, then each message goes to that user's own session, and one user's session is never reused for another user.
+- Given multi-user mode is on, when one user has a backlog or a pending question, then another user's message is still delivered and answered, because each session has its own queue, worker, and pending-reply slot.
+- Given a scoped pending-target lookup finds no pending target for that session, then the bridge refuses instead of falling back to the operator, because answering the wrong user is worse than answering nobody.
+- Given the per-user workspace switch is on, then each user's workspace is a folder under the configured workspace folder named by the user id, created before the launch; given the switch is off, then every user shares the configured workspace.
+- Given a user id is not a safe single path component, then it is never used as a folder name.
+- Given the session registry is full, then the oldest entry is dropped and that user's next message starts a new session, so the registry cannot grow without bound.
+- Given a stored message was produced by a session, then the record carries that session identifier, and the reply hook and tool-call notice carry the session identity the CLI forwards to hooks.
+- Given the im_web page is open, then it stays a global view with no user concept, and it can filter the messages of one session through the existing `recent` action's optional `session_id` parameter, which narrows both the bounded in-memory view and the persisted history.
+- Given a caller reads recent messages without asking for metadata, then no session label appears in the reply, so the existing shape is unchanged.
+- Contract impact: S-01 defines latest-session exclusivity, inbound content translation and quote diagnostics; S-02 defines the mid-turn reply and unavailable-WeChat fallback boundary; S-03 defines the Agent Cluster CLI argv command boundary; S-04 defines the persistent interactive REPL boundary that `/ac` uses; S-09 defines the local im_web channel and durable-read boundary; S-10 defines the connect marker boundary; S-11 defines the im_bridge message bus boundary, source vocabulary, availability routing, and persistence rule; S-12 defines the per-user session boundary, the session registry, the per-user workspace, and the im_web session filter.

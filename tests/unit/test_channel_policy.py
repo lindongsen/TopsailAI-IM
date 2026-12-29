@@ -46,7 +46,11 @@ class CustomChannelPolicy:
         return f"custom recipient unavailable: {recipient}"
 
     def pending_target(
-        self, *, consume: bool = False, allow_fallback: bool = False
+        self,
+        *,
+        consume: bool = False,
+        allow_fallback: bool = False,
+        session_id: str = "",
     ) -> str:
         """Return and optionally consume the custom pending target."""
         recipient = self.pending
@@ -54,7 +58,7 @@ class CustomChannelPolicy:
             self.pending = ""
         return recipient
 
-    def restore_pending_target(self, recipient: str) -> None:
+    def restore_pending_target(self, recipient: str, session_id: str = "") -> None:
         """Restore a consumed custom pending target."""
         self.pending = recipient
 

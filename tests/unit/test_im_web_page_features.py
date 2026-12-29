@@ -101,7 +101,7 @@ var elements = {};
 [
   "messages", "state", "notice", "send-form", "text", "file", "attachments",
   "quote-preview", "quote-text", "quote-clear", "ledger-tree", "ledger-document",
-  "scroll-hint"
+  "scroll-hint", "session-filter"
 ].forEach(function (id) {
   elements[id] = makeElement("div");
 });
@@ -401,3 +401,56 @@ def test_system_and_command_sources_have_their_own_classes():
     assert ".message.source-command { background:" in document
     assert 'system: "source-system"' in document
     assert 'command: "source-command"' in document
+
+
+def test_session_filter_narrows_the_message_request():
+    """A session value in the filter box is sent as the session_id parameter."""
+    result = _probe(
+        """
+  elements["session-filter"].value = "u-user-a-1234";
+  elements["session-filter"].dispatch("change");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({ urls: fetchUrls }));
+"""
+    )
+
+    assert "api/messages?session_id=u-user-a-1234" in result["urls"]
+
+
+def test_session_filter_clears_the_list_before_reloading():
+    """Changing the filter drops the old list so another session's rows vanish."""
+    result = _probe(
+        """
+  var before = elements["messages"].children.length;
+  elements["session-filter"].value = "u-user-a-1234";
+  elements["session-filter"].dispatch("change");
+  var cleared = elements["messages"].children.length;
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({ before: before, cleared: cleared }));
+"""
+    )
+
+    assert result["before"] > 0
+    assert result["cleared"] == 0
+
+
+def test_session_filter_keeps_the_cursor_alongside_the_session():
+    """Polling carries both the cursor and the session filter."""
+    result = _probe(
+        """
+  elements["session-filter"].value = "u-user-a-1234";
+  intervalFn();
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({ urls: fetchUrls }));
+"""
+    )
+
+    assert "api/messages?after_id=5&session_id=u-user-a-1234" in result["urls"]
+
+
+def test_session_filter_box_is_rendered_in_the_header():
+    """The page carries the session filter input and its style."""
+    document = im_web_page.render_page()
+
+    assert 'id="session-filter"' in document
+    assert ".session-filter" in document

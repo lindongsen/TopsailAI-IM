@@ -54,6 +54,12 @@ class RecentMessage:
     source: str = ""
     destination: str = DESTINATION_AGENT
     delivery: str = DELIVERY_SENT
+    # The session that served the conversation, empty in single-user mode. It
+    # sits after the provenance fields so every existing positional
+    # construction keeps its meaning, and it is opt-in on the read for the same
+    # reason the provenance fields are: the documented inbound-only shape must
+    # not grow a key.
+    session_id: str = ""
 
     def as_dict(
         self, with_direction: bool = False, with_meta: bool = False
@@ -66,8 +72,8 @@ class RecentMessage:
 
         Args:
             with_direction (bool): Whether to include the direction label.
-            with_meta (bool): Whether to include the source, destination and
-                delivery labels.
+            with_meta (bool): Whether to include the source, destination,
+                delivery and session labels.
 
         Returns:
             dict[str, Any]: The message fields expected by the tool module.
@@ -84,6 +90,8 @@ class RecentMessage:
             payload["source"] = self.source
             payload["destination"] = self.destination
             payload["delivery"] = self.delivery
+            if self.session_id:
+                payload["session_id"] = self.session_id
         return payload
 
 
@@ -185,15 +193,23 @@ class ListenerState:
         limit: int,
         include_outbound: bool = False,
         include_meta: bool = False,
+        session_id: str = "",
     ) -> list[dict[str, Any]]:
         """Return the newest messages, oldest first.
+
+        `session_id` is an optional filter: a non-empty value selects only the
+        records that belong to that session, so a reader can show one session's
+        conversation. The filter is applied before the limit, so a filtered
+        read still returns up to `limit` matching messages.
 
         Args:
             limit (int): Maximum number of messages to return.
             include_outbound (bool): Whether to merge the outbound buffer into
                 the result and label each message with its direction.
             include_meta (bool): Whether to label each message with its source,
-                destination and delivery outcome.
+                destination, delivery outcome and session.
+            session_id (str): Optional session filter; empty keeps every
+                session, which is the global view.
 
         Returns:
             list[dict[str, Any]]: The selected messages in JSON-ready form.
@@ -204,9 +220,16 @@ class ListenerState:
             if include_outbound:
                 merged = list(self._recent) + list(self._outbound)
                 merged.sort(key=lambda message: message.seq)
-                selected = merged[-limit:]
+                candidates = merged
             else:
-                selected = list(self._recent)[-limit:]
+                candidates = list(self._recent)
+            if session_id:
+                candidates = [
+                    message
+                    for message in candidates
+                    if message.session_id == session_id
+                ]
+            selected = candidates[-limit:]
         return [
             message.as_dict(
                 with_direction=include_outbound, with_meta=include_meta

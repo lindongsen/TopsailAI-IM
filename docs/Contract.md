@@ -29,6 +29,7 @@ This document defines the boundary between the WeChat iLink bridge and TopsailAI
 | S-09 | Local im_web channel | WeChat iLink bridge | im_web channel to bridge | WeChat bridge |
 | S-10 | Operator or failover component | WeChat iLink bridge | Marker file to listener | WeChat bridge |
 | S-11 | Any endpoint | im_bridge message bus | Endpoint to bridge, bridge to destination | im_bridge |
+| S-12 | WeChat user | TopsailAI agent session | User to session, session to user | WeChat bridge |
 
 ## S-01 TopsailAI CLI boundary
 
@@ -522,11 +523,65 @@ answer, because the listener that owns the store is not running. That module is
 shared code outside every endpoint folder, it opens only the configured message
 store, and it never carries conversation state or a WeChat credential.
 
+## S-12 Per-user session boundary
+
+Multi-user mode gives each WeChat user their own agent session instead of one
+shared session for every user. It is off by default, so a deployment that sets
+nothing keeps the single-session behaviour described by S-01.
+
+Direction: WeChat user to agent session, and the session's answer back to that
+user. The listener is the only party that maps a user to a session; no endpoint
+and no hook invents a mapping.
+
+Transport class: the existing bridge socket protocol. The dispatch table stays
+at eleven actions: `session_id` is an optional field on the existing request and
+reply shapes, never a new action. A caller that omits it keeps the single-user
+behaviour.
+
+Exchanged semantics: the listener owns a bounded `user_id -> session_id` registry.
+The session identifier is derived from the user id and is valid for the public
+CLI (`[A-Za-z0-9_-]{1,128}`), so a WeChat user id that carries a dot is
+sanitized rather than passed through. The first accepted message from a user
+creates that user's session and launches it through the public CLI with
+`--session-id`; a later message from the same user reuses the recorded session.
+The session identifier travels on the bridge message, so a stored record names
+the session that produced it, and the reply hook and the tool-call notice carry
+the session identity the CLI forwards to hooks. Each session has its own delivery
+queue, its own worker, and its own pending-reply slot, so one user's backlog or
+pending question never blocks or answers another user's. The registry is bounded;
+when it is full the oldest entry is dropped and that user's next message starts a
+new session.
+
+Workspace: `TOPSAILAI_WEIXIN_PER_USER_WORKSPACE` decides whether users share the
+configured workspace or each user gets a folder under it named by the user id.
+The folder is created before the launch, because the public CLI refuses a folder
+that does not exist. A user id that is not a safe single path component is never
+used as a folder name.
+
+im_web: the page stays a global view with no user concept. It filters by session
+through the existing `recent` action's optional `session_id` parameter, which
+narrows both the bounded in-memory view and the persisted history; the session
+label is shown only when the caller asks for metadata.
+
+Error behavior: a session that cannot be launched is reported to the user and
+never recorded as a live session; a scoped pending-target lookup never falls back
+to the operator, because answering the wrong user is worse than answering nobody.
+
+Ownership: the listener owns the registry, the session identifier derivation, the
+per-session queues and pending slots, and the workspace folder. TopsailAI owns
+session identity, process lifecycle, and the `--session-id` launch contract.
+
+Forbidden crossings: the bridge MUST NOT launch a session without a session
+identifier in multi-user mode, MUST NOT reuse one user's session for another
+user, and MUST NOT let a scoped pending-target lookup fall back to the operator.
+The im_web channel MUST NOT gain a user concept or a user id.
+
 ## Ownership and invariants
 
 - TopsailAI owns agent lifecycle, session identity, process trees, runtime transport, and control semantics.
 - The WeChat bridge owns WeChat authentication, inbound allowlisting, conversation routing, and translation between WeChat messages and public CLI requests.
 - The bridge stores exactly one latest session identity as its exclusive launch authority, and separately keeps a bounded observation history of the sessions it launched.
+- In multi-user mode the latest-session record is per user: each user has their own session identity, target record, delivery queue, and pending-reply slot, and one user's session is never reused for another user. In single-user mode the record stays the one shared session described above.
 - The observation history is read-only with respect to lifecycle: it never authorizes a launch, never blocks one, and never substitutes for the latest-session record. A missing or broken history is reported and ignored, never treated as evidence about a running process.
 - A new session MUST NOT be launched while the latest session has a running process or its process state is uncertain.
 - A different positive PID or generation under the latest session is a live replacement to adopt, not evidence that permits a new session.
