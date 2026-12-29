@@ -342,6 +342,18 @@ silence the notices. The Module runs inside the agent process, so the value
 reaches it through the listener's environment and a running agent must be
 restarted to pick up a change.
 
+`TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY` (bool, default `1`) controls
+whether the Manager's `ac` start, btw and stop notices carry the call content —
+the task of a start, the message of a btw, and the reason of a stop — in
+addition to the endpoint and target. The Manager is recognised by the absence of
+`TOPSAILAI_TASK_ID`, the same discriminator the reply and summary hooks use; a
+member agent always keeps the metadata-only notice, because the Manager reports
+the member's result and a second copy of its text would only duplicate it. The
+text is bounded to one line of 240 characters and a payload string the core
+already replaced with its truncation marker is dropped rather than forwarded.
+It is on by default and only an explicit false spelling (`0`, `false`, `no`,
+`off`) turns the content off while keeping the metadata-only notice.
+
 ### Summary WeChat notification
 
 `hooks/weixin_summary_notify.py` is another Hook Point Module bound through

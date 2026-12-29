@@ -23,15 +23,27 @@ message for the mutating actions of two tools:
 The message carries metadata only: the tool name, the action, the member or
 task id, and the endpoint and resource of an ac command. Message text is never
 copied into WeChat, because the hook payload is bounded and masked for audit,
-not for forwarding. One exception is the launch task of an ac start: the
-operator cannot otherwise tell which task was launched, so a bounded one-line
-summary (at most TASK_SUMMARY_CHARS characters, whitespace collapsed) is
-included, and the full task body is still never forwarded. The compatibility
-resource positional of start is never printed, because the CLI ignores it and
-the word "ignored" reads like the command was ignored. The launch profile ID is
-never printed either: the Cluster mints it as an opaque resource ID, which names
-nothing to the operator and cannot be resolved to the readable profile name from
-the argv the hook receives.
+not for forwarding. Two exceptions carry a bounded one-line summary of the
+text the call carries, whitespace collapsed and cut with an ellipsis:
+
+- the launch task of an ac start, for every agent (at most TASK_SUMMARY_CHARS
+  characters), because the operator cannot otherwise tell which task was
+  launched;
+- the task or message text of an ac start, btw or stop made by the Manager
+  (at most MANAGER_CONTENT_CHARS characters), because the Manager is the one
+  agent whose dispatches the operator follows from the phone and needs to see
+  what was sent, not only that something was sent. The Manager is recognised
+  by the absence of TOPSAILAI_TASK_ID, the same discriminator the reply and
+  summary hooks use; a member agent keeps the metadata-only notice.
+
+The full task body is still never forwarded in either case, and the core
+bounds the payload itself: a string longer than the core limit arrives as a
+truncation marker, which is never forwarded. The compatibility resource
+positional of start is never printed, because the CLI ignores it and the word
+"ignored" reads like the command was ignored. The launch profile ID is never
+printed either: the Cluster mints it as an opaque resource ID, which names
+nothing to the operator and cannot be resolved to the readable profile name
+from the argv the hook receives.
 
 A Module (not a Script) is the right form here: it receives the payload
 directly as keyword arguments and runs in the agent process, so it reads the
@@ -60,6 +72,10 @@ Environment:
     TOPSAILAI_WEIXIN_TIMEOUT_MS: Optional bridge timeout override.
     TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED: Set to 0 to stop sending tool-call
         notices; the default is on, which is the behaviour before the switch.
+    TOPSAILAI_TASK_ID: Set for a member agent and absent for the Manager; its
+        absence is what makes a call a Manager call for the content rule.
+    TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY: Set to 0 to keep the Manager's
+        ac start, btw and stop notices metadata-only; the default is on.
 """
 
 import json
@@ -85,6 +101,18 @@ AC_TOOL = "ac_tool-execute_ac_command"
 TASK_POOL_BEFORE_ACTIONS = frozenset({"wait"})
 TASK_POOL_AFTER_ACTIONS = frozenset({"submit", "btw", "cancel"})
 AC_MUTATING_COMMANDS = frozenset({"start", "stop", "btw", "send"})
+
+# The Manager's dispatch notices carry the text the call carries, because the
+# operator follows the Manager from the phone and needs to see what was sent.
+# The bound is wider than the launch-task summary because a dispatch message is
+# usually a sentence rather than a task title, and narrower than the bridge
+# limit because several notices can arrive in one turn.
+MANAGER_CONTENT_CHARS = 240
+MANAGER_CONTENT_COMMANDS = frozenset({"start", "btw", "stop"})
+MANAGER_CONTENT_ENV = "TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY"
+# The core replaces a payload string longer than its own limit with this
+# marker; forwarding it would tell the operator nothing, so it is dropped.
+CORE_TRUNCATED_MARKER = "<truncated>"
 
 # The Cluster mints every resource ID with this prefix. A launch profile ID is
 # such a resource ID, so it names nothing to the operator and is never printed.
@@ -440,28 +468,30 @@ def _short_folder(path: str) -> str:
     return ".../" + "/".join(parts[-2:])
 
 
-def _task_summary(text: str) -> str:
-    """Return a bounded one-line summary of a launch task.
+def _task_summary(text: str, max_chars: int = TASK_SUMMARY_CHARS) -> str:
+    """Return a bounded one-line summary of a task or message text.
 
-    The full task body is never forwarded: it can be long or private. A short
-    summary is enough for the operator to tell which task was launched.
+    The full body is never forwarded: it can be long or private. A short
+    summary is enough for the operator to tell what the call carries.
 
     Args:
-        text (str): The raw task text.
+        text (str): The raw task or message text.
+        max_chars (int): The bound for the summary, in characters.
 
     Returns:
-        str: The summary, or an empty string when there is no task text.
+        str: The summary, or an empty string when there is no usable text.
     """
     collapsed = _one_line(text)
-    if not collapsed:
+    if not collapsed or collapsed == CORE_TRUNCATED_MARKER:
         return ""
-    if len(collapsed) <= TASK_SUMMARY_CHARS:
+    if len(collapsed) <= max_chars:
         return collapsed
-    keep = TASK_SUMMARY_CHARS - len(TASK_SUMMARY_ELLIPSIS)
+    keep = max_chars - len(TASK_SUMMARY_ELLIPSIS)
     return collapsed[:keep].rstrip() + TASK_SUMMARY_ELLIPSIS
 
 
-def _start_summary(argv: list, positionals: list) -> str:
+def _start_summary(argv: list, positionals: list, values: dict,
+                   content_chars: int) -> str:
     """Return the summary of one ac start, naming what it launches.
 
     The second positional of start is a compatibility resource identifier the
@@ -475,9 +505,16 @@ def _start_summary(argv: list, positionals: list) -> str:
     block, the same shape listener/cluster_list.py uses, because one line of
     them wraps into unreadable fragments on a phone.
 
+    The task summary is bounded by content_chars: the launch-task bound for a
+    member, the wider Manager bound when the call carries content. A task that
+    travels on standard input is named as such, and when the payload carries
+    the stdin text itself its bounded summary is shown instead.
+
     Args:
         argv (list): The ac argv list.
         positionals (list): The positional values that follow start.
+        values (dict): The bounded argument values of the call.
+        content_chars (int): The bound for the task summary.
 
     Returns:
         str: A short English summary, possibly spanning a few lines.
@@ -503,33 +540,112 @@ def _start_summary(argv: list, positionals: list) -> str:
     if not task and len(positionals) >= 3:
         task = positionals[2]
     if task == "-":
-        lines.append("   task from stdin")
+        stdin_summary = _task_summary(_stdin_text(values), content_chars)
+        lines.append(f"   task from stdin: {stdin_summary}" if stdin_summary
+                     else "   task from stdin")
     else:
-        summary = _task_summary(task)
+        summary = _task_summary(task, content_chars)
         if summary:
             lines.append(f"   task: {summary}")
     return "\n".join(lines)
 
 
-def _ac_summary(command: str, argv: list) -> str:
-    """Return the metadata-only summary of one ac command.
+def _stdin_text(values: dict) -> str:
+    """Return the stdin payload of the call, when the payload carries one.
+
+    The ac tool accepts a long or quote-heavy text on standard input instead of
+    an argv element. The Hook Point payload carries the tool arguments, so the
+    text is present there under its argument name; it is bounded by the core
+    like every other value.
+
+    Args:
+        values (dict): The bounded argument values of the call.
+
+    Returns:
+        str: The stdin text, or an empty string when absent.
+    """
+    text = values.get("stdin_text")
+    return text if isinstance(text, str) else ""
+
+
+def _manager_content_lines(command: str, argv: list, positionals: list,
+                           values: dict) -> list:
+    """Return the content lines of one Manager ac start, btw or stop call.
+
+    The Manager is the agent the operator follows from the phone, so its
+    dispatch notices name what was sent: the task of a start, the message of a
+    btw, and the reason of a stop. The text is read from the option the command
+    uses and from the positional the CLI accepts, in that order, and is bounded
+    to one line of MANAGER_CONTENT_CHARS characters. A text the core already
+    replaced with its truncation marker is dropped rather than forwarded.
 
     Args:
         command (str): The command word.
         argv (list): The ac argv list.
+        positionals (list): The positional values that follow the command.
+        values (dict): The bounded argument values of the call.
+
+    Returns:
+        list: Zero or one content lines, each indented like the start block.
+    """
+    options = _ac_options(argv, command)
+    text = options.get("--task", "")
+    if not text and len(positionals) >= 3:
+        text = positionals[2]
+    if command == "start" and text == "-":
+        text = _stdin_text(values)
+    label = {"start": "task", "btw": "message", "stop": "reason"}[command]
+    summary = _task_summary(text, MANAGER_CONTENT_CHARS)
+    return [f"   {label}: {summary}"] if summary else []
+
+
+def _ac_summary(command: str, argv: list, values: dict,
+                content_chars: int) -> str:
+    """Return the summary of one ac command.
+
+    Args:
+        command (str): The command word.
+        argv (list): The ac argv list.
+        values (dict): The bounded argument values of the call.
+        content_chars (int): The bound for the task summary; the launch-task
+            bound for a member, the wider Manager bound for a Manager call
+            that carries content.
 
     Returns:
         str: A short English summary.
     """
     positionals = _ac_positionals(argv, command)
     if command == "start":
-        return _start_summary(argv, positionals)
+        return _start_summary(argv, positionals, values, content_chars)
     parts = [command]
     if len(positionals) >= 1:
         parts.append(positionals[0])
     if len(positionals) >= 2:
         parts.append(positionals[1])
     return " ".join(parts)
+
+
+def _manager_ac_content(command: str, argv: list, values: dict) -> list:
+    """Return the content lines of one Manager ac call, or an empty list.
+
+    Only start, btw and stop carry content, and only for the Manager: a member
+    agent keeps the metadata-only notice, because the Manager reports the
+    member's result and a second copy of its text would only duplicate it.
+
+    Args:
+        command (str): The command word.
+        argv (list): The ac argv list.
+        values (dict): The bounded argument values of the call.
+
+    Returns:
+        list: The content lines, or an empty list when none apply.
+    """
+    if command not in MANAGER_CONTENT_COMMANDS or not is_manager_agent():
+        return []
+    if not resolve_manager_content_enabled():
+        return []
+    return _manager_content_lines(command, argv, _ac_positionals(argv, command),
+                                  values)
 
 
 def resolve_identity_label() -> str:
@@ -569,6 +685,37 @@ def resolve_identity_label() -> str:
     if name:
         return name.replace("AIMember.", "")
     return UNKNOWN_LABEL
+
+
+def is_manager_agent() -> bool:
+    """Return whether this hook runs for the Manager rather than a member.
+
+    ``TOPSAILAI_TASK_ID`` is the discriminator: TopsailAI sets it for a member
+    and leaves it absent for the Manager, and the same rule the reply and
+    summary hooks use. ``TOPSAILAI_AGENT_ROLE`` is deliberately not used
+    because it is empty for both roles, and the session metadata file is not
+    used because a missing file must not turn a Manager into a member.
+
+    Returns:
+        bool: False when a task id is present, meaning a member agent.
+    """
+    return not (os.environ.get("TOPSAILAI_TASK_ID") or "").strip()
+
+
+def resolve_manager_content_enabled() -> bool:
+    """Return whether the Manager's ac notices carry the call content.
+
+    The switch is on by default, so the Manager sees what it dispatched
+    without any configuration, and only an explicit false spelling turns the
+    content off while keeping the metadata-only notice.
+
+    Returns:
+        bool: True when the content lines may be added.
+    """
+    raw = (os.environ.get(MANAGER_CONTENT_ENV) or "").strip().lower()
+    if not raw:
+        return True
+    return raw not in FALSE_SPELLINGS
 
 
 def resolve_recipient() -> str:
@@ -731,7 +878,15 @@ def build_notice(payload: dict) -> str:
         command = _ac_command(argv)
         if command not in AC_MUTATING_COMMANDS:
             return ""
-        summary = _ac_summary(command, argv)
+        content = _manager_ac_content(command, argv, values)
+        # A Manager start already names its task in the launch block, so the
+        # content line would repeat it; the wider bound applies to the block
+        # itself instead of adding a second line.
+        if command == "start" and content:
+            summary = _ac_summary(command, argv, values, MANAGER_CONTENT_CHARS)
+        else:
+            summary = _ac_summary(command, argv, values, TASK_SUMMARY_CHARS)
+            summary = "\n".join([summary] + content) if content else summary
         return f"{NOTICE_EMOJI} [{label}] {NOTICE_TAG} ac {summary}"
 
     return ""
