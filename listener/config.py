@@ -54,6 +54,11 @@ DEFAULT_FAILED_REPLY_TTL_S = 86400.0
 # Seconds during which a text a flush delivered is not sent again. The
 # default is five minutes; zero disables the record.
 DEFAULT_REPLY_DEDUPE_WINDOW_S = 300.0
+# Seconds the outbound drain worker waits before retrying a provably refused
+# send. Zero, the default, disables the retry: a refused reply is dropped
+# instead of being kept queued forever. A positive integer retries at that
+# interval.
+DEFAULT_OUTBOUND_RETRY_S = 0
 DEFAULT_PROGRESS_ENABLED = True
 # The two per-message receipts (received / delivered) are sent at most once per
 # conversation inside this window, so a burst of messages from the operator does
@@ -199,6 +204,11 @@ class ListenerConfig:
     # Seconds during which a text a flush delivered is not sent again. Zero
     # disables the record.
     reply_dedupe_window_s: float = DEFAULT_REPLY_DEDUPE_WINDOW_S
+    # Seconds the outbound drain worker waits before retrying a provably refused
+    # send. Zero, the default, disables the retry: a refused reply is dropped
+    # instead of being kept queued forever. A positive integer retries at that
+    # interval.
+    outbound_retry_s: int = DEFAULT_OUTBOUND_RETRY_S
     progress_enabled: bool = DEFAULT_PROGRESS_ENABLED
     # Seconds during which a receipt already sent to a conversation is not sent
     # again. Zero disables the throttle, so every receipt is sent as before.
@@ -404,6 +414,29 @@ def _read_int(name: str, default: int) -> int:
     except ValueError:
         return default
     return value if value > 0 else default
+
+
+def _read_non_negative_int(name: str, default: int) -> int:
+    """Read an integer that may be zero from the environment.
+
+    A zero value is meaningful for an interval that can be switched off, so
+    this reader accepts it instead of falling back to the default.
+
+    Args:
+        name (str): Environment variable name.
+        default (int): Value used when unset or invalid.
+
+    Returns:
+        int: The resolved value.
+    """
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value >= 0 else default
 
 
 def _read_bool(name: str, default: bool) -> bool:
@@ -646,6 +679,9 @@ def load_config() -> ListenerConfig:
         reply_dedupe_window_s=_read_non_negative_float(
             "TOPSAILAI_WEIXIN_REPLY_DEDUPE_WINDOW_S",
             DEFAULT_REPLY_DEDUPE_WINDOW_S,
+        ),
+        outbound_retry_s=_read_non_negative_int(
+            "TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S", DEFAULT_OUTBOUND_RETRY_S
         ),
         progress_enabled=_read_bool(
             "TOPSAILAI_WEIXIN_PROGRESS", DEFAULT_PROGRESS_ENABLED

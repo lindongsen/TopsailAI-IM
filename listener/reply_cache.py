@@ -556,16 +556,20 @@ class ReplyCacheSet:
         return self.cache(direction).clear()
 
 
-async def flush_pending_replies(cache, send, has_token, on_error=None) -> int:
+async def flush_pending_replies(
+    cache, send, has_token, on_error=None, retry: bool = True
+) -> int:
     """Drain the outbound queue oldest-first until one fails or it is empty.
 
     Delivery is oldest first. An entry whose conversation has no context token
     cannot be reached, so it is kept and skipped rather than blocking every
-    other conversation. A send the platform provably refuses stops the drain:
-    the entry stays in the queue and is retried on the next pass, so the
-    remaining entries keep their order. An ambiguous outcome is raised by the
-    send callback only when the platform proved a refusal; the callback counts
-    an ambiguous outcome as delivered, so it never reaches this break.
+    other conversation. A send the platform provably refuses stops the drain
+    when `retry` is True: the entry stays in the queue and is retried on the
+    next pass, so the remaining entries keep their order. When `retry` is
+    False, a refused entry is dropped instead of being kept queued forever, and
+    the pass continues with the next entry. An ambiguous outcome is raised by
+    the send callback only when the platform proved a refusal; the callback
+    counts an ambiguous outcome as delivered, so it never reaches this break.
 
     The drain is skipped while another drain is running. Each entry is claimed
     before it is sent, so a reply that arrives while the drain is sending the
@@ -577,8 +581,8 @@ async def flush_pending_replies(cache, send, has_token, on_error=None) -> int:
     of writing a second record.
 
     A provable refusal is never swallowed: when `on_error` is given, the drain
-    reports the cause through it before it stops, so the operator sees why the
-    queue is not draining instead of a silent stall.
+    reports the cause through it before it stops or drops the entry, so the
+    operator sees why the queue is not draining instead of a silent stall.
 
     Args:
         cache (ReplyCache): The outbound queue this direction owns.
@@ -590,6 +594,11 @@ async def flush_pending_replies(cache, send, has_token, on_error=None) -> int:
             is retained and skipped.
         on_error (callable, optional): Sink receiving one short, operator-
             readable cause when a send is provably refused, or None.
+        retry (bool): True keeps a refused retryable entry queued for the next
+            pass; False drops it and continues with the next entry. The
+            listener passes the configured retry interval's own switch, so a
+            deployment that disabled the retry never keeps a refused reply
+            queued forever.
 
     Returns:
         int: How many queued replies were delivered.
@@ -624,6 +633,15 @@ async def flush_pending_replies(cache, send, has_token, on_error=None) -> int:
                     cache.note_delivered(user_id, text)
                     if on_error is not None:
                         on_error(f"outbound send refused, notice dropped: {exc}")
+                    continue
+                if not retry:
+                    # The retry is disabled by configuration: a refused reply is
+                    # dropped instead of being kept queued forever, so the drain
+                    # does not spin on a poison entry and the log does not repeat
+                    # the same refusal on every pass.
+                    cache.note_delivered(user_id, text)
+                    if on_error is not None:
+                        on_error(f"outbound send refused, entry dropped: {exc}")
                     continue
                 if on_error is not None:
                     on_error(f"outbound send refused, entry kept: {exc}")
