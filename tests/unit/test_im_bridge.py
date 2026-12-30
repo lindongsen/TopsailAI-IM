@@ -38,11 +38,32 @@ def test_source_vocabulary_is_closed():
             "scheduler",
             "hook",
             "agent",
+            "agent_tool",
+            "agent_hook",
             "system",
             "command",
         }
     )
 
+
+def test_source_kind_names_the_family_of_every_source():
+    """Every source maps to one open-ended family, and the two agent paths
+    share the agent family while keeping their own concrete source."""
+    assert im_bridge.source_kind_for("agent") == "agent"
+    assert im_bridge.source_kind_for("agent_tool") == "agent"
+    assert im_bridge.source_kind_for("agent_hook") == "agent"
+    assert im_bridge.source_kind_for("user_wechat") == "user"
+    assert im_bridge.source_kind_for("im_web") == "user"
+    assert im_bridge.source_kind_for("scheduler") == "scheduler"
+    assert im_bridge.source_kind_for("hook") == "hook"
+    assert im_bridge.source_kind_for("system") == "system"
+    assert im_bridge.source_kind_for("command") == "system"
+    assert im_bridge.source_kind_for("something_new") == "something_new"
+    assert im_bridge.source_kind_for("") == "system"
+    assert im_bridge.source_kind_for(None) == "system"
+    assert im_bridge.SOURCE_KINDS == frozenset(
+        {"agent", "user", "scheduler", "hook", "system"}
+    )
 
 def test_normalize_source_defaults_when_missing():
     assert im_bridge.normalize_source(None) == im_bridge.SOURCE_HOOK

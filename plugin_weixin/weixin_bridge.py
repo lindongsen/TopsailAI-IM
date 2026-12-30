@@ -158,7 +158,9 @@ def _reply_now_without_listener(payload: dict, config: BridgeConfig) -> dict | N
     store_url = config.store_url or weixin_direct_store.resolve_store_url(
         DEFAULT_STATE_DIR
     )
-    row_id = weixin_direct_store.record_im_web_message(store_url, text)
+    row_id = weixin_direct_store.record_im_web_message(
+        store_url, text, source=weixin_direct_store.SOURCE_AGENT_TOOL
+    )
     if row_id is None:
         return None
     return {

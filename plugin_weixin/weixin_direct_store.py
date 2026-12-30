@@ -40,9 +40,24 @@ MS_PER_DAY = 24 * 60 * 60 * 1000
 # rather than imported, because the listener package is not importable from the
 # hook process and the im_web package must not import the listener.
 SOURCE_AGENT = "agent"
+SOURCE_AGENT_TOOL = "agent_tool"
+SOURCE_AGENT_HOOK = "agent_hook"
 SOURCE_IM_WEB = "im_web"
 DIRECTION_OUT = "out"
 DELIVERY_SENT = "sent"
+
+# The family each concrete source belongs to, repeated here for the same reason
+# the sources are: this module must not import the listener or the im_web
+# package. The table is the same one the ORM store writes, so the two copies must
+# agree; `tests/unit/test_weixin_direct_store.py` pins that agreement.
+SOURCE_KIND_AGENT = "agent"
+SOURCE_KIND_USER = "user"
+SOURCE_KIND_BY_SOURCE = {
+    SOURCE_AGENT: SOURCE_KIND_AGENT,
+    SOURCE_AGENT_TOOL: SOURCE_KIND_AGENT,
+    SOURCE_AGENT_HOOK: SOURCE_KIND_AGENT,
+    SOURCE_IM_WEB: SOURCE_KIND_USER,
+}
 
 # The table definition, column for column the same as the ORM model. A row
 # written here is read by the listener's ORM query, so the shape must match.
@@ -50,6 +65,7 @@ CREATE_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS bridge_messages (
     id INTEGER NOT NULL,
     source VARCHAR(32) NOT NULL,
+    source_kind VARCHAR(32) NOT NULL DEFAULT '',
     destination VARCHAR(64) NOT NULL,
     user_id VARCHAR(128) NOT NULL,
     text TEXT NOT NULL,
@@ -69,6 +85,7 @@ CREATE TABLE IF NOT EXISTS bridge_messages (
 # Each entry is added only when the column is absent.
 ADDED_COLUMNS = (
     ("session_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    ("source_kind", "VARCHAR(32) NOT NULL DEFAULT ''"),
 )
 
 
@@ -187,13 +204,16 @@ def record_im_web_message(
     now_ms: int | None = None,
     retention_days: int = DEFAULT_RETENTION_DAYS,
     session_id: str = "",
+    source: str = SOURCE_AGENT,
 ) -> int | None:
     """Persist one agent answer as an im_web-only record.
 
-    The row is written with source `agent`, destination `im_web`, direction
+    The row is written with the caller's source, destination `im_web`, direction
     `out` and delivery `sent`, which is exactly what the bridge writes when the
-    listener is up but WeChat is unavailable. A caller that gets a row id back
-    may report acceptance; a caller that gets None must report a failure.
+    listener is up but WeChat is unavailable. The source names which agent path
+    produced the answer, so the tool and the hook stay distinguishable even when
+    the listener is down; the family is derived from it. A caller that gets a row
+    id back may report acceptance; a caller that gets None must report a failure.
 
     Args:
         store_url (str): The configured message store URL.
@@ -204,6 +224,7 @@ def record_im_web_message(
         retention_days (int): Days a row is kept before it is pruned.
         session_id (str): The agent session the answer belongs to, empty in
             single-session mode.
+        source (str): The concrete source that produced the answer.
 
     Returns:
         int | None: The new row id, or None when the row was not written.
@@ -213,6 +234,9 @@ def record_im_web_message(
         return None
     moment = int(time.time() * 1000) if now_ms is None else int(now_ms)
     days = retention_days if isinstance(retention_days, int) and retention_days > 0 else DEFAULT_RETENTION_DAYS
+    source_value = source if isinstance(source, str) and source.strip() else SOURCE_AGENT
+    source_value = source_value.strip()
+    source_kind = SOURCE_KIND_BY_SOURCE.get(source_value, source_value)
     try:
         connection = _connect(path)
     except (OSError, sqlite3.Error):
@@ -221,11 +245,12 @@ def record_im_web_message(
         with connection:
             cursor = connection.execute(
                 "INSERT INTO bridge_messages "
-                "(source, destination, user_id, text, kind, timestamp_ms, "
-                "direction, delivery, created_at_ms, session_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(source, source_kind, destination, user_id, text, kind, "
+                "timestamp_ms, direction, delivery, created_at_ms, session_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    SOURCE_AGENT,
+                    source_value,
+                    source_kind,
                     SOURCE_IM_WEB,
                     user_id or "",
                     text,
@@ -279,9 +304,18 @@ def read_recent(store_url: str, limit: int = 50, session_id: str = "") -> list[d
             for row in connection.execute("PRAGMA table_info(bridge_messages)").fetchall()
         }
         session_column = "session_id" if "session_id" in columns else "'' AS session_id"
+        # An older database has no `source_kind` column, so the family is derived
+        # from the stored source instead of read, and the read never fails on a
+        # database the migration has not reached yet.
+        kind_column = (
+            "source_kind"
+            if "source_kind" in columns
+            else "'' AS source_kind"
+        )
         statement = (
             "SELECT id, user_id, text, kind, timestamp_ms, source, destination, "
-            f"direction, delivery, {session_column}, created_at_ms FROM bridge_messages "
+            f"direction, delivery, {session_column}, created_at_ms, {kind_column} "
+            "FROM bridge_messages "
         )
         parameters: tuple = ()
         if session_id:
@@ -300,6 +334,7 @@ def read_recent(store_url: str, limit: int = 50, session_id: str = "") -> list[d
             "kind": row[3],
             "timestamp_ms": row[4] or row[10],
             "source": row[5],
+            "source_kind": row[11] or SOURCE_KIND_BY_SOURCE.get(row[5], row[5]),
             "destination": row[6],
             "direction": row[7],
             "delivery": row[8],

@@ -31,6 +31,8 @@ from im_bridge import (
     DELIVERY_SENT,
     DIRECTION_OUT,
     SOURCE_AGENT,
+    SOURCE_AGENT_HOOK,
+    SOURCE_AGENT_TOOL,
     SOURCE_IM_WEB,
     BridgeMessage,
     ImBridge,
@@ -731,7 +733,9 @@ class BridgeServer:
         # duplicate rather than a retry.
         self._remember_agent_digest(agent_id, digest)
         try:
-            await self._channel.deliver(self._send_text, user_id, text)
+            await self._channel.deliver(
+                self._send_text, user_id, text, source=SOURCE_AGENT_HOOK
+            )
         except Exception as error:
             # The marker was never consumed, so a failed send needs no restore;
             # the failure is final and is reported to the caller.
@@ -767,7 +771,7 @@ class BridgeServer:
                 when the record could not be persisted.
         """
         message = BridgeMessage(
-            source=SOURCE_AGENT,
+            source=SOURCE_AGENT_HOOK,
             text=text,
             user_id=user_id,
             timestamp_ms=_now_ms(),
@@ -832,7 +836,9 @@ class BridgeServer:
         Returns:
             dict[str, Any]: Whether the notice was sent, and to whom.
         """
-        return await self._send_to_pending(request, "notice")
+        return await self._send_to_pending(
+            request, "notice", source=SOURCE_AGENT_HOOK
+        )
 
     async def _action_reply_now(self, request: dict[str, Any]) -> dict[str, Any]:
         """Persist a mid-turn reply and route it by channel availability.
@@ -871,11 +877,15 @@ class BridgeServer:
         destination = self._channel.destination
         if self._message_bus is None or not destination:
             return await self._send_to_pending(
-                request, "reply", decorate=True, allow_operator_fallback=True
+                request,
+                "reply",
+                decorate=True,
+                allow_operator_fallback=True,
+                source=SOURCE_AGENT_TOOL,
             )
 
         message = BridgeMessage(
-            source=SOURCE_AGENT,
+            source=SOURCE_AGENT_TOOL,
             text=self._channel.decorate_reply(text),
             user_id=user_id,
             timestamp_ms=_now_ms(),
@@ -937,6 +947,7 @@ class BridgeServer:
         label: str,
         decorate: bool = False,
         allow_operator_fallback: bool = False,
+        source: str = "",
     ) -> dict[str, Any]:
         """Send text to the pending conversation without consuming the marker.
 
@@ -959,6 +970,10 @@ class BridgeServer:
                 fallback when no conversation is waiting. Only the mid-turn
                 reply sets this; the automatic hooks must not, because they run
                 on every turn.
+            source (str): The provenance the channel records for the delivered
+                text. The notice hook names `agent_hook` and the mid-turn reply
+                names `agent_tool`, so the outbound record says which agent
+                path produced it.
 
         Returns:
             dict[str, Any]: Whether the text was sent, and to whom.
@@ -997,7 +1012,9 @@ class BridgeServer:
 
         delivered_text = self._channel.decorate_reply(text) if decorate else text
         try:
-            await self._channel.deliver(self._send_text, user_id, delivered_text)
+            await self._channel.deliver(
+                self._send_text, user_id, delivered_text, source=source
+            )
         except Exception as error:
             self._state.set_error(f"{label} failed: {type(error).__name__}: {error}")
             return {"ok": False, "error": f"{label} failed: {error}", "to": user_id}

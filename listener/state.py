@@ -24,7 +24,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from im_bridge import DELIVERY_SENT, DESTINATION_AGENT
+from im_bridge import DELIVERY_SENT, DESTINATION_AGENT, source_kind_for
 
 MAX_RECENT_MESSAGES = 200
 
@@ -52,6 +52,11 @@ class RecentMessage:
     # its meaning, and they are opt-in on the read for the same reason the
     # direction is: the documented inbound-only shape must not grow a key.
     source: str = ""
+    # The family `source` belongs to, derived by `im_bridge.source_kind_for` when
+    # the record is built. It sits after `source` so every existing positional
+    # construction keeps its meaning, and it is opt-in on the read for the same
+    # reason the other provenance fields are.
+    source_kind: str = ""
     destination: str = DESTINATION_AGENT
     delivery: str = DELIVERY_SENT
     # The session that served the conversation, empty in single-user mode. It
@@ -65,6 +70,16 @@ class RecentMessage:
     # positional construction keeps its meaning, and it is opt-in on the read
     # for the same reason the provenance fields are.
     id: int = 0
+
+    def __post_init__(self) -> None:
+        """Fill the derived source family when the caller named none.
+
+        The family is derived from `source` so every construction site stays
+        correct without repeating the mapping, and a caller that sets it
+        explicitly keeps its value.
+        """
+        if not self.source_kind:
+            self.source_kind = source_kind_for(self.source)
 
     def as_dict(
         self, with_direction: bool = False, with_meta: bool = False
@@ -96,6 +111,7 @@ class RecentMessage:
             payload["direction"] = self.direction
         if with_meta:
             payload["source"] = self.source
+            payload["source_kind"] = self.source_kind
             payload["destination"] = self.destination
             payload["delivery"] = self.delivery
             if self.session_id:

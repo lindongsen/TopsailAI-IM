@@ -14,7 +14,10 @@ therefore does not change when a new channel is added.
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
-SendText = Callable[[str, str], Awaitable[None]]
+# A transport callback. It takes the recipient and the text, and a channel that
+# records provenance passes the source as a keyword so the outbound record keeps
+# the provenance the bridge dispatched with instead of a default.
+SendText = Callable[..., Awaitable[None]]
 
 
 class ChannelPolicy(Protocol):
@@ -51,9 +54,15 @@ class ChannelPolicy(Protocol):
         """Decorate a mid-turn reply for this channel."""
 
     async def deliver(
-        self, send: SendText, recipient: str, text: str
+        self, send: SendText, recipient: str, text: str, source: str = ""
     ) -> None:
-        """Deliver text using this channel's retry and cache policy."""
+        """Deliver text using this channel's retry and cache policy.
+
+        `source` is the provenance the bridge dispatched the text with. A channel
+        that records outbound provenance passes it on; an empty value means the
+        channel's own default, so a caller that names no source keeps the
+        behaviour it had before the field existed.
+        """
 
 
 class NoOpChannelPolicy:
@@ -102,7 +111,11 @@ class NoOpChannelPolicy:
         return text
 
     async def deliver(
-        self, send: SendText, recipient: str, text: str
+        self, send: SendText, recipient: str, text: str, source: str = ""
     ) -> None:
-        """Call the supplied transport directly."""
+        """Call the supplied transport directly.
+
+        The no-op policy owns no outbound record, so it has nowhere to attribute
+        the source and passes only the recipient and the text.
+        """
         await send(recipient, text)

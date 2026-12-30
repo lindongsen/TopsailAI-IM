@@ -44,9 +44,12 @@ A request is `{"action": "<name>", ...}`. A reply is `{"ok": true, ...}` or
 ## The im_bridge destination vocabulary
 
 `im_bridge` is the message bus behind the socket actions. A message carries a
-`source` (who produced it) and a `destination` (which endpoint it is addressed
-to). The source vocabulary is closed: `user_wechat`, `im_web`, `scheduler`,
-`hook`, `agent`, `system`, `command`. The destination is not a fixed list — it is the name of a
+`source` (who produced it), a `source_kind` (the family that source belongs to:
+`agent`, `user`, `scheduler`, `hook`, `system`) and a `destination` (which
+endpoint it is addressed to). The source vocabulary is closed: `user_wechat`,
+`im_web`, `scheduler`, `hook`, `agent`, `agent_tool`, `agent_hook`, `system`,
+`command`; `agent` is kept for a record written before the two agent paths were
+split, the reply tool writes `agent_tool` and the hook writes `agent_hook`. The destination is not a fixed list — it is the name of a
 registered endpoint (`im_bridge/im_bridge.py:204` `resolve`), and several names
 may be given separated by commas, delivered in the named order. An empty
 destination defaults to `agent`; an unregistered name is refused with
@@ -212,7 +215,7 @@ Query (2):
 
 | Action | Handler | Notes |
 |---|---|---|
-| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `destination` and `delivery` labels and, when the message was persisted, its stable `id`, and the `session_id` label when the record names a session; the optional `session_id` parameter narrows the reply to one session; `plugin_weixin/weixin_tool.py:146`, `scripts/weixin_send.py:235` |
+| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `source_kind`, `destination` and `delivery` labels and, when the message was persisted, its stable `id`, and the `session_id` label when the record names a session; the optional `session_id` parameter narrows the reply to one session; `plugin_weixin/weixin_tool.py:146`, `scripts/weixin_send.py:235` |
 | `status` | `:900` | login state, account id, last error, pending-reply marker; `plugin_weixin/weixin_tool.py:172`, `scripts/weixin_send.py:197` |
 
 ## Multi-user mode

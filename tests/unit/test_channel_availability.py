@@ -26,7 +26,9 @@ class Recorder:
         """Create an empty recorder."""
         self.calls = []
 
-    async def __call__(self, user_id: str, text: str) -> None:
+    async def __call__(
+        self, user_id: str, text: str, source: str = ""
+    ) -> None:
         """Record one WeChat delivery attempt."""
         self.calls.append((user_id, text))
 
@@ -136,7 +138,8 @@ def test_reply_now_records_im_web_only_when_wechat_is_not_connected(tmp_path):
     assert reply["message_id"] == 1
     assert sender.calls == []
     assert len(store.rows) == 1
-    assert store.rows[0].source == "agent"
+    assert store.rows[0].source == "agent_tool"
+    assert store.rows[0].source_kind == "agent"
     assert store.rows[0].destination == "im_web"
     assert store.rows[0].delivery == "sent"
     assert store.rows[0].timestamp_ms > 0
@@ -222,7 +225,8 @@ def test_reply_agent_records_im_web_only_when_wechat_is_unavailable(tmp_path):
     assert reply["agent_id"] == "manager"
     assert sender.calls == []
     assert len(store.rows) == 1
-    assert store.rows[0].source == "agent"
+    assert store.rows[0].source == "agent_hook"
+    assert store.rows[0].source_kind == "agent"
     assert store.rows[0].destination == "im_web"
     assert store.rows[0].delivery == "sent"
     assert store.rows[0].timestamp_ms > 0

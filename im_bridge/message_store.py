@@ -46,6 +46,7 @@ from im_bridge import (
     DESTINATION_AGENT,
     DIRECTION_IN,
     BridgeMessage,
+    source_kind_for,
 )
 
 # A year of history is enough to answer "where did this come from" for any
@@ -66,6 +67,7 @@ MS_PER_DAY = 24 * 60 * 60 * 1000
 # branch and without touching a database that is already current.
 ADDED_COLUMNS = (
     ("session_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    ("source_kind", "VARCHAR(32) NOT NULL DEFAULT ''"),
 )
 
 
@@ -87,6 +89,9 @@ class BridgeMessageRow(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     source: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    source_kind: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="", server_default=""
+    )
     destination: Mapped[str] = mapped_column(
         String(64), nullable=False, default=DESTINATION_AGENT
     )
@@ -262,6 +267,7 @@ class MessageStore:
             with self._session_factory() as session:
                 row = BridgeMessageRow(
                     source=message.source,
+                    source_kind=message.source_kind or source_kind_for(message.source),
                     destination=message.destination,
                     user_id=message.user_id,
                     text=message.text,
