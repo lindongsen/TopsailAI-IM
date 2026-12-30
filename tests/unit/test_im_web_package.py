@@ -295,9 +295,99 @@ def test_postinst_resolves_the_ledger_cli_directory():
     postinst = _read(POSTINST_PATH)
 
     assert 'command -v topsailai-data' in postinst
-    assert 'command -v topsailai' in postinst
     assert 'dirname "$(readlink -f "$(command -v topsailai-data)")"' in postinst
+    assert "dpkg-query -L topsailai-data" in postinst
     assert '-e "s|__TOPSAILAI_BIN_DIR__|${TOPSAILAI_DATA_BIN_DIR}|g"' in postinst
+
+
+def _run_cli_directory_resolution(tmp_path, path_dirs, dpkg_listing):
+    """Run postinst's CLI-directory block with a controlled PATH and dpkg-query.
+
+    The block is cut out of the real postinst, so the test exercises the shipped
+    code rather than a copy of it. A fake dpkg-query prints the given listing.
+
+    Args:
+        tmp_path: The pytest temporary directory.
+        path_dirs (list[str]): Directories placed on PATH, in order.
+        dpkg_listing (str): Lines the fake dpkg-query prints, or empty for none.
+
+    Returns:
+        tuple: The resolved directory and the block's log output.
+    """
+    postinst = _read(POSTINST_PATH)
+    start = postinst.index("# --- topsailai-data CLI directory")
+    end = postinst.index("# --- Legacy configuration migration")
+    block = postinst[start:end]
+
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    listing = tmp_path / "dpkg-listing.txt"
+    listing.write_text(dpkg_listing, encoding="utf-8")
+    dpkg_query = bin_dir / "dpkg-query"
+    dpkg_query.write_text(
+        "#!/bin/sh\n"
+        f"cat {listing}\n",
+        encoding="utf-8",
+    )
+    dpkg_query.chmod(0o755)
+
+    script = (
+        "set -euo pipefail\n"
+        'function log() { echo "[topsailai-weixin-im-web] $*"; }\n'
+        + block
+        + '\nprintf "RESULT=%s\\n" "${TOPSAILAI_DATA_BIN_DIR}"\n'
+    )
+    result = subprocess.run(
+        ["/bin/bash", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={"PATH": ":".join([str(bin_dir), *path_dirs, "/usr/bin", "/bin"])},
+    )
+    assert result.returncode == 0, result.stderr
+    resolved = next(
+        line.split("=", 1)[1]
+        for line in result.stdout.splitlines()
+        if line.startswith("RESULT=")
+    )
+    return resolved, result.stdout
+
+
+def test_cli_directory_ignores_a_core_cli_that_does_not_hold_the_data_cli(tmp_path):
+    """A `topsailai` checkout on PATH must not name the data CLI's directory.
+
+    The two CLIs are separate packages with separate prefixes, so the directory
+    of `topsailai` can hold no `topsailai-data` at all; publishing it leaves the
+    sidebar reporting the CLI as missing.
+    """
+    core_dir = tmp_path / "core"
+    core_dir.mkdir()
+    core = core_dir / "topsailai"
+    core.write_text("#!/bin/sh\n", encoding="utf-8")
+    core.chmod(0o755)
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    data = data_dir / "topsailai-data"
+    data.write_text("#!/bin/sh\n", encoding="utf-8")
+    data.chmod(0o755)
+
+    resolved, output = _run_cli_directory_resolution(
+        tmp_path,
+        [str(core_dir)],
+        f"{data_dir}/topsailai-data\n{data_dir}/README.md\n",
+    )
+
+    assert resolved == str(data_dir)
+    assert f"ledger CLI directory: {data_dir}" in output
+
+
+def test_cli_directory_is_empty_when_no_cli_is_installed(tmp_path):
+    """A host without the CLI still installs; the entry stays empty."""
+    resolved, output = _run_cli_directory_resolution(tmp_path, [], "")
+
+    assert resolved == ""
+    assert "WARN" in output
 
 
 def test_unit_sources_the_gateway_env_before_the_im_web_template():
