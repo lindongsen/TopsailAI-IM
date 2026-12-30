@@ -301,7 +301,11 @@ any other entry so it is delivered once, but it is marked non-retryable: a
 provable refusal drops it instead of keeping it queued for replay, because a
 notice reports a stage rather than an answer and replaying it after channel
 recovery would re-deliver stale noise (`listener/hint_messages.py:84`,
-`listener/reply_cache.py:619`).
+`listener/reply_cache.py:619`). Both enqueue paths classify the text with the
+same rule, because a path that left it retryable would replay a refused notice
+forever: the listener dispatches with `retryable=not is_hint_message(text)`
+(`listener/weixin_listener.py:225`) and the channel policy does the same for the
+bridge `action=send` path (`endpoints/weixin/weixin_channel_policy.py:160`).
 
 ### The listener state
 
