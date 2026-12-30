@@ -77,6 +77,7 @@ from im_bridge import (
     source_kind_for,
 )
 from message_index import MessageIndex
+from hint_messages import is_hint_message
 from message_store import MessageStore, default_store_url
 from progress import ProgressReporter, format_stage
 from reply_cache import (
@@ -221,6 +222,7 @@ class Listener:
                         DIRECTION_WECHAT,
                         source,
                         row_id=row_id,
+                        retryable=not is_hint_message(text),
                     )
                 )
             )

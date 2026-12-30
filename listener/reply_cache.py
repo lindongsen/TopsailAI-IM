@@ -40,8 +40,6 @@ suppression cover the same-turn duplicate.
 import time
 from collections import OrderedDict, deque
 
-from hint_messages import is_hint_message
-
 DEFAULT_MAX_ENTRIES = 100
 # Seconds a queued reply stays before it is dropped as stale. A reply the
 # platform provably refuses stays queued and is retried on the next drain pass;
@@ -119,14 +117,18 @@ class ReplyCache:
         text: str,
         source: str = "agent",
         row_id: int | None = None,
+        retryable: bool = True,
     ) -> int:
         """Append one entry to the outbound queue, dropping the oldest when full.
 
         An identical (user id, text) pair already queued is not queued twice.
 
-        A hint or notification message is not queued at all: a status line, a
-        tool-call notice, a summary notice, or an input-needed notice reports a
-        stage rather than an answer. Only body content is kept.
+        A stage notice — a tool-call notice, a summary notice, or an
+        input-needed notice — is enqueued like any other entry so it is
+        delivered once, but it is marked non-retryable: a provable refusal
+        drops it instead of keeping it queued for replay, because a notice
+        reports a stage rather than an answer and replaying it after channel
+        recovery would re-deliver stale noise. Body content stays retryable.
 
         Entries older than the configured TTL are dropped first, so a stale
         reply can never occupy a slot the new one needs.
@@ -139,22 +141,24 @@ class ReplyCache:
             row_id (int | None): Id of a row already persisted by im_bridge. It
                 rides with the entry so the drain reuses that row instead of
                 writing a second record; None means the drain records its own.
+            retryable (bool): False for a stage notice, which is delivered once
+                and dropped on a provable refusal instead of being kept queued
+                for replay.
 
         Returns:
             int: How many oldest entries were dropped to make room; zero when
-                the reply fit, was invalid, was a hint message, or was already
-                queued.
+                the reply fit, was invalid, or was already queued.
         """
         if not isinstance(user_id, str) or not user_id.strip():
             return 0
         if not isinstance(text, str) or not text.strip():
             return 0
-        if is_hint_message(text):
-            return 0
         self._prune_expired()
         if any(entry[:2] == (user_id, text) for entry in self._entries):
             return 0
-        self._entries.append((user_id, text, self._clock(), source, row_id))
+        self._entries.append(
+            (user_id, text, self._clock(), source, row_id, retryable)
+        )
         dropped = 0
         while len(self._entries) > self._max_entries:
             self._entries.popleft()
@@ -382,6 +386,25 @@ class ReplyCache:
             (entry[0], entry[1], entry[3], entry[4]) for entry in self._entries
         ]
 
+    def entries_with_retryable(self) -> list[tuple[str, str, str, int | None, bool]]:
+        """Return the queued replies with provenance, row id, and retryability.
+
+        A drain needs to know whether a provable refusal should drop the entry
+        (a stage notice, delivered once) or keep it queued for replay (body
+        content), so it reads the retryability flag alongside the provenance and
+        the persisted row id.
+
+        Returns:
+            list[tuple[str, str, str, int | None, bool]]: A snapshot of
+                (user id, text, source, row id, retryable) tuples, so a caller
+                cannot mutate the queue through it.
+        """
+        self._prune_expired()
+        return [
+            (entry[0], entry[1], entry[3], entry[4], entry[5])
+            for entry in self._entries
+        ]
+
     def count(self) -> int:
         """Return how many replies are cached.
 
@@ -576,7 +599,7 @@ async def flush_pending_replies(cache, send, has_token, on_error=None) -> int:
     cache._flushing = True
     delivered = 0
     try:
-        for user_id, text, source, row_id in cache.entries_with_meta():
+        for user_id, text, source, row_id, retryable in cache.entries_with_retryable():
             if not has_token(user_id):
                 continue
             # A concurrent caller may have delivered this entry and removed it
@@ -593,6 +616,15 @@ async def flush_pending_replies(cache, send, has_token, on_error=None) -> int:
                     await send(user_id, text, source=source, row_id=row_id)
             except Exception as exc:
                 cache.release(user_id, text)
+                if not retryable:
+                    # A stage notice is delivered once: a provable refusal drops
+                    # it instead of keeping it queued for replay, because a
+                    # notice reports a stage rather than an answer and replaying
+                    # it after channel recovery would re-deliver stale noise.
+                    cache.note_delivered(user_id, text)
+                    if on_error is not None:
+                        on_error(f"outbound send refused, notice dropped: {exc}")
+                    continue
                 if on_error is not None:
                     on_error(f"outbound send refused, entry kept: {exc}")
                 break
@@ -612,6 +644,7 @@ async def deliver_or_cache(
     direction: str = DIRECTION_WECHAT,
     source: str = "agent",
     row_id: int | None = None,
+    retryable: bool = True,
 ) -> None:
     """Enqueue one reply into the adaptor's outbound queue.
 
@@ -638,12 +671,16 @@ async def deliver_or_cache(
             message.
         row_id (int | None): Id of a row already persisted by im_bridge. It
             rides with the entry so the drain reuses that row.
+        retryable (bool): False for a stage notice, which is delivered once and
+            dropped on a provable refusal instead of being kept queued for
+            replay. The caller classifies the text, because only the caller
+            knows whether it is a stage notice or body content.
     """
     cache = state.reply_cache(direction)
     if not cache.claim(user_id, text):
         return
     try:
-        cache.add(user_id, text, source, row_id)
+        cache.add(user_id, text, source, row_id, retryable)
     finally:
         cache.release(user_id, text)
     wake = getattr(state, "wake_outbound", None)

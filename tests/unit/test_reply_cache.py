@@ -300,40 +300,77 @@ def test_a_failed_bridge_reply_is_not_resent_after_recovery(tmp_path):
     ]
 
 
-def test_a_hint_message_is_not_cached():
-    cache = reply_cache.ReplyCache(max_entries=5)
-    assert cache.add("user-a", "🔄 [manager] [Summary] Started asking the model to summarize it for the conversation history you see") == 0
-    assert cache.add("user-a", "🛠️ [manager] [Tool call] Dispatched a task to wx-dev: do the thing") == 0
-    assert cache.add("user-a", "❓ [manager] [Input needed] pick one") == 0
-    assert cache.add("user-a", "ℹ️ Message received.") == 0
-    assert cache.entries() == []
+def test_a_notice_is_enqueued_and_delivered_once():
+    """A stage notice is enqueued like any entry and the drain sends it once."""
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    recorder = Recorder()
+
+    _run(
+        reply_cache.deliver_or_cache(
+            shared,
+            "user-a",
+            "[manager] [Tool call] Dispatched a task to wx-dev: do the thing",
+            reply_cache.DIRECTION_WECHAT,
+            retryable=False,
+        )
+    )
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
+        ("user-a", "[manager] [Tool call] Dispatched a task to wx-dev: do the thing")
+    ]
+
+    delivered = _run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT),
+            recorder,
+            lambda uid: True,
+        )
+    )
+    assert delivered == 1
+    assert recorder.calls == [
+        ("user-a", "[manager] [Tool call] Dispatched a task to wx-dev: do the thing")
+    ]
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == []
 
 
-def test_a_hint_message_is_not_enqueued_and_a_refused_body_stays_queued():
-    """A hint is never enqueued; a refused body stays queued for retry."""
+def test_a_non_retryable_notice_is_dropped_on_a_refusal():
+    """A refused stage notice is dropped, not kept queued for replay."""
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder(failures=1)
 
-    # A hint message is not enqueued at all.
     _run(
         reply_cache.deliver_or_cache(
-            shared, "user-a", "[manager] [Summary] foo", reply_cache.DIRECTION_WECHAT
+            shared,
+            "user-a",
+            "[manager] [Summary] foo",
+            reply_cache.DIRECTION_WECHAT,
+            retryable=False,
         )
     )
+    delivered = _run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT),
+            recorder,
+            lambda uid: True,
+        )
+    )
+    assert delivered == 0
+    assert recorder.calls == [("user-a", "[manager] [Summary] foo")]
     assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == []
 
-    # A body message is enqueued.
+
+def test_a_retryable_body_stays_queued_on_a_refusal():
+    """A refused body message stays queued for the next drain pass."""
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    recorder = Recorder(failures=1)
+
     _run(
         reply_cache.deliver_or_cache(
             shared, "user-a", "the real answer", reply_cache.DIRECTION_WECHAT
         )
     )
-    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
-        ("user-a", "the real answer")
-    ]
-
-    # The drain is refused; the body stays queued.
     delivered = _run(
         reply_cache.flush_pending_replies(
             shared.reply_cache(reply_cache.DIRECTION_WECHAT),
@@ -346,14 +383,6 @@ def test_a_hint_message_is_not_enqueued_and_a_refused_body_stays_queued():
     assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
         ("user-a", "the real answer")
     ]
-
-
-def test_a_hint_message_does_not_evict_a_cached_body_message():
-    cache = reply_cache.ReplyCache(max_entries=1)
-    cache.add("user-a", "the real answer")
-    cache.add("user-a", "🔄 [manager] [Summary] Finished writing the summary back for the agent's working context")
-    assert cache.entries() == [("user-a", "the real answer")]
-    assert cache.dropped() == 0
 
 
 

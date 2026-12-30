@@ -4,9 +4,11 @@ Email: lin_dongsen@126.com
 Created: 2026-12-25
 Purpose: Tell a hint or notification message apart from real body content.
 
-The dormant failed-reply cache keeps only body content. A hint message reports
-a stage, a tool call, a context summary, or a request for input, so it is never
-cached; a failed outbound send is final and is not replayed.
+A hint message reports a stage, a tool call, a context summary, or a request
+for input. It is delivered once like any other entry, but it is marked
+non-retryable: a provable refusal drops it instead of keeping it queued for
+replay, because replaying a stage notice after channel recovery would
+re-deliver stale noise. Body content stays retryable.
 
 The classification reuses the convention the messages already carry, so no new
 field or marker is invented:
@@ -89,7 +91,8 @@ def is_hint_message(text: str) -> bool:
 
     Returns:
         bool: True when the text is a listener status line or a hook notice,
-            meaning it must not be cached; False for body content.
+            meaning it is delivered once and not retried; False for body
+            content.
     """
     if not isinstance(text, str):
         return False
