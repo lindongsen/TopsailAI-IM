@@ -825,22 +825,25 @@ MEDIA_HEADERS = {
 
 
 def test_upload_sends_the_file_through_the_bridge(channel):
-    """An uploaded image must reach WeChat through the bridge's send_media."""
+    """An uploaded image must reach the agent intake and then WeChat."""
     status, body = channel.post(
         "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
     )
 
     payload = json.loads(body)
     assert status == 200
-    assert payload == {"ok": True, "sent": True, "kind": "image"}
+    assert payload == {"ok": True, "sent": True, "kind": "image", "injected": True}
     requests = channel.bridge.bridge.requests
-    assert [request["action"] for request in requests] == ["send_media"]
-    sent = requests[0]
+    assert [request["action"] for request in requests] == [
+        "inject_inbound",
+        "send_media",
+    ]
+    sent = requests[1]
     assert sent["to"] == "operator@im.wechat"
     assert sent["kind"] == "image"
     assert sent["fallback_as_file"] is True
     assert sent["media_path"].endswith("shot.png")
-    assert not os.path.exists(sent["media_path"]), "the upload must be deleted"
+    assert os.path.exists(sent["media_path"]), "a delivered upload is kept"
 
 
 def test_upload_of_an_unknown_suffix_is_sent_as_a_file(channel):
@@ -855,8 +858,8 @@ def test_upload_of_an_unknown_suffix_is_sent_as_a_file(channel):
     assert channel.bridge.bridge.requests[0]["kind"] == "file"
 
 
-def test_a_bridge_refusal_is_reported_and_the_upload_is_deleted(channel):
-    """A refused send must not leave the file behind."""
+def test_a_bridge_refusal_is_reported_and_the_upload_is_kept(channel):
+    """A refused WeChat leg is a diagnostic; the agent already saw the file."""
     channel.bridge.bridge.reply_for(
         "send_media", {"ok": False, "error": "media path is outside the approved directories"}
     )
@@ -866,11 +869,12 @@ def test_a_bridge_refusal_is_reported_and_the_upload_is_deleted(channel):
     )
 
     payload = json.loads(body)
-    assert status == 400
-    assert payload["ok"] is False
-    assert "approved directories" in payload["error"]
-    sent = channel.bridge.bridge.requests[0]
-    assert not os.path.exists(sent["media_path"])
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["injected"] is True
+    assert "message_id" not in payload
+    sent = channel.bridge.bridge.requests[1]
+    assert os.path.exists(sent["media_path"]), "the agent intake accepted the upload"
 
 
 def test_upload_requires_the_octet_stream_content_type(channel):
@@ -1368,10 +1372,10 @@ def test_a_bridge_refusal_writes_one_log_line(tmp_path):
     finally:
         channel.close()
 
-    assert status == 400
-    failed = [line for line in log.lines if "media send failed" in line]
+    assert status == 200
+    failed = [line for line in log.lines if "media wechat leg refused" in line]
     assert failed == [
-        "im_web: media send failed: kind=image "
+        "im_web: media wechat leg refused: kind=image "
         "error=media path is outside the approved directories"
     ]
 
@@ -1402,10 +1406,79 @@ def test_a_delivered_upload_is_kept_and_named_by_the_message_id(channel):
         "ok": True,
         "sent": True,
         "kind": "image",
+        "injected": True,
         "message_id": 7,
     }
-    sent = channel.bridge.bridge.requests[0]
+    sent = channel.bridge.bridge.requests[1]
     assert os.path.exists(sent["media_path"]), "a delivered upload is kept"
+
+
+def test_a_delivered_upload_is_injected_into_the_agent_intake(channel):
+    """An upload must reach the agent through inject_inbound before WeChat."""
+    channel.bridge.bridge.reply_for("send_media", {"ok": True, "message_id": 7})
+
+    status, body = channel.post(
+        "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+    )
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["injected"] is True
+    requests = channel.bridge.bridge.requests
+    assert [request["action"] for request in requests] == [
+        "inject_inbound",
+        "send_media",
+    ]
+    injected = requests[0]
+    assert injected["kind"] == "image"
+    assert injected["source"] == "im_web"
+    assert injected["user_id"] == "operator@im.wechat"
+    assert "[image message]" in injected["text"]
+    assert "shot.png" in injected["text"]
+
+
+def test_a_refused_injection_refuses_the_upload(channel):
+    """A refused intake injection means the agent never saw the media."""
+    channel.bridge.bridge.reply_for("send_media", {"ok": True, "message_id": 7})
+    channel.bridge.bridge.reply_for(
+        "inject_inbound", {"ok": False, "reason": "intake refused"}
+    )
+
+    status, body = channel.post(
+        "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+    )
+
+    payload = json.loads(body)
+    assert status == 400
+    assert payload["ok"] is False
+    assert "agent intake refused" in payload["error"]
+    # The WeChat leg must not run when the agent intake refused the media.
+    assert [request["action"] for request in channel.bridge.bridge.requests] == [
+        "inject_inbound"
+    ]
+
+
+def test_a_wechat_refusal_does_not_fail_a_delivered_upload(channel):
+    """A closed weixin channel must not stop the upload from reaching the agent."""
+    channel.bridge.bridge.reply_for(
+        "send_media", {"ok": False, "error": "no conversation with operator"}
+    )
+
+    status, body = channel.post(
+        "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
+    )
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["sent"] is True
+    assert payload["injected"] is True
+    assert "message_id" not in payload
+    # The agent intake still ran, so the agent saw the file.
+    assert [request["action"] for request in channel.bridge.bridge.requests] == [
+        "inject_inbound",
+        "send_media",
+    ]
 
 
 def test_a_delivered_upload_is_served_by_its_message_id(channel):
@@ -1529,7 +1602,7 @@ def test_a_recorded_upload_whose_wechat_leg_failed_is_kept_and_shown(tmp_path):
         status, body = channel.post(
             "/api/media?name=shot.png", b"png-bytes", MEDIA_HEADERS
         )
-        sent = channel.bridge.bridge.requests[0]
+        sent = channel.bridge.bridge.requests[1]
         kept = os.path.exists(sent["media_path"])
         served_status, _, served_body = _get_bytes(channel, "/api/media/9")
     finally:
@@ -1541,11 +1614,13 @@ def test_a_recorded_upload_whose_wechat_leg_failed_is_kept_and_shown(tmp_path):
         "ok": True,
         "sent": True,
         "kind": "image",
+        "injected": True,
         "message_id": 9,
     }
     assert kept, "a recorded upload is kept for the page"
     assert served_status == 200
     assert served_body == b"png-bytes"
+    assert any("media recorded but not delivered" in line for line in log.lines)
     assert any("media recorded but not delivered" in line for line in log.lines)
 
 
