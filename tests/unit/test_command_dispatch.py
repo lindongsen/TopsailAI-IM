@@ -495,6 +495,30 @@ def _listener(tmp_path, allowed_users=()) -> Listener:
     listener._adapter.send_text = record_send
     return listener
 
+def _drain(listener):
+    """Run one drain pass over the listener's WeChat outbound queue.
+
+    The bridge and the listener only enqueue; the drain worker owns the send.
+    A test that wants to see the text reach the transport must drain the queue
+    the way the worker does.
+
+    Args:
+        listener (Listener): The listener whose queue to drain.
+
+    Returns:
+        int: How many entries the drain delivered.
+    """
+    import reply_cache
+
+    return asyncio.run(
+        reply_cache.flush_pending_replies(
+            listener._state.reply_cache(reply_cache.DIRECTION_WECHAT),
+            listener._drain_send,
+            lambda user_id: bool(listener._state.context_token_for(user_id)),
+            on_error=listener._record_outbound_error,
+        )
+    )
+
 
 def _inbound(text: str, user_id: str = SENDER) -> InboundMessage:
     """Build one inbound message.
@@ -543,6 +567,8 @@ def test_handled_command_never_reaches_agent_delivery(tmp_path, monkeypatch):
     monkeypatch.setattr(listener._dispatcher, "handle", answer)
 
     asyncio.run(listener._handle_inbound(_inbound("/list")))
+    # The command reply is enqueued; the drain sends it.
+    _drain(listener)
 
     assert listener._supervisor.delivered == []
     assert list(listener._pending) == []
@@ -576,9 +602,10 @@ def test_command_reply_failure_does_not_raise(tmp_path, monkeypatch):
     listener._adapter.send_text = broken_send
 
     asyncio.run(listener._handle_inbound(_inbound("/list")))
-
+    # The enqueue succeeded; the refusal surfaces when the drain sends.
+    _drain(listener)
     snapshot = listener._state.snapshot()
-    assert "command reply failed" in snapshot["last_error"]
+    assert "outbound send refused" in snapshot["last_error"]
 
 
 def test_sessions_command_uses_the_injected_provider():
@@ -868,6 +895,7 @@ def test_command_reply_is_attributed_to_the_command_source(tmp_path):
     listener = _listener(tmp_path)
 
     asyncio.run(listener._handle_inbound(_inbound("/list")))
+    _drain(listener)
 
     messages = listener._state.recent(10, include_outbound=True, include_meta=True)
     assert messages[-1]["source"] == "command"

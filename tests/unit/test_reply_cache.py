@@ -160,57 +160,82 @@ def test_a_no_token_entry_does_not_block_another_conversation():
     assert cache.entries() == [("user-a", "one")]
 
 
-def test_a_failed_send_is_final_and_a_later_success_does_not_replay_it():
+def test_a_refused_send_stays_queued_and_a_later_drain_retries_it():
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder(failures=1)
 
-    with pytest.raises(RuntimeError):
-        _run(reply_cache.deliver_or_cache(shared, recorder, "user-a", "lost"))
+    _run(reply_cache.deliver_or_cache(shared, "user-a", "lost", reply_cache.DIRECTION_WECHAT))
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [("user-a", "lost")]
 
-    assert shared.reply_cache().entries() == []
-    assert shared.snapshot()["failed_replies"] == 0
+    # First drain: refused, the entry stays queued.
+    delivered = _run(reply_cache.flush_pending_replies(
+        shared.reply_cache(reply_cache.DIRECTION_WECHAT), recorder, lambda uid: True))
+    assert delivered == 0
+    assert recorder.calls == [("user-a", "lost")]
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [("user-a", "lost")]
 
-    _run(reply_cache.deliver_or_cache(shared, recorder, "user-a", "next"))
+    # Second drain: the platform recovered, the entry is delivered.
+    delivered = _run(reply_cache.flush_pending_replies(
+        shared.reply_cache(reply_cache.DIRECTION_WECHAT), recorder, lambda uid: True))
+    assert delivered == 1
+    assert recorder.calls == [("user-a", "lost"), ("user-a", "lost")]
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 0
 
-    assert recorder.calls == [("user-a", "lost"), ("user-a", "next")]
-    assert shared.reply_cache().count() == 0
-
-
-def test_a_failed_send_is_not_retried_by_the_same_text():
+def test_a_refused_send_is_retried_by_the_next_drain():
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder(failures=1)
 
-    with pytest.raises(RuntimeError):
-        _run(reply_cache.deliver_or_cache(shared, recorder, "user-a", "answer"))
+    _run(reply_cache.deliver_or_cache(shared, "user-a", "answer", reply_cache.DIRECTION_WECHAT))
+    # A second enqueue of the same text is deduped.
+    _run(reply_cache.deliver_or_cache(shared, "user-a", "answer", reply_cache.DIRECTION_WECHAT))
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [("user-a", "answer")]
 
-    _run(reply_cache.deliver_or_cache(shared, recorder, "user-a", "answer"))
+    # First drain: refused, the entry stays queued.
+    delivered = _run(reply_cache.flush_pending_replies(
+        shared.reply_cache(reply_cache.DIRECTION_WECHAT), recorder, lambda uid: True))
+    assert delivered == 0
+    assert recorder.calls == [("user-a", "answer")]
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [("user-a", "answer")]
 
+    # Second drain: the platform recovered, the entry is delivered.
+    delivered = _run(reply_cache.flush_pending_replies(
+        shared.reply_cache(reply_cache.DIRECTION_WECHAT), recorder, lambda uid: True))
+    assert delivered == 1
     assert recorder.calls == [("user-a", "answer"), ("user-a", "answer")]
-    assert shared.reply_cache().count() == 0
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 0
 
-
-def test_a_failed_send_is_not_replayed_after_another_reply():
+def test_a_refused_entry_stays_queued_after_another_reply():
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder(failures=1)
 
-    with pytest.raises(RuntimeError):
-        _run(reply_cache.deliver_or_cache(shared, recorder, "user-a", "answer"))
-
-    _run(reply_cache.deliver_or_cache(shared, recorder, "user-a", "other"))
-
-    assert recorder.calls == [("user-a", "answer"), ("user-a", "other")]
-    assert shared.reply_cache().count() == 0
-
-    _run(reply_cache.deliver_or_cache(shared, recorder, "user-a", "answer"))
-
-    assert recorder.calls == [
+    _run(reply_cache.deliver_or_cache(shared, "user-a", "answer", reply_cache.DIRECTION_WECHAT))
+    _run(reply_cache.deliver_or_cache(shared, "user-a", "other", reply_cache.DIRECTION_WECHAT))
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
         ("user-a", "answer"),
         ("user-a", "other"),
-        ("user-a", "answer"),
     ]
+    # First drain: "answer" is refused, the drain stops; both stay queued.
+    delivered = _run(reply_cache.flush_pending_replies(
+        shared.reply_cache(reply_cache.DIRECTION_WECHAT), recorder, lambda uid: True))
+    assert delivered == 0
+    assert recorder.calls == [("user-a", "answer")]
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
+        ("user-a", "answer"),
+        ("user-a", "other"),
+    ]
+    # Second drain: "answer" succeeds, then "other" is delivered in order.
+    delivered = _run(reply_cache.flush_pending_replies(
+        shared.reply_cache(reply_cache.DIRECTION_WECHAT), recorder, lambda uid: True))
+    assert delivered == 2
+    assert recorder.calls == [
+        ("user-a", "answer"),
+        ("user-a", "answer"),
+        ("user-a", "other"),
+    ]
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 0
 
 def test_config_reads_the_bound_and_defaults_to_100(monkeypatch):
     monkeypatch.delenv("TOPSAILAI_WEIXIN_FAILED_REPLY_MAX", raising=False)
@@ -233,7 +258,7 @@ def test_the_listener_state_uses_the_configured_bound(monkeypatch):
 
 
 def test_a_failed_bridge_reply_is_not_resent_after_recovery(tmp_path):
-    """A failed reply_pending is final and does not restore the marker."""
+    """A reply_pending enqueues and consumes the marker; a repeat finds none."""
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
@@ -261,12 +286,18 @@ def test_a_failed_bridge_reply_is_not_resent_after_recovery(tmp_path):
 
     first, second = _run(scenario())
 
-    assert first["ok"] is False
+    # The first reply_pending consumes the marker and enqueues the text.
+    assert first["ok"] is True
+    assert first["sent"] is True
+    # The second finds no pending marker.
     assert second["ok"] is True
     assert second["sent"] is False
     assert second["reason"] == "no pending weixin reply"
-    assert failing.calls == [("user-a", "member answer")]
-    assert shared.reply_cache().count() == 0
+    # The enqueue did not send; the entry is queued.
+    assert failing.calls == []
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
+        ("user-a", "member answer")
+    ]
 
 
 def test_a_hint_message_is_not_cached():
@@ -278,35 +309,43 @@ def test_a_hint_message_is_not_cached():
     assert cache.entries() == []
 
 
-def test_a_failed_hint_message_and_body_content_are_not_cached():
+def test_a_hint_message_is_not_enqueued_and_a_refused_body_stays_queued():
+    """A hint is never enqueued; a refused body stays queued for retry."""
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
-    recorder = Recorder(failures=2)
+    recorder = Recorder(failures=1)
 
-    with pytest.raises(RuntimeError):
-        _run(
-            reply_cache.deliver_or_cache(
-                shared, recorder, "user-a", "ℹ️ Message received."
-            )
+    # A hint message is not enqueued at all.
+    _run(
+        reply_cache.deliver_or_cache(
+            shared, "user-a", "[manager] [Summary] foo", reply_cache.DIRECTION_WECHAT
         )
-    assert shared.reply_cache().entries() == []
+    )
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == []
 
-    with pytest.raises(RuntimeError):
-        _run(
-            reply_cache.deliver_or_cache(
-                shared, recorder, "user-a", "the real answer"
-            )
+    # A body message is enqueued.
+    _run(
+        reply_cache.deliver_or_cache(
+            shared, "user-a", "the real answer", reply_cache.DIRECTION_WECHAT
         )
-    assert shared.reply_cache().entries() == []
-
-    _run(reply_cache.deliver_or_cache(shared, recorder, "user-a", "next answer"))
-
-    assert recorder.calls == [
-        ("user-a", "ℹ️ Message received."),
-        ("user-a", "the real answer"),
-        ("user-a", "next answer"),
+    )
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
+        ("user-a", "the real answer")
     ]
-    assert shared.reply_cache().count() == 0
+
+    # The drain is refused; the body stays queued.
+    delivered = _run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT),
+            recorder,
+            lambda uid: True,
+        )
+    )
+    assert delivered == 0
+    assert recorder.calls == [("user-a", "the real answer")]
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
+        ("user-a", "the real answer")
+    ]
 
 
 def test_a_hint_message_does_not_evict_a_cached_body_message():
@@ -321,9 +360,9 @@ def test_a_hint_message_does_not_evict_a_cached_body_message():
 def test_a_reply_arriving_while_the_flush_sends_the_same_text_is_not_sent_again():
     """A reply that arrives mid-flush must not duplicate the text in flight.
 
-    The flush claims the entry before its send, so the concurrent caller sees
-    the text in flight and sends nothing. Without the claim both callers send
-    the same text.
+    The flush claims the entry before its send, so the concurrent enqueue sees
+    the text in flight and enqueues nothing. Without the claim the text would
+    be queued again and sent a second time.
     """
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
@@ -331,7 +370,7 @@ def test_a_reply_arriving_while_the_flush_sends_the_same_text_is_not_sent_again(
     calls = []
     gate = asyncio.Event()
 
-    async def slow_send(user_id: str, text: str, source: str = "agent") -> None:
+    async def slow_send(user_id, text, source="agent"):
         calls.append((user_id, text))
         await gate.wait()
 
@@ -343,7 +382,9 @@ def test_a_reply_arriving_while_the_flush_sends_the_same_text_is_not_sent_again(
         )
         await asyncio.sleep(0)
         concurrent = asyncio.create_task(
-            reply_cache.deliver_or_cache(shared, slow_send, "user-a", "T")
+            reply_cache.deliver_or_cache(
+                shared, "user-a", "T", reply_cache.DIRECTION_WECHAT
+            )
         )
         await asyncio.sleep(0)
         gate.set()
@@ -355,45 +396,44 @@ def test_a_reply_arriving_while_the_flush_sends_the_same_text_is_not_sent_again(
     assert shared.reply_cache().count() == 0
 
 
-def test_two_concurrent_callers_send_the_same_text_once():
-    """Two callers with an empty cache must not both send the same text.
+def test_two_concurrent_callers_enqueue_the_same_text_once():
+    """Two callers with an empty queue must not both enqueue the same text.
 
     The bridge serves one asyncio task per connection, so two requests can
-    arrive at once. The claim is taken before the send, so only the first
-    caller sends.
+    arrive at once. The queue dedupes an identical (user, text) pair, so the
+    second caller enqueues nothing.
     """
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
-    calls = []
-    gate = asyncio.Event()
-
-    async def slow_send(user_id: str, text: str, source: str = "agent") -> None:
-        calls.append((user_id, text))
-        await gate.wait()
 
     async def scenario():
         first = asyncio.create_task(
-            reply_cache.deliver_or_cache(shared, slow_send, "user-a", "T")
+            reply_cache.deliver_or_cache(
+                shared, "user-a", "T", reply_cache.DIRECTION_WECHAT
+            )
         )
         second = asyncio.create_task(
-            reply_cache.deliver_or_cache(shared, slow_send, "user-a", "T")
+            reply_cache.deliver_or_cache(
+                shared, "user-a", "T", reply_cache.DIRECTION_WECHAT
+            )
         )
         await asyncio.sleep(0)
         await asyncio.sleep(0)
-        gate.set()
         await asyncio.gather(first, second)
 
     _run(scenario())
 
-    assert calls == [("user-a", "T")]
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
+        ("user-a", "T")
+    ]
 
 
-def test_a_flush_does_not_resend_an_entry_a_concurrent_caller_delivered():
-    """The flush must re-check its snapshot before sending a later entry.
+def test_a_flush_delivers_queued_entries_in_order_without_duplication():
+    """The flush re-checks its snapshot before sending a later entry.
 
-    The flush snapshots the cache once, then awaits each send. A concurrent
-    caller can deliver and remove a later entry while the flush is sending an
-    earlier one; sending it from the stale snapshot would duplicate it.
+    The flush snapshots the queue once, then awaits each send. A concurrent
+    enqueue of an already-queued text is deduped, so the flush delivers each
+    entry once, in order.
     """
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
@@ -402,7 +442,7 @@ def test_a_flush_does_not_resend_an_entry_a_concurrent_caller_delivered():
     calls = []
     gate = asyncio.Event()
 
-    async def slow_send(user_id: str, text: str, source: str = "agent") -> None:
+    async def slow_send(user_id, text, source="agent"):
         calls.append((user_id, text))
         if text == "T1":
             await gate.wait()
@@ -415,7 +455,9 @@ def test_a_flush_does_not_resend_an_entry_a_concurrent_caller_delivered():
         )
         await asyncio.sleep(0)
         concurrent = asyncio.create_task(
-            reply_cache.deliver_or_cache(shared, slow_send, "user-a", "T2")
+            reply_cache.deliver_or_cache(
+                shared, "user-a", "T2", reply_cache.DIRECTION_WECHAT
+            )
         )
         await asyncio.sleep(0)
         gate.set()
@@ -585,32 +627,45 @@ async def _request(socket_path: str, payload: dict) -> dict:
     return json.loads(raw.decode("utf-8"))
 
 
-def test_a_failed_send_is_not_cached_in_either_delivery_direction():
-    """A failure on one direction never enters a queue of either direction."""
+def test_a_refused_drain_keeps_the_entry_in_its_own_direction():
+    """A refused send stays queued in its own direction; the other is untouched."""
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     recorder = Recorder(failures=2)
 
-    with pytest.raises(RuntimeError):
-        _run(
-            reply_cache.deliver_or_cache(
-                shared, recorder, "user-a", "wechat lost", reply_cache.DIRECTION_WECHAT
-            )
+    _run(
+        reply_cache.deliver_or_cache(
+            shared, "user-a", "wechat lost", reply_cache.DIRECTION_WECHAT
         )
-    with pytest.raises(RuntimeError):
-        _run(
-            reply_cache.deliver_or_cache(
-                shared, recorder, "user-a", "web lost", reply_cache.DIRECTION_WEB
-            )
+    )
+    _run(
+        reply_cache.deliver_or_cache(
+            shared, "user-a", "web lost", reply_cache.DIRECTION_WEB
         )
-
-    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == []
-    assert shared.reply_cache(reply_cache.DIRECTION_WEB).entries() == []
-    assert shared.snapshot()["failed_replies"] == 0
-    assert shared.snapshot()["failed_replies_by_direction"] == {
-        reply_cache.DIRECTION_WECHAT: 0,
-        reply_cache.DIRECTION_WEB: 0,
-    }
+    )
+    # Both enqueues succeeded; both entries are queued.
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
+        ("user-a", "wechat lost")
+    ]
+    assert shared.reply_cache(reply_cache.DIRECTION_WEB).entries() == [
+        ("user-a", "web lost")
+    ]
+    # The wechat drain is refused; the entry stays queued.
+    delivered = _run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT),
+            recorder,
+            lambda uid: True,
+        )
+    )
+    assert delivered == 0
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
+        ("user-a", "wechat lost")
+    ]
+    # The web queue is untouched by the wechat refusal.
+    assert shared.reply_cache(reply_cache.DIRECTION_WEB).entries() == [
+        ("user-a", "web lost")
+    ]
 
 
 def test_a_direction_bound_does_not_evict_the_other_direction():
@@ -632,53 +687,58 @@ def test_a_direction_bound_does_not_evict_the_other_direction():
     ]
 
 
-def test_a_seeded_cached_reply_is_not_replayed_by_a_later_send():
-    """A later send never replays an entry already sitting in the cache."""
+def test_a_queued_reply_stays_in_its_own_direction():
+    """An enqueue into one direction never touches the other direction's queue."""
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
-    shared.cache_failed_reply("user-a", "wechat lost", reply_cache.DIRECTION_WECHAT)
     shared.cache_failed_reply("user-a", "web lost", reply_cache.DIRECTION_WEB)
     recorder = Recorder()
 
     _run(
         reply_cache.deliver_or_cache(
-            shared, recorder, "user-a", "wechat next", reply_cache.DIRECTION_WECHAT
+            shared, "user-a", "wechat next", reply_cache.DIRECTION_WECHAT
         )
     )
-
-    assert recorder.calls == [("user-a", "wechat next")]
+    # The wechat enqueue is queued; the web queue is untouched.
     assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries() == [
-        ("user-a", "wechat lost")
+        ("user-a", "wechat next")
     ]
     assert shared.reply_cache(reply_cache.DIRECTION_WEB).entries() == [
         ("user-a", "web lost")
     ]
-
-    recorder.calls.clear()
-    _run(
-        reply_cache.deliver_or_cache(
-            shared, recorder, "user-a", "web next", reply_cache.DIRECTION_WEB
+    # Draining wechat sends only the wechat entry.
+    delivered = _run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT),
+            recorder,
+            lambda uid: True,
         )
     )
-
-    assert recorder.calls == [("user-a", "web next")]
+    assert delivered == 1
+    assert recorder.calls == [("user-a", "wechat next")]
     assert shared.reply_cache(reply_cache.DIRECTION_WEB).entries() == [
         ("user-a", "web lost")
     ]
 
 
-def test_the_web_direction_does_not_replay_a_seeded_reply_without_a_context_token():
-    """The web page is a local channel, but a seeded entry is not replayed."""
+def test_the_web_direction_drains_without_a_context_token():
+    """The web page is a local channel, so its queue drains without a token."""
     shared = weixin_channel_state.WeixinChannelState()
-    shared.cache_failed_reply("user-a", "web lost", reply_cache.DIRECTION_WEB)
     recorder = Recorder()
 
     _run(
         reply_cache.deliver_or_cache(
-            shared, recorder, "user-a", "web next", reply_cache.DIRECTION_WEB
+            shared, "user-a", "web next", reply_cache.DIRECTION_WEB
         )
     )
-
+    delivered = _run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WEB),
+            recorder,
+            lambda uid: True,
+        )
+    )
+    assert delivered == 1
     assert recorder.calls == [("user-a", "web next")]
 
 
@@ -786,7 +846,7 @@ def test_clearing_an_empty_queue_reports_zero():
 
 
 def test_a_cleared_reply_is_not_resent_by_the_next_flush():
-    """A cleared reply is gone, so the next flush sends only the new text."""
+    """A cleared reply is gone, so the next drain sends only the new text."""
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.cache_failed_reply("user-a", "stale answer", reply_cache.DIRECTION_WECHAT)
@@ -795,10 +855,17 @@ def test_a_cleared_reply_is_not_resent_by_the_next_flush():
 
     _run(
         reply_cache.deliver_or_cache(
-            shared, recorder, "user-a", "fresh answer", reply_cache.DIRECTION_WECHAT
+            shared, "user-a", "fresh answer", reply_cache.DIRECTION_WECHAT
         )
     )
-
+    delivered = _run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT),
+            recorder,
+            lambda uid: True,
+        )
+    )
+    assert delivered == 1
     assert recorder.calls == [("user-a", "fresh answer")]
 
 
@@ -825,35 +892,45 @@ def test_a_cached_command_reply_keeps_its_source_after_a_flush():
     assert calls == [("user-a", "listed 3 tasks", "command")]
 
 
-def test_deliver_or_cache_keeps_the_source_of_a_failed_command_reply():
-    """A failed command reply is final and still carries its own source."""
+def test_a_command_reply_keeps_its_source_when_the_drain_is_refused():
+    """A command reply stays queued with its own source after a refusal."""
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     calls = []
 
-    async def failing_send(user_id: str, text: str, source: str = "agent") -> None:
+    async def failing_send(user_id, text, source="agent"):
         calls.append((user_id, text, source))
         raise RuntimeError("prepare failed")
 
-    with pytest.raises(RuntimeError):
-        _run(
-            reply_cache.deliver_or_cache(
-                shared,
-                failing_send,
-                "user-a",
-                "listed 3 tasks",
-                reply_cache.DIRECTION_WECHAT,
-                source="command",
-            )
+    _run(
+        reply_cache.deliver_or_cache(
+            shared,
+            "user-a",
+            "listed 3 tasks",
+            reply_cache.DIRECTION_WECHAT,
+            source="command",
         )
-
+    )
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries_with_source() == [
+        ("user-a", "listed 3 tasks", "command")
+    ]
+    # The drain is refused; the entry stays queued with its source.
+    delivered = _run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT),
+            failing_send,
+            lambda uid: True,
+        )
+    )
+    assert delivered == 0
     assert calls == [("user-a", "listed 3 tasks", "command")]
-    entries = shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries_with_source()
-    assert entries == []
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries_with_source() == [
+        ("user-a", "listed 3 tasks", "command")
+    ]
 
 
-def test_deliver_or_cache_forwards_the_row_id_only_to_the_direct_send():
-    """A persisted row id reaches the immediate send, not a later retry."""
+def test_deliver_or_cache_forwards_the_row_id_to_the_drained_send():
+    """A persisted row id rides with the entry and reaches the drained send."""
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     calls = []
@@ -863,8 +940,19 @@ def test_deliver_or_cache_forwards_the_row_id_only_to_the_direct_send():
 
     _run(
         reply_cache.deliver_or_cache(
-            shared, send, "user-a", "answer", reply_cache.DIRECTION_WECHAT, row_id=7
+            shared, "user-a", "answer", reply_cache.DIRECTION_WECHAT, row_id=7
         )
     )
-
+    # The enqueue does not send; the entry carries the row id.
+    assert calls == []
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries_with_meta() == [
+        ("user-a", "answer", "agent", 7)
+    ]
+    # The drain forwards the row id to the send.
+    delivered = _run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT), send, lambda uid: True
+        )
+    )
+    assert delivered == 1
     assert calls == [("user-a", "answer", "agent", 7)]

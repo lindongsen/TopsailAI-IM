@@ -2,32 +2,37 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-25
-Purpose: Hold duplicate-send claims and the dormant failed-reply cache.
+Purpose: The adaptor-owned outbound queue: enqueue-first, drain-with-retry.
 
-A failed outbound WeChat send is final: the caller receives the failure and the
-text is not cached, queued, flushed, or replayed by a later message. The
-historical cache structures remain for compatibility and `/clearcache`, but no
-live path flushes them.
+Every outbound adaptor owns its own cache queue. The bridge and the listener
+only enqueue into it: `deliver_or_cache` claims the text, appends it to the
+queue, and returns, so a successful enqueue is the delivery success the caller
+sees. The adaptor's drain worker (`flush_pending_replies`, driven by the
+listener) then consumes the queue oldest-first and sends each entry. A send
+that the platform provably refuses keeps its entry in the queue and is retried
+on the next drain pass; an ambiguous outcome is counted as delivered, because
+the platform may already hold the message in its own queue and a resend would
+risk a duplicate.
 
-The cache is a bounded FIFO of (user id, text) pairs. The oldest entry is
-dropped when the bound is exceeded, and an entry whose conversation has no
-context token is kept and skipped rather than blocking every other
-conversation.
+The queue is a bounded FIFO of (user id, text, source, row id) entries. The
+oldest entry is dropped when the bound is exceeded, and an entry whose
+conversation has no context token is kept and skipped rather than blocking
+every other conversation.
 
 Two duplicate paths exist because the bridge serves one asyncio task per
-connection and the listener shares the same cache:
+connection and the listener shares the same queue:
 
-- a text a flush delivered inside the dedupe window is refused, so the same
-  text is not sent again;
-- a reply that arrives while a flush is sending the same text, or two callers
-  that send the same text at once, would both pass the cache check. A text is
-  therefore claimed before it is sent and released afterwards, so a second
-  caller sees it in flight and does not send it.
+- a text a drain delivered inside the dedupe window is refused, so the same
+  text is not enqueued or sent again;
+- a reply that arrives while a drain is sending the same text, or two callers
+  that enqueue the same text at once, would both pass the queue check. A text
+  is therefore claimed before it is enqueued and released afterwards, so a
+  second caller sees it in flight and does not enqueue it again.
 
 The window bounds the flushed record so it cannot grow without limit; zero
 disables the record.
 
-The cache is in memory only, deliberately. It is not durable state: a restart
+The queue is in memory only, deliberately. It is not durable state: a restart
 drops it on purpose, and the pending-reply marker plus the per-agent digest
 suppression cover the same-turn duplicate.
 '''
@@ -38,19 +43,20 @@ from collections import OrderedDict, deque
 from hint_messages import is_hint_message
 
 DEFAULT_MAX_ENTRIES = 100
-# Seconds a cached reply stays before it is dropped as stale. A failed outbound
-# send is final and is not resent; the cache is dormant. The default is 24
-# hours; a non-positive value falls back to the default so the cache can never
+# Seconds a queued reply stays before it is dropped as stale. A reply the
+# platform provably refuses stays queued and is retried on the next drain pass;
+# the TTL bounds how long a poison entry can block the queue. The default is 24
+# hours; a non-positive value falls back to the default so the queue can never
 # keep entries forever.
 DEFAULT_TTL_S = 86400.0
-# Seconds during which a text delivered by a flush is not sent again. Zero
-# disables the record.
+# Seconds during which a text delivered by a drain is not enqueued or sent
+# again. Zero disables the record.
 DEFAULT_DEDUPE_WINDOW_S = 300.0
 # Bound of the flushed record, so a burst of distinct texts inside one window
 # cannot grow it without limit. The oldest entry is dropped beyond it.
 MAX_FLUSHED_RECORDS = 200
 
-# Delivery directions. Each direction owns its own dormant cache and dedupe
+# Delivery directions. Each direction owns its own outbound queue and dedupe
 # record, so a failure on one direction never evicts, replays, or dedupes a
 # message of another. `wechat` is a message sent to the user's WeChat; `web` is
 # a message sent to the WeChat web page.
@@ -107,12 +113,18 @@ class ReplyCache:
         # Texts a flush delivered, oldest first, with the time of delivery.
         self._flushed: OrderedDict = OrderedDict()
 
-    def add(self, user_id: str, text: str, source: str = "agent") -> int:
-        """Append one entry to the dormant cache, dropping the oldest when full.
+    def add(
+        self,
+        user_id: str,
+        text: str,
+        source: str = "agent",
+        row_id: int | None = None,
+    ) -> int:
+        """Append one entry to the outbound queue, dropping the oldest when full.
 
-        An identical (user id, text) pair already cached is not queued twice.
+        An identical (user id, text) pair already queued is not queued twice.
 
-        A hint or notification message is not cached at all: a status line, a
+        A hint or notification message is not queued at all: a status line, a
         tool-call notice, a summary notice, or an input-needed notice reports a
         stage rather than an answer. Only body content is kept.
 
@@ -121,14 +133,17 @@ class ReplyCache:
 
         Args:
             user_id (str): The WeChat user the reply was addressed to.
-            text (str): The reply text that could not be sent.
-            source (str): The provenance the reply carried when it failed, so a
-                retry records the same source instead of the default.
+            text (str): The reply text to deliver.
+            source (str): The provenance the reply carried, so a drain records
+                the same source instead of the default.
+            row_id (int | None): Id of a row already persisted by im_bridge. It
+                rides with the entry so the drain reuses that row instead of
+                writing a second record; None means the drain records its own.
 
         Returns:
             int: How many oldest entries were dropped to make room; zero when
                 the reply fit, was invalid, was a hint message, or was already
-                cached.
+                queued.
         """
         if not isinstance(user_id, str) or not user_id.strip():
             return 0
@@ -139,7 +154,7 @@ class ReplyCache:
         self._prune_expired()
         if any(entry[:2] == (user_id, text) for entry in self._entries):
             return 0
-        self._entries.append((user_id, text, self._clock(), source))
+        self._entries.append((user_id, text, self._clock(), source, row_id))
         dropped = 0
         while len(self._entries) > self._max_entries:
             self._entries.popleft()
@@ -338,17 +353,34 @@ class ReplyCache:
         return [entry[:2] for entry in self._entries]
 
     def entries_with_source(self) -> list[tuple[str, str, str]]:
-        """Return the cached replies with their provenance, oldest first.
+        """Return the queued replies with their provenance, oldest first.
 
-        A flush needs the source the reply carried when it failed, so a retry
-        records the same provenance instead of the default.
+        A drain needs the source the reply carried, so it records the same
+        provenance instead of the default.
 
         Returns:
             list[tuple[str, str, str]]: A snapshot of (user id, text, source)
-                triples, so a caller cannot mutate the cache through it.
+                triples, so a caller cannot mutate the queue through it.
         """
         self._prune_expired()
         return [(entry[0], entry[1], entry[3]) for entry in self._entries]
+
+    def entries_with_meta(self) -> list[tuple[str, str, str, int | None]]:
+        """Return the queued replies with provenance and row id, oldest first.
+
+        A drain needs the source and the persisted row id, so it records the
+        same provenance and reuses the same row instead of writing a second
+        record.
+
+        Returns:
+            list[tuple[str, str, str, int | None]]: A snapshot of
+                (user id, text, source, row id) tuples, so a caller cannot
+                mutate the queue through it.
+        """
+        self._prune_expired()
+        return [
+            (entry[0], entry[1], entry[3], entry[4]) for entry in self._entries
+        ]
 
     def count(self) -> int:
         """Return how many replies are cached.
@@ -501,52 +533,68 @@ class ReplyCacheSet:
         return self.cache(direction).clear()
 
 
-async def flush_pending_replies(cache, send, has_token) -> int:
-    """Flush cached replies in order until one fails or the cache is empty.
+async def flush_pending_replies(cache, send, has_token, on_error=None) -> int:
+    """Drain the outbound queue oldest-first until one fails or it is empty.
 
     Delivery is oldest first. An entry whose conversation has no context token
     cannot be reached, so it is kept and skipped rather than blocking every
-    other conversation. A send failure stops the flush: the channel is down, so
-    the remaining entries stay in order for the next attempt.
+    other conversation. A send the platform provably refuses stops the drain:
+    the entry stays in the queue and is retried on the next pass, so the
+    remaining entries keep their order. An ambiguous outcome is raised by the
+    send callback only when the platform proved a refusal; the callback counts
+    an ambiguous outcome as delivered, so it never reaches this break.
 
-    The flush is skipped while another flush is running. Each entry is claimed
-    before it is sent, so a reply that arrives while the flush is sending the
+    The drain is skipped while another drain is running. Each entry is claimed
+    before it is sent, so a reply that arrives while the drain is sending the
     same text cannot send it a second time, and a delivered entry is recorded
-    as flushed so a later duplicate is suppressed. No live path calls this
-    function; a failed outbound send is final.
+    as flushed so a later duplicate is suppressed.
 
-    Each entry carries the provenance it had when it failed, so the retry
-    records the same source instead of the default.
+    Each entry carries the provenance and the persisted row id it was enqueued
+    with, so the drain records the same source and reuses the same row instead
+    of writing a second record.
+
+    A provable refusal is never swallowed: when `on_error` is given, the drain
+    reports the cause through it before it stops, so the operator sees why the
+    queue is not draining instead of a silent stall.
 
     Args:
-        cache (ReplyCache): The shared failed-reply cache.
-        send: Coroutine that sends one text to one user; raises on failure.
+        cache (ReplyCache): The outbound queue this direction owns.
+        send: Coroutine that sends one text to one user; raises only on a
+            provable refusal. When the entry carries a row id, the send
+            receives it as a keyword so the persisted row is reused.
         has_token: Callable returning whether a conversation has a context
             token. A conversation without one cannot be reached, so its entry
             is retained and skipped.
+        on_error (callable, optional): Sink receiving one short, operator-
+            readable cause when a send is provably refused, or None.
 
     Returns:
-        int: How many cached replies were delivered.
+        int: How many queued replies were delivered.
     """
     if cache.is_flushing():
         return 0
     cache._flushing = True
     delivered = 0
     try:
-        for user_id, text, source in cache.entries_with_source():
+        for user_id, text, source, row_id in cache.entries_with_meta():
             if not has_token(user_id):
                 continue
             # A concurrent caller may have delivered this entry and removed it
-            # while the flush was sending an earlier one, so the snapshot is
+            # while the drain was sending an earlier one, so the snapshot is
             # re-checked before the send: sending it again would duplicate it.
             if (user_id, text) not in cache.entries():
                 continue
             if not cache.claim(user_id, text):
                 continue
             try:
-                await send(user_id, text, source=source)
-            except Exception:
+                if row_id is None:
+                    await send(user_id, text, source=source)
+                else:
+                    await send(user_id, text, source=source, row_id=row_id)
+            except Exception as exc:
                 cache.release(user_id, text)
+                if on_error is not None:
+                    on_error(f"outbound send refused, entry kept: {exc}")
                 break
             cache.note_delivered(user_id, text)
             cache.note_flushed(user_id, text)
@@ -559,58 +607,48 @@ async def flush_pending_replies(cache, send, has_token) -> int:
 
 async def deliver_or_cache(
     state,
-    send,
     user_id: str,
     text: str,
     direction: str = DIRECTION_WECHAT,
     source: str = "agent",
-    reachable=None,
     row_id: int | None = None,
 ) -> None:
-    """Send one reply once and report any failure without scheduling a retry.
+    """Enqueue one reply into the adaptor's outbound queue.
 
-    The historical function name remains for caller compatibility. A claim
-    still suppresses simultaneous duplicate sends, but a completed failure is
-    final: the text is not cached, queued, flushed, or replayed by a later
-    message. Any stale matching cache entry is removed only after a successful
-    direct send; this cleanup never initiates delivery.
+    The historical function name remains for caller compatibility, but the
+    semantics are enqueue-first: the text is claimed, appended to the queue the
+    adaptor owns, and the call returns, so a successful enqueue is the delivery
+    success the caller sees. The adaptor's drain worker sends the entry later;
+    a send the platform provably refuses keeps the entry queued and is retried,
+    and an ambiguous outcome is counted as delivered.
 
-    The source is carried into the send, so the outbound record keeps the
-    provenance the reply originally had.
+    The claim suppresses a simultaneous duplicate enqueue and a text a drain
+    delivered inside the dedupe window. The source and the persisted row id
+    ride with the entry, so the drain records the same provenance and reuses
+    the same row instead of writing a second record.
 
     Args:
-        state (ListenerState): Shared state holding duplicate-send claims.
-        send: Coroutine that sends one text to one user; raises on failure. When
-            `row_id` is present, the direct send receives it as a keyword.
+        state (ListenerState): Shared state holding the queue and the wake
+            event the drain worker waits on.
         user_id (str): The WeChat user the reply is addressed to.
         text (str): The reply text.
-        direction (str): The delivery direction whose queue this send belongs
+        direction (str): The delivery direction whose queue this reply belongs
             to; one of `DELIVERY_DIRECTIONS`.
         source (str): The provenance of the reply, recorded on the outbound
             message.
-        reachable (callable, optional): Predicate taking a user id and
-            reporting whether that conversation can be reached now. A channel
-            whose transport needs a per-conversation token supplies its own
-            test, so this module never has to know the channel. None falls back
-            to the built-in direction test.
-        row_id (int | None): Id of a row already persisted by im_bridge. It is
-            forwarded only to this direct send; a later cache retry has no row
-            ownership and records a new attempt.
-
-    Raises:
-        Exception: The send failure, unchanged, so the caller still reports it.
+        row_id (int | None): Id of a row already persisted by im_bridge. It
+            rides with the entry so the drain reuses that row.
     """
     cache = state.reply_cache(direction)
     if not cache.claim(user_id, text):
         return
     try:
-        if row_id is None:
-            await send(user_id, text, source=source)
-        else:
-            await send(user_id, text, source=source, row_id=row_id)
+        cache.add(user_id, text, source, row_id)
     finally:
         cache.release(user_id, text)
-    state.note_reply_delivered(user_id, text, direction)
+    wake = getattr(state, "wake_outbound", None)
+    if wake is not None:
+        wake()
 
 
 def _reachable(state, direction: str):

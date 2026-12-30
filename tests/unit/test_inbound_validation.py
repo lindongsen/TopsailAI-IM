@@ -175,6 +175,30 @@ def _handle(listener: Listener, message: InboundMessage) -> None:
     asyncio.run(listener._handle_inbound(message))
 
 
+def _drain(listener: Listener) -> int:
+    """Run one drain pass over the listener's WeChat outbound queue.
+
+    The listener only enqueues; the drain worker owns the send. A test that
+    wants to see the reply reach the transport must drain the queue the way
+    the worker does.
+
+    Args:
+        listener (Listener): The listener whose queue to drain.
+
+    Returns:
+        int: How many entries the drain delivered.
+    """
+    import reply_cache
+
+    return asyncio.run(
+        reply_cache.flush_pending_replies(
+            listener._state.reply_cache(reply_cache.DIRECTION_WECHAT),
+            listener._drain_send,
+            lambda user_id: bool(listener._state.context_token_for(user_id)),
+            on_error=listener._record_outbound_error,
+        )
+    )
+
 def test_single_cjk_character_is_rejected(tmp_path):
     """One stray Chinese character is the accidental send the operator described.
 
@@ -184,6 +208,7 @@ def test_single_cjk_character_is_rejected(tmp_path):
     listener = _listener(tmp_path)
 
     _handle(listener, _inbound("啊"))
+    _drain(listener)
 
     assert list(listener._pending) == []
     assert listener._supervisor.delivered == []
@@ -198,6 +223,7 @@ def test_single_latin_word_is_rejected(tmp_path):
     listener = _listener(tmp_path)
 
     _handle(listener, _inbound("hello"))
+    _drain(listener)
 
     assert list(listener._pending) == []
     assert listener.sent == [(SENDER, DEFAULT_REJECTION_REPLY)]
@@ -209,6 +235,7 @@ def test_whitespace_only_is_rejected(tmp_path):
     listener = _listener(tmp_path)
 
     _handle(listener, _inbound("   \n\t "))
+    _drain(listener)
 
     assert list(listener._pending) == []
     assert listener.sent == [(SENDER, DEFAULT_REJECTION_REPLY)]
@@ -233,6 +260,7 @@ def test_slash_command_is_dispatched_not_rejected(tmp_path):
     listener = _listener(tmp_path)
 
     _handle(listener, _inbound("/status"))
+    _drain(listener)
 
     assert list(listener._pending) == []
     assert listener.sent != []
@@ -274,6 +302,7 @@ def test_bare_slash_reaches_the_dispatcher_and_gets_its_error(tmp_path):
     listener = _listener(tmp_path)
 
     _handle(listener, _inbound("/"))
+    _drain(listener)
 
     assert list(listener._pending) == []
     assert listener._supervisor.delivered == []
@@ -385,6 +414,7 @@ def test_rejection_reply_comes_from_config_when_set(tmp_path):
     listener = _listener(tmp_path, reply="Too short. Send a full sentence.")
 
     _handle(listener, _inbound("ok"))
+    _drain(listener)
 
     assert listener.sent == [(SENDER, "Too short. Send a full sentence.")]
 
@@ -438,20 +468,23 @@ def test_disabled_guard_delivers_a_single_character(tmp_path):
 
 
 def test_failed_rejection_reply_does_not_raise(tmp_path):
-    """A failed reply is recorded, never raised into the poll loop."""
+    """A failed reply is recorded by the drain, never raised into the poll loop."""
 
     listener = _listener(tmp_path)
 
-    async def broken_send(user_id, text):
+    async def broken_send(user_id, context_token, text):
         raise RuntimeError("wechat is down")
 
     listener._adapter.send_text = broken_send
 
     _handle(listener, _inbound("ok"))
+    _drain(listener)
 
     snapshot = listener._state.snapshot()
-    assert "rejection reply failed" in snapshot["last_error"]
+    assert "outbound send refused" in snapshot["last_error"]
     assert list(listener._pending) == []
+    # A provably refused send keeps its entry queued for the next pass.
+    assert listener._state.reply_cache().count() == 1
 
 
 def test_rejection_log_records_length_not_text(tmp_path):
@@ -688,6 +721,7 @@ def test_blocked_text_is_refused_before_it_reaches_the_agent(tmp_path):
     listener = _listener(tmp_path)
 
     _handle(listener, _inbound("cd"))
+    _drain(listener)
 
     assert listener._supervisor.delivered == []
     assert listener.sent == [(SENDER, DEFAULT_BLOCKED_TEXT_REPLY)]
@@ -700,6 +734,7 @@ def test_blocked_text_reply_comes_from_config_when_set(tmp_path):
     listener = _listener(tmp_path, blocked_reply="No shell here.")
 
     _handle(listener, _inbound("ls"))
+    _drain(listener)
 
     assert listener.sent == [(SENDER, "No shell here.")]
 
@@ -726,6 +761,7 @@ def test_slash_command_still_reaches_the_dispatcher(tmp_path):
     listener = _listener(tmp_path)
 
     _handle(listener, _inbound("/status"))
+    _drain(listener)
 
     assert listener._supervisor.delivered == []
     assert listener.sent != []
@@ -789,6 +825,7 @@ def test_rejection_reply_is_attributed_to_the_system_source(tmp_path):
     listener = _listener(tmp_path)
 
     _handle(listener, _inbound("hello"))
+    _drain(listener)
 
     messages = listener._state.recent(10, include_outbound=True, include_meta=True)
     assert messages[-1]["source"] == "system"

@@ -225,6 +225,7 @@ def test_reply_does_not_consume_the_pending_marker(tmp_path):
     import asyncio
 
     import bridge_server
+    import reply_cache
     import state
     import weixin_channel_state
     import weixin_channel_policy
@@ -264,6 +265,15 @@ def test_reply_does_not_consume_the_pending_marker(tmp_path):
             await server.stop()
 
     reply = asyncio.run(scenario())
+    # The bridge only enqueues; the adaptor's drain worker owns the send.
+    asyncio.run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT),
+            send_text,
+            lambda user_id: True,
+            on_error=shared.set_error,
+        )
+    )
     assert reply["ok"] is True
     assert reply["sent"] is True
     assert reply["to"] == "user-a"

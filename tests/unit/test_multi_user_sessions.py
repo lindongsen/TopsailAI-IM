@@ -38,6 +38,32 @@ def _policy(shared, operator_user="", multi_user=True):
     )
 
 
+def _drain(shared, send):
+    """Run one drain pass over the WeChat outbound queue.
+
+    The bridge only enqueues; the adaptor's drain worker owns the send. A test
+    that wants to see the text reach the transport must drain the queue the
+    way the worker does.
+
+    Args:
+        shared (WeixinChannelState): State owning the outbound queue.
+        send: Coroutine called with one queued entry.
+
+    Returns:
+        int: How many entries the drain delivered.
+    """
+    import reply_cache
+
+    return asyncio.run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT),
+            send,
+            lambda user_id: True,
+            on_error=shared.set_error,
+        )
+    )
+
+
 def test_pending_slot_is_kept_per_session():
     """Two sessions keep two pending targets at the same time."""
     shared = weixin_channel_state.WeixinChannelState()
@@ -181,6 +207,8 @@ def test_reply_pending_routes_to_the_session_that_asked():
             b'{"action":"reply_pending","text":"answer","session_id":"s-b"}\n'
         )
     )
+
+    _drain(shared, recorder)
 
     assert reply["ok"] is True
     assert reply["to"] == "user-b"

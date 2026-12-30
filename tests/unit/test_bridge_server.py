@@ -16,6 +16,7 @@ import stat
 
 import bridge_server
 import pytest
+import reply_cache
 import state
 import im_bridge
 import weixin_channel_state
@@ -68,6 +69,31 @@ async def _request(socket_path: str, payload: dict) -> dict:
 
 def _run(coro):
     return asyncio.run(coro)
+
+
+def _drain(shared, send):
+    """Run one drain pass over the WeChat outbound queue.
+
+    The bridge only enqueues, so a test that wants to see the text reach the
+    transport must drain the queue the way the listener's worker does. The
+    recorder stands in for the adaptor's send, and a refused send is recorded
+    on the state the way the listener's drain records it.
+
+    Args:
+        shared (WeixinChannelState): State owning the outbound queue.
+        send: Coroutine called with one queued entry.
+
+    Returns:
+        int: How many entries the drain delivered.
+    """
+    return _run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT),
+            send,
+            lambda uid: True,
+            on_error=shared.set_error,
+        )
+    )
 
 
 def _weixin_policy(shared, operator_user="", connected=True):
@@ -163,16 +189,24 @@ def test_send_uses_cached_token(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["ok"] is True
     assert recorder.calls == [("user-a", "hi")]
 
 
 def test_send_failure_is_reported(tmp_path):
+    """A refused send is reported by the drain, not by the enqueue.
+
+    The bridge only enqueues, so the call succeeds even when the transport is
+    down. The failure surfaces when the adaptor drains the queue: the entry
+    stays queued and the error is recorded on the state.
+    """
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
+    recorder = Recorder(fail=True)
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(fail=True), channel_policy=_weixin_policy(shared)
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
     )
 
     async def scenario():
@@ -185,8 +219,15 @@ def test_send_failure_is_reported(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
-    assert reply["ok"] is False
-    assert "transport down" in reply["error"]
+    # The enqueue succeeded, so the bridge reports success.
+    assert reply["ok"] is True
+    # The entry is queued, not sent.
+    assert recorder.calls == []
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    # Draining the queue surfaces the refusal and keeps the entry queued.
+    delivered = _drain(shared, recorder)
+    assert delivered == 0
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
     assert "transport down" in shared.snapshot()["last_error"]
 
 
@@ -399,6 +440,7 @@ def test_reply_pending_sends_to_waiting_user(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["ok"] is True
     assert reply["sent"] is True
     assert reply["to"] == "user-a"
@@ -429,6 +471,7 @@ def test_reply_pending_consumes_marker_once(tmp_path):
             await server.stop()
 
     first, second = _run(scenario())
+    _drain(shared, recorder)
     assert first["sent"] is True
     assert second["sent"] is False
     assert second["reason"] == "no pending weixin reply"
@@ -506,6 +549,7 @@ def test_notify_pending_sends_without_consuming_marker(tmp_path):
             await server.stop()
 
     notice, answer = _run(scenario())
+    _drain(shared, recorder)
     assert notice["ok"] is True
     assert notice["sent"] is True
     assert notice["to"] == "user-a"
@@ -585,12 +629,19 @@ def test_notify_pending_rejects_oversized_text(tmp_path):
 
 
 def test_notify_pending_reports_transport_failure(tmp_path):
+    """A refused notice is reported by the drain, not by the enqueue.
+
+    The bridge only enqueues, so the call succeeds even when the transport is
+    down. The refusal surfaces when the adaptor drains the queue: the entry
+    stays queued and the error is recorded on the state.
+    """
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
+    recorder = Recorder(fail=True)
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(fail=True), channel_policy=_weixin_policy(shared)
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
     )
 
     async def scenario():
@@ -603,9 +654,17 @@ def test_notify_pending_reports_transport_failure(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
-    assert reply["ok"] is False
-    assert "notice failed" in reply["error"]
+    # The enqueue succeeded, so the bridge reports success.
+    assert reply["ok"] is True
     assert shared.peek_pending_reply() == "user-a"
+    # The entry is queued, not sent.
+    assert recorder.calls == []
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    # Draining the queue surfaces the refusal and keeps the entry queued.
+    delivered = _drain(shared, recorder)
+    assert delivered == 0
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    assert "transport down" in shared.snapshot()["last_error"]
 
 
 def test_reply_now_sends_without_consuming_marker(tmp_path):
@@ -637,6 +696,7 @@ def test_reply_now_sends_without_consuming_marker(tmp_path):
             await server.stop()
 
     interim, answer = _run(scenario())
+    _drain(shared, recorder)
     assert interim["ok"] is True
     assert interim["sent"] is True
     assert interim["to"] == "user-a"
@@ -672,6 +732,7 @@ def test_reply_now_prefixes_the_interim_answer(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["sent"] is True
     assert recorder.calls == [("user-a", "💬 [Reply] still working")]
 
@@ -701,6 +762,7 @@ def test_notify_pending_is_not_prefixed(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["sent"] is True
     assert recorder.calls == [("user-a", "waiting")]
     assert weixin_channel_policy.REPLY_PREFIX not in recorder.calls[0][1]
@@ -730,6 +792,7 @@ def test_reply_now_measures_the_limit_before_prefixing(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["sent"] is True
     assert recorder.calls == [("user-a", f"{weixin_channel_policy.REPLY_PREFIX}{text}")]
 
@@ -783,13 +846,19 @@ def test_reply_now_rejects_empty_text(tmp_path):
 
 
 def test_reply_now_reports_transport_failure(tmp_path):
-    """A transport failure must be reported and must keep the marker."""
+    """A transport failure is reported by the drain and keeps the marker.
+
+    The bridge only enqueues, so the call succeeds even when the transport is
+    down. The refusal surfaces when the adaptor drains the queue: the entry
+    stays queued and the error is recorded on the state.
+    """
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
     shared.mark_pending_reply("user-a")
+    recorder = Recorder(fail=True)
     server = bridge_server.BridgeServer(
-        socket_path, shared, Recorder(fail=True), channel_policy=_weixin_policy(shared)
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
     )
 
     async def scenario():
@@ -802,9 +871,17 @@ def test_reply_now_reports_transport_failure(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
-    assert reply["ok"] is False
-    assert "reply failed" in reply["error"]
+    # The enqueue succeeded, so the bridge reports success.
+    assert reply["ok"] is True
     assert shared.peek_pending_reply() == "user-a"
+    # The entry is queued, not sent.
+    assert recorder.calls == []
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    # Draining the queue surfaces the refusal and keeps the entry queued.
+    delivered = _drain(shared, recorder)
+    assert delivered == 0
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    assert "transport down" in shared.snapshot()["last_error"]
 
 
 def test_reply_now_accepts_persisted_message_when_wechat_delivery_fails(tmp_path):
@@ -1326,6 +1403,7 @@ def test_reply_now_falls_back_to_the_configured_operator(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["ok"] is True
     assert reply["sent"] is True
     assert reply["to"] == "operator-a"
@@ -1363,6 +1441,7 @@ def test_reply_now_prefers_the_waiting_conversation_over_the_operator(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["sent"] is True
     assert reply["to"] == "user-a"
     assert recorder.calls == [("user-a", f"{weixin_channel_policy.REPLY_PREFIX}still working")]
@@ -1528,12 +1607,18 @@ def test_send_action_is_unaffected_by_the_operator_fallback(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["ok"] is True
     assert recorder.calls == [("user-a", "pipeline failed")]
 
 
 def test_reply_pending_does_not_restore_the_marker_when_the_send_fails(tmp_path):
-    """A failed send is final and does not restore the consumed marker."""
+    """A refused send is final and does not restore the consumed marker.
+
+    The bridge only enqueues, so the call succeeds and the marker is consumed
+    at enqueue time. The refusal surfaces when the adaptor drains the queue:
+    the entry stays queued and the marker is not restored.
+    """
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
@@ -1553,13 +1638,27 @@ def test_reply_pending_does_not_restore_the_marker_when_the_send_fails(tmp_path)
             await server.stop()
 
     reply = _run(scenario())
-    assert reply["ok"] is False
-    assert "reply failed" in reply["error"]
+    # The enqueue succeeded, so the bridge reports success.
+    assert reply["ok"] is True
+    # The marker was consumed at enqueue time and is not restored.
     assert shared.peek_pending_reply() == ""
+    # The entry is queued, not sent.
+    assert recorder.calls == []
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    # Draining the queue surfaces the refusal and keeps the entry queued.
+    delivered = _drain(shared, recorder)
+    assert delivered == 0
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    assert "transport down" in shared.snapshot()["last_error"]
 
 
 def test_a_failed_hook_does_not_retry_the_failed_answer(tmp_path):
-    """A failed reply_pending is not replayed by the next hook."""
+    """A refused reply_pending is not replayed by the next hook.
+
+    The first hook enqueues its answer; the drain refuses it and keeps the
+    entry queued. The next hook reaches the same state, finds no pending
+    marker, and does not replay the failed answer.
+    """
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
     shared.remember_context("user-a", "ctx-1")
@@ -1580,7 +1679,10 @@ def test_a_failed_hook_does_not_retry_the_failed_answer(tmp_path):
             await server.stop()
 
     first = _run(scenario())
-    assert first["ok"] is False
+    # The enqueue succeeded; the refusal surfaces only when the queue drains.
+    assert first["ok"] is True
+    _drain(shared, failing)
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
 
     # The listener keeps running; the next hook reaches the same state object.
     succeeding = Recorder()
@@ -1633,6 +1735,7 @@ def test_two_successful_hooks_deliver_exactly_one_message(tmp_path):
             await server.stop()
 
     first, second = _run(scenario())
+    _drain(shared, recorder)
     assert first["sent"] is True
     assert second["sent"] is False
     assert second["reason"] == "no pending weixin reply"
@@ -1671,6 +1774,7 @@ def test_reply_agent_delivers_for_every_agent_in_one_turn(tmp_path):
             await server.stop()
 
     member, manager = _run(scenario())
+    _drain(shared, recorder)
     assert member["sent"] is True
     assert manager["sent"] is True
     assert recorder.calls == [
@@ -1744,14 +1848,15 @@ def test_reply_agent_suppresses_an_identical_repeat_from_one_agent(tmp_path):
             await server.stop()
 
     first, repeat, other = _run(scenario())
+    _drain(shared, recorder)
     assert first["sent"] is True
     assert repeat["sent"] is False
     assert "duplicate" in repeat["reason"]
     assert other["sent"] is True
-    assert recorder.calls == [
-        ("user-a", "same answer"),
-        ("user-a", "same answer"),
-    ]
+    # The per-agent digest stops the identical repeat at the bridge, and the
+    # queue's own dedupe would collapse a second identical entry anyway, so
+    # the text is sent once.
+    assert recorder.calls == [("user-a", "same answer")]
 
 
 def test_reply_agent_allows_a_new_answer_from_the_same_agent(tmp_path):
@@ -1785,6 +1890,7 @@ def test_reply_agent_allows_a_new_answer_from_the_same_agent(tmp_path):
             await server.stop()
 
     first, second = _run(scenario())
+    _drain(shared, recorder)
     assert first["sent"] is True
     assert second["sent"] is True
     assert recorder.calls == [
@@ -1819,6 +1925,7 @@ def test_reply_agent_falls_back_to_the_configured_operator(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["sent"] is True
     assert reply["to"] == "operator"
     assert recorder.calls == [("operator", "manager answer")]
@@ -1882,11 +1989,11 @@ def test_reply_agent_requires_an_agent_id(tmp_path):
 
 
 def test_reply_agent_reports_a_transport_failure_without_losing_the_marker(tmp_path):
-    """A failed send is reported and leaves the marker for the next agent.
+    """A refused send is reported by the drain and leaves the marker.
 
-    The marker is never consumed, so a failure needs no restore. The failure is
-    final for this agent and text: the digest is recorded before the send, so a
-    repeated identical call is suppressed as a duplicate rather than retried.
+    The bridge only enqueues, so the call succeeds and the marker is never
+    consumed. The refusal surfaces when the adaptor drains the queue: the
+    entry stays queued and the error is recorded on the state.
     """
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
@@ -1908,17 +2015,27 @@ def test_reply_agent_reports_a_transport_failure_without_losing_the_marker(tmp_p
             await server.stop()
 
     reply = _run(scenario())
-    assert reply["ok"] is False
-    assert "reply failed" in reply["error"]
+    # The enqueue succeeded, so the bridge reports success.
+    assert reply["ok"] is True
+    # The marker is never consumed by reply_agent, so it stays for the next agent.
     assert shared.peek_pending_reply() == "user-a"
+    # The entry is queued, not sent.
+    assert recorder.calls == []
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    # Draining the queue surfaces the refusal and keeps the entry queued.
+    delivered = _drain(shared, recorder)
+    assert delivered == 0
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    assert "transport down" in shared.snapshot()["last_error"]
 
 
 def test_reply_agent_does_not_retry_a_failed_delivery(tmp_path):
-    """A failed send is final: the same agent and text is not sent again.
+    """A refused send is final: the same agent and text is not sent again.
 
-    Recording the digest before the send makes a repeated identical call a
-    duplicate, so a failed attempt is never replayed as a retry. Both calls go
-    to the same bridge server, because the digest lives in that process.
+    The bridge only enqueues, so both calls succeed at enqueue time. The
+    digest is recorded before the send, so a repeated identical call is
+    suppressed as a duplicate rather than retried. The drain attempts the
+    queued entry once and keeps it queued after the refusal.
     """
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
@@ -1945,12 +2062,19 @@ def test_reply_agent_does_not_retry_a_failed_delivery(tmp_path):
             await server.stop()
 
     first, second = _run(scenario())
-    assert first["ok"] is False
-    assert "reply failed" in first["error"]
+    # Both enqueues succeeded; the repeat is suppressed by the digest.
+    assert first["ok"] is True
     assert second["ok"] is True
     assert second["sent"] is False
     assert "duplicate" in second["reason"]
+    # The entry is queued once, not sent.
+    assert failing.calls == []
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    # The drain attempts the queued entry once and keeps it queued.
+    delivered = _drain(shared, failing)
+    assert delivered == 0
     assert failing.calls == [("user-a", "the answer")]
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
 
 
 class BtwRecorder:
