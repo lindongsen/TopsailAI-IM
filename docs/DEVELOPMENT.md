@@ -205,9 +205,9 @@ pressure is optional: a kernel without `/proc/pressure/memory` simply omits
 that line. Only aggregate counters are read, so no process command line, host
 secret, address, or credential can appear in the reply.
 
-### Clearing the failed-reply cache is a local command
+### Clearing the outbound queue is a local command
 
-`/clearcache` clears any cached WeChat replies and reports how many it cleared.
+`/clearcache` clears any queued WeChat replies and reports how many it cleared.
 It is a local command, so it runs no subprocess and never reaches the agent.
 
 Only the WeChat queue is cleared. The im_web queue is a separate delivery

@@ -125,17 +125,24 @@ class WeixinChannelPolicy:
     async def deliver(
         self, send: SendText, recipient: str, text: str
     ) -> None:
-        """Deliver through the WeChat direction's retry and cache queue.
+        """Enqueue into the WeChat direction's outbound queue.
 
-        WeChat allows a reply only after that user messaged the bot, so the
-        reachability test is the cached context token. The policy supplies it
-        here, so the cache module never has to know the WeChat rule.
+        The bridge only enqueues; a successful enqueue is the delivery success
+        the caller sees. The adaptor's drain worker sends the entry later and
+        retries a provably refused send. WeChat allows a reply only after that
+        user messaged the bot, so the drain applies the cached context token as
+        its reachability test; the queue module never has to know the WeChat
+        rule, so the policy does not pass it here.
+
+        Args:
+            send (SendText): The transport the adaptor drains with. It is not
+                called here, because the drain worker owns the send.
+            recipient (str): The WeChat user the reply is addressed to.
+            text (str): The reply text.
         """
         await deliver_or_cache(
             self._state,
-            send,
             recipient,
             text,
             self.direction_label,
-            reachable=lambda uid: bool(self._state.context_token_for(uid)),
         )

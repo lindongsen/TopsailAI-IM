@@ -270,15 +270,19 @@ portable `ALTER TABLE ... ADD COLUMN`.
 
 ### The reply cache
 
-`listener/reply_cache.py` — the duplicate-send claim and the dormant
-failed-reply cache. `class ReplyCache` (`listener/reply_cache.py:61`),
-`class ReplyCacheSet` (`listener/reply_cache.py:387`), the send entry point
-`deliver_or_cache` (`listener/reply_cache.py:560`). A failed outbound send is
-final: `deliver_or_cache` claims the text, sends once, releases the claim, and
-re-raises the failure without caching or replaying it. The cache structures
-remain for compatibility and `/clearcache`, but no live path flushes them:
-`flush_pending_replies` (`listener/reply_cache.py:504`) has no caller outside
-tests.
+`listener/reply_cache.py` — the adaptor-owned outbound queue and the
+duplicate-send claim. `class ReplyCache` (`listener/reply_cache.py:67`),
+`class ReplyCacheSet` (`listener/reply_cache.py:419`), the enqueue entry point
+`deliver_or_cache` (`listener/reply_cache.py:617`), and the drain
+`flush_pending_replies` (`listener/reply_cache.py:532`). The bridge and the
+listener only enqueue: `deliver_or_cache` claims the text, appends it to the
+queue the adaptor owns, and returns, so a successful enqueue is the delivery
+success the caller sees. The listener's drain worker
+(`_drain_outbound_forever`, `listener/weixin_listener.py:888`) consumes the
+queue oldest-first and owns the send. A send the platform provably refuses
+keeps its entry queued and stops the pass, so the remaining entries keep their
+order and the retry waits `OUTBOUND_RETRY_S`; an ambiguous outcome is counted
+as delivered and is never resent.
 
 It is **in memory only and never persisted**. Each delivery direction owns its
 own queue (`wechat` and `web`, `listener/reply_cache.py:57-58`), with a bound of
@@ -583,7 +587,15 @@ calls `_enqueue_agent_message` (`listener/weixin_listener.py:1251`), which
 appends to the queue of the session that serves this user (the shared queue in
 single-user mode, `listener/weixin_listener.py:1287`), refuses when that queue
 is at its bound (default 100, `listener/config.py:45`), and marks the pending
-reply (`listener/weixin_listener.py:1281`). The delivery worker
+reply (`listener/weixin_listener.py:1281`). The Agent adaptor therefore follows
+the same rule as the WeChat adaptor: the bridge only enqueues, a successful
+enqueue is the delivery success the bus records, and the adaptor's worker
+consumes the queue. A message the agent cannot consume stays queued — the
+worker re-appends it to the front and retries after `QUEUE_RETRY_S` — and the
+bound is the only growth control. Unlike the WeChat queue, a full Agent queue
+refuses the enqueue with `QueueFull` instead of dropping the oldest entry,
+because an inbound operator message is a distinct event and silently dropping
+one would lose it. The delivery worker
 `_deliver_forever` (`listener/weixin_listener.py:782`) or, in multi-user mode,
 that session's own worker (`listener/weixin_listener.py:797`) pops one message
 at a time and calls `TopsailAICliAgent.deliver`
@@ -624,11 +636,14 @@ The outcome is classified by `is_ambiguous_delivery`
 carrying a non-zero business `ret`, or any 4xx — records `failed`. A timeout, a
 connection reset, a 5xx, or an unparseable response records `sent`, because the
 WeChat platform may already hold the message in its own cache queue and only the
-answer was lost. The classification never authorizes a resend.
+answer was lost. The classification decides whether the entry stays queued: a
+provable refusal keeps it queued for the next drain pass, while an ambiguous
+outcome is counted as delivered and is never resent.
 
-On a provable refusal, `deliver_or_cache` releases the claim and re-raises
-(`listener/reply_cache.py:560`). The failure is final: the text is not cached,
-queued, or retried by a later send.
+On a provable refusal, the drain releases the claim, reports the cause through
+`on_error`, and stops the pass (`listener/reply_cache.py:536`). The entry stays
+in the queue and is retried after `OUTBOUND_RETRY_S`, so the remaining entries
+keep their order.
 
 The message store is written through the bus, never directly: `dispatch`
 records the message (`im_bridge/im_bridge.py:354`), and the listener records
@@ -695,12 +710,15 @@ target record (`listener/weixin_listener.py:570`).
   calls; the WeChat implementation lives in the WeChat endpoint folder and the
   core never imports it.
 - **The reply cache is not durable state.** It is in memory only; a restart
-  drops it on purpose, and no live path replays a failed send.
+  drops it on purpose. The queue is the live outbound path, not a replay log:
+  a restart loses the queued entries, and the pending-reply marker plus the
+  per-agent digest suppression cover the same-turn duplicate.
 - **`listener/pipe_writer.py` is not on the live path.** Only tests import it.
 - **`reply_pending` has no live caller today.** The action exists and is
   tested, but the final-answer hook uses `reply_agent` instead.
 - **The `web` reply-cache direction has no live caller today.** The direction
-  and its bound exist in code; every current send uses the `wechat` direction.
+  and its bound exist in code; every current send uses the `wechat` direction,
+  and the drain worker consumes only the `wechat` queue.
 
 ## Related documents
 

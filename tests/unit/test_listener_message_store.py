@@ -77,6 +77,31 @@ def _listener(tmp_path, allowed_users=()) -> Listener:
     return listener
 
 
+def _drain(listener) -> int:
+    """Run one drain pass over the listener's WeChat outbound queue.
+
+    The listener only enqueues; the drain worker owns the send. A test that
+    wants to see the reply reach the transport must drain the queue the way
+    the worker does.
+
+    Args:
+        listener (Listener): The listener whose queue to drain.
+
+    Returns:
+        int: How many entries the drain delivered.
+    """
+    import reply_cache
+
+    return asyncio.run(
+        reply_cache.flush_pending_replies(
+            listener._state.reply_cache(reply_cache.DIRECTION_WECHAT),
+            listener._drain_send,
+            lambda user_id: bool(listener._state.context_token_for(user_id)),
+            on_error=listener._record_outbound_error,
+        )
+    )
+
+
 def _inbound(text: str, user_id: str = SENDER) -> InboundMessage:
     """Build one inbound message."""
     return InboundMessage(
@@ -265,6 +290,8 @@ def test_a_bridge_dispatched_outbound_text_reuses_the_row_without_duplicating(tm
     )
 
     result = asyncio.run(listener._bridge_bus.dispatch(message))
+    # The bridge only enqueues; the drain worker owns the send.
+    _drain(listener)
 
     rows = listener._message_store.recent(limit=10)
     messages = listener._state.recent(

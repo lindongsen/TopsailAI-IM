@@ -11,6 +11,7 @@ the failed-reply caches. The listener constructs this object and hands it to the
 WeChat channel policy; the bridge core never imports this module.
 '''
 
+import asyncio
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -42,11 +43,28 @@ class WeixinChannelState(ListenerState):
     # present only ever observes writes: the in-memory map stays the authority
     # for a lookup, so a broken file cannot change behaviour.
     _token_store: Any = None
-    # The dormant failed-reply cache and duplicate-send claims. A failed
-    # outbound send is final and is not retried; each delivery direction owns
-    # its own queue, so a failure on one direction never evicts, replays, or
-    # dedupes a message of another.
+    # The outbound queue and duplicate-send claims. Each delivery direction
+    # owns its own queue, so a failure on one direction never evicts, replays,
+    # or dedupes a message of another. The adaptor drains its queue and retries
+    # a provably refused send; the bridge and the listener only enqueue.
     _reply_caches: ReplyCacheSet = field(default_factory=ReplyCacheSet)
+    # Wakes the adaptor's drain worker when a reply is enqueued, so a queued
+    # reply is sent without waiting for the next poll tick. It is created
+    # outside a running loop on purpose: asyncio.Event is loop-agnostic at
+    # construction, so a state built in a test needs no event loop.
+    _outbound_event: Any = field(default_factory=asyncio.Event)
+
+    def wake_outbound(self) -> None:
+        """Wake the adaptor's drain worker after a reply is enqueued."""
+        self._outbound_event.set()
+
+    def outbound_event(self):
+        """Return the event the drain worker waits on.
+
+        Returns:
+            asyncio.Event: The event set when a reply is enqueued.
+        """
+        return self._outbound_event
 
     def remember_context(self, user_id: str, context_token: str) -> None:
         """Cache the reply token for one conversation.

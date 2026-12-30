@@ -81,9 +81,11 @@ Semantics:
   `no conversation with <user_id>; WeChat only allows a reply after that user
   messages the bot` (`:294-301`). WeChat only accepts a reply inside a
   conversation the user opened, so a cold user id cannot be messaged.
-- The send goes through `deliver_or_cache` (`:304`), so a transport failure
-  is final and is reported to the caller without a retry.
-- Success is `{"ok": true}` (`:309`); a raised send error becomes
+- The send goes through `deliver_or_cache` (`:304`), which enqueues the text
+  into the WeChat adaptor's own outbound queue: a successful enqueue is the
+  delivery success the caller sees. The adaptor's drain worker sends the entry
+  later, and a send the platform provably refuses stays queued and is retried.
+- Success is `{"ok": true}` (`:309`); a raised enqueue error becomes
   `{"ok": false, "error": "send failed: ..."}` (`:305-307`).
 
 ### `inject_btw` — into a running agent, never launching

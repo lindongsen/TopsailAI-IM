@@ -705,7 +705,9 @@ def test_connect_marker_keeps_the_bridge_without_logging_in(tmp_path):
 
     This is the agent-facing half of the bridge on a host that must not talk to
     WeChat: no login, no poll, the bridge socket still answers, and an outbound
-    send is refused with the marker reason instead of the missing-token error.
+    send is accepted into the queue but never reaches WeChat. The drain worker
+    refuses it with the marker reason instead of the missing-token error, keeps
+    the entry queued, and records the cause on the status snapshot.
     """
     fake = FakeIlink()
     fifo_path = str(tmp_path / "sess.999.session.pipe")
@@ -757,13 +759,26 @@ def test_connect_marker_keeps_the_bridge_without_logging_in(tmp_path):
             assert status["logged_in"] is False
 
             # Cache a context token so the bridge passes its token check and the
-            # send reaches the listener, where the connect gate must refuse it.
+            # send reaches the queue, where the drain worker's connect gate must
+            # refuse it.
             listener._state.remember_context(HUMAN_USER_ID, "ctx-human")
             reply = await _bridge_send(
                 resolved.socket_path, HUMAN_USER_ID, "reply from agent"
             )
-            assert reply["ok"] is False
-            assert "connect marker" in reply["error"]
+            assert reply["ok"] is True
+            assert fake.sent == []
+
+            # The drain worker owns the send: it refuses the entry with the
+            # marker reason, keeps it queued, and records the cause.
+            deadline = time.monotonic() + 5.0
+            status = {}
+            while time.monotonic() < deadline:
+                status = await _bridge_status(resolved.socket_path)
+                if "connect marker" in status.get("last_error", ""):
+                    break
+                await asyncio.sleep(0.05)
+            assert "connect marker" in status["last_error"], status
+            assert status["failed_replies"] == 1, status
             assert fake.sent == []
         finally:
             listener.request_stop()

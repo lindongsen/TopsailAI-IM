@@ -82,6 +82,7 @@ from reply_cache import (
     DIRECTION_WEB,
     ReplyCacheSet,
     deliver_or_cache,
+    flush_pending_replies,
 )
 from rotating_log import RotatingLog
 from session_history import SessionHistory
@@ -98,6 +99,11 @@ from weixin_media import MediaStore
 RETRY_MIN_S = 1.0
 RETRY_MAX_S = 30.0
 QUEUE_RETRY_S = 2.0
+# How long the outbound drain worker waits when the queue is empty before it
+# checks again, and how long it waits after a provably refused send before it
+# retries the same entry. The TTL bounds how long a poison entry can block.
+OUTBOUND_POLL_S = 1.0
+OUTBOUND_RETRY_S = 2.0
 # Filesystem mtime granularity can be a whole second, so a marker written just
 # after this process started may appear slightly older than it. A marker is only
 # treated as belonging to an earlier run when it predates this one by more than
@@ -208,7 +214,6 @@ class Listener:
                 lambda user_id, text, source=SOURCE_AGENT, row_id=None: (
                     deliver_or_cache(
                         self._state,
-                        self._send_bridge_text,
                         user_id,
                         text,
                         DIRECTION_WECHAT,
@@ -361,6 +366,7 @@ class Listener:
         self._session_workers: dict = {}
         self._queue_max = config.queue_max
         self._worker = None
+        self._outbound_worker = None
         self._delivering_user = ""
 
     async def _status_text(self) -> str:
@@ -674,6 +680,9 @@ class Listener:
             else:
                 self._log.write("cluster state watcher disabled by configuration")
             self._worker = asyncio.create_task(self._deliver_forever())
+            self._outbound_worker = asyncio.create_task(
+                self._drain_outbound_forever()
+            )
             try:
                 if self.connect_enabled():
                     await self._login()
@@ -770,6 +779,9 @@ class Listener:
         if self._worker is not None:
             workers.append(self._worker)
             self._worker = None
+        if self._outbound_worker is not None:
+            workers.append(self._outbound_worker)
+            self._outbound_worker = None
         workers.extend(self._session_workers.values())
         self._session_workers.clear()
         for worker in workers:
@@ -873,6 +885,73 @@ class Listener:
             # Retry the same message before any newer one, so order is kept.
             queue.appendleft((user_id, text))
             event.set()
+
+    async def _drain_outbound_forever(self) -> None:
+        """Drain the WeChat outbound queue, retrying a refused send later.
+
+        The bridge and the listener only enqueue; this worker owns the send.
+        It wakes when an entry is enqueued and otherwise polls, so an entry
+        that could not be sent yet is retried without waiting for a new reply.
+        A provably refused send keeps its entry queued and stops the pass, so
+        the remaining entries keep their order; the retry waits
+        `OUTBOUND_RETRY_S` before the next pass.
+        """
+        cache = self._state.reply_cache(DIRECTION_WECHAT)
+        event = self._state.outbound_event()
+        while not self._stopped.is_set():
+            event.clear()
+            if cache.count() == 0:
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=OUTBOUND_POLL_S)
+                except asyncio.TimeoutError:
+                    pass
+                continue
+            delivered = await flush_pending_replies(
+                cache,
+                self._drain_send,
+                lambda user_id: bool(self._state.context_token_for(user_id)),
+                on_error=self._record_outbound_error,
+            )
+            if delivered == 0 and cache.count() > 0:
+                await self._sleep(OUTBOUND_RETRY_S)
+
+    def _record_outbound_error(self, reason: str) -> None:
+        """Record a refused outbound send so the stall is visible.
+
+        A provably refused send keeps its entry queued, so the queue stops
+        draining until the platform accepts it again. Recording the cause on
+        the state and the log keeps that stall diagnosable instead of silent.
+
+        Args:
+            reason (str): A short, operator-readable cause.
+        """
+        self._state.set_error(reason)
+        self._log.write(reason)
+
+    async def _drain_send(
+        self,
+        user_id: str,
+        text: str,
+        source: str = SOURCE_AGENT,
+        row_id: int | None = None,
+    ) -> None:
+        """Send one queued entry through the path that owns its record.
+
+        An entry enqueued by the bridge already has a persisted row, so it is
+        sent through the bridge path that reuses that row instead of writing a
+        second record. Every other entry records its own outbound message.
+
+        Args:
+            user_id (str): The WeChat user the reply is addressed to.
+            text (str): The reply text.
+            source (str): The provenance the entry was enqueued with.
+            row_id (int | None): The bridge row written before delivery, or
+                None when the entry has no persisted row.
+        """
+        if row_id is None:
+            await self._send_text(user_id, text, source=source)
+            return
+        await self._send_bridge_text(user_id, text, source=source, row_id=row_id)
 
     async def _login(self) -> None:
         """Log in by QR scan or a stored token, and record the outcome."""
@@ -1390,7 +1469,6 @@ class Listener:
         try:
             await deliver_or_cache(
                 self._state,
-                self._send_text,
                 message.user_id,
                 reply,
                 DIRECTION_WECHAT,
@@ -1433,7 +1511,6 @@ class Listener:
         try:
             await deliver_or_cache(
                 self._state,
-                self._send_text,
                 message.user_id,
                 reply_for_reason(
                     reason,
@@ -1552,6 +1629,12 @@ class Listener:
     ) -> None:
         """Send text already persisted by the bridge without writing it twice.
 
+        The row is written by the bridge before the entry is enqueued, so this
+        path reuses that row instead of writing a second record. An ambiguous
+        outcome is counted as delivered, because the platform may already hold
+        the message; a provable refusal is raised so the drain keeps the entry
+        queued and retries it.
+
         Args:
             user_id (str): The WeChat user id.
             text (str): The persisted message text.
@@ -1583,10 +1666,20 @@ class Listener:
         )
         try:
             await self._adapter.send_text(user_id, context_token, text)
-        except Exception:
-            self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
-            raise
+        except Exception as error:
+            if not is_ambiguous_delivery(error):
+                self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
+                self._mark_outbound_delivery(row_id, DELIVERY_FAILED)
+                raise
+            # The platform may already have queued this message, so the outcome
+            # is unknown rather than refused. Counting it as delivered keeps a
+            # message that reached the WeChat queue from being retried.
+            self._log.write(
+                "outbound send outcome unknown, counted as delivered into the "
+                f"queue: user={user_id} error={type(error).__name__}: {error}"
+            )
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
+        self._mark_outbound_delivery(row_id, DELIVERY_SENT)
 
     def _require_wechat_connection(self) -> None:
         """Refuse an outbound send while the connect marker is present.

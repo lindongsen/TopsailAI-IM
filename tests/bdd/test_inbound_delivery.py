@@ -298,9 +298,18 @@ def platform_fails_every_send(harness):
 
 @when('the agent sends the final answer "here is the result"')
 def agent_sends_final_answer(harness):
-    """Call reply_pending while the platform rejects sends, so it fails."""
+    """Call reply_pending while the platform rejects sends.
+
+    The bridge only enqueues, so the call succeeds even though the platform
+    rejects the send. The refusal surfaces when the adaptor drains the queue:
+    the entry stays queued and the error is recorded on the state.
+    """
     harness.bridge({"action": "reply_pending", "text": "here is the result"})
-    assert harness.last_reply["ok"] is False
+    assert harness.last_reply["ok"] is True
+    harness.wait_until(
+        lambda: "here is the result" in harness.sent_texts(),
+        "the drain to attempt the refused send",
+    )
 
 
 @when("the platform accepts sends again")
