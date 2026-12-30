@@ -77,6 +77,8 @@ PAGE_SCRIPT = (
   var hintBox = document.getElementById("scroll-hint");
   var sessionFilter = document.getElementById("session-filter");
   var sessionClear = document.getElementById("session-clear");
+  var headerBox = document.getElementById("header");
+  var headerToggle = document.getElementById("header-toggle");
   // The session filter is a plain text box: an empty value shows every
   // session, and a non-empty value narrows the list to that one session.
   function sessionQuery() {
@@ -809,6 +811,22 @@ PAGE_SCRIPT = (
   if (ledgerFilter) {
     ledgerFilter.addEventListener("input", applyLedgerFilter);
   }
+  // On a phone the header collapses to one line and the session filter and
+  // the Ledger button live in #header-details, which the toggle opens. The
+  // desktop layout ignores the class, so the toggle is a phone-only control.
+  function setHeaderOpen(open) {
+    if (!headerBox) { return; }
+    headerBox.className = open ? "open" : "";
+    if (!headerToggle) { return; }
+    headerToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    headerToggle.setAttribute("aria-label", open ? "Hide header details" : "Show header details");
+    headerToggle.textContent = open ? "▴" : "▾";
+  }
+  if (headerToggle) {
+    headerToggle.addEventListener("click", function () {
+      setHeaderOpen(!(headerBox && headerBox.className === "open"));
+    });
+  }
   function setLedgerOpen(open) {
     if (!ledgerPanel) { return; }
     ledgerPanel.className = open ? "open" : "";
@@ -848,6 +866,7 @@ PAGE_SCRIPT = (
   __imweb.clearNotice = clearNotice;
   __imweb.expireNotice = expireNotice;
   __imweb.setState = setState;
+  __imweb.setHeaderOpen = setHeaderOpen;
   __imweb.refresh = refresh;
   __imweb.render = render;
   __imweb.formatTime = formatTime;
