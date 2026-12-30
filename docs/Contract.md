@@ -30,6 +30,7 @@ This document defines the boundary between the WeChat iLink bridge and TopsailAI
 | S-10 | Operator or failover component | WeChat iLink bridge | Marker file to listener | WeChat bridge |
 | S-11 | Any endpoint | im_bridge message bus | Endpoint to bridge, bridge to destination | im_bridge |
 | S-12 | WeChat user | TopsailAI agent session | User to session, session to user | WeChat bridge |
+| S-13 | im_bridge | Each delivery adaptor | Bridge to adaptor | im_bridge |
 
 ## S-01 TopsailAI CLI boundary
 
@@ -604,6 +605,73 @@ identifier in multi-user mode, MUST NOT reuse one user's session for another
 user, and MUST NOT let a scoped pending-target lookup fall back to the operator.
 The im_web channel MUST NOT gain a user concept or a user id.
 
+## S-13 Adaptor cache-queue boundary
+
+Every message `im_bridge` sends out is enqueued into the cache queue of the
+adaptor that owns that delivery target, and the adaptor consumes that queue.
+The bridge never sends to a transport directly. This seam is the boundary
+between the bridge as producer and each delivery adaptor as consumer, and it
+applies to every delivery target: the WeChat adaptor, the Agent adaptor, and
+any component added later.
+
+Direction: bridge to adaptor. The bridge enqueues one message into the queue the
+adaptor owns; the adaptor drains its own queue towards its own transport. The
+adaptor never enqueues into another adaptor's queue and never asks the bridge to
+send on its behalf.
+
+Transport class: an in-process queue owned by the adaptor, reached through the
+existing endpoint registration. The seam adds no bridge action: the dispatch
+table stays at eleven actions, because the queue sits behind the existing
+delivery call rather than on the socket surface.
+
+Exchanged semantics: the bridge hands the adaptor one message and receives one
+answer — enqueued, or refused. A successful enqueue is a successful delivery:
+that is the whole of the bridge's delivery contract, and the bridge reports the
+message as delivered once the enqueue succeeds. The bridge does not wait for the
+adaptor to send, does not observe the send, and does not learn whether the
+transport accepted the message. A message the adaptor cannot consume stays in
+its queue; it is not returned to the bridge, not re-enqueued, and not reported
+as a bridge failure. The queue is bounded, and the bound belongs to the adaptor
+that owns the queue: when the bound is reached the adaptor decides what happens
+to the new message, and the bridge is told only whether the enqueue succeeded.
+
+Send policy is the adaptor's own business. How the adaptor sends, whether it
+retries a failed send, how long it waits between attempts, and when it drains
+its queue are the adaptor's behaviour and are not part of this contract. The
+bridge MUST NOT impose a retry, a drain schedule, or a send order on an adaptor,
+and MUST NOT assume that an enqueued message has been sent, or that it will be
+sent once. Two adaptors may therefore behave differently — one may attempt a
+send once and keep a refused message queued, another may retry — and both
+satisfy this seam.
+
+Error behavior: an enqueue the adaptor refuses is reported to the caller and is
+never reported as a successful delivery. A message that was enqueued and later
+cannot be consumed is not an error at this seam: it stays in the adaptor's
+queue, and the bridge's record of the delivery stands. A queue that is full, a
+transport that is unreachable, or a send that fails are all the adaptor's own
+conditions, and the adaptor reports them through its own state rather than by
+reversing the bridge's delivery result.
+
+Ownership: the bridge owns the message it hands over, the routing decision, and
+the delivery record it writes. Each adaptor owns its queue, the queue's bound,
+its drain worker, its send policy, and its transport. The bridge MUST NOT read,
+drain, clear, or inspect an adaptor's queue, and an adaptor MUST NOT let another
+adaptor's queue or transport decide its own behaviour.
+
+Forbidden crossings: the bridge MUST NOT call a transport directly, bypass an
+adaptor's queue, or treat a send result as the delivery result. An adaptor MUST
+NOT report a message as delivered on the bridge's behalf, MUST NOT hand a
+message back to the bridge for a second enqueue, and MUST NOT share one queue
+between two delivery targets. A new delivery target MUST implement its own
+queue and adaptor rather than reuse another target's queue.
+
+Relationship to S-02: S-13 is the newer rule and governs the outbound cache
+queue. Where an S-02 statement describes the WeChat leg as attempted once and
+never cached or queued, that is the WeChat adaptor's own send policy under this
+seam, not a bridge rule imposed on every adaptor; the bridge's delivery result
+is the enqueue result, and the adaptor's send outcome is the adaptor's own
+state.
+
 ## Ownership and invariants
 
 - TopsailAI owns agent lifecycle, session identity, process trees, runtime transport, and control semantics.
@@ -616,6 +684,7 @@ The im_web channel MUST NOT gain a user concept or a user id.
 - The agent driver is owned by the agent workspace configuration. The bridge MUST NOT send a driver override on a normal launch, because that flag outranks the workspace setting and would pin every deployment to one driver. An explicit override is permitted only when an operator deliberately configures one.
 - Neither side may access the other side's private storage or runtime implementation as an integration API.
 - A successful bridge operation requires a successful public CLI result; private side effects are never treated as proof.
+- Every outbound message is enqueued into the cache queue of the adaptor that owns its delivery target, and a successful enqueue is the bridge's delivery success; the adaptor consumes its own bounded queue, and a message it cannot consume stays queued.
 
 ## Forbidden crossings
 
@@ -631,3 +700,4 @@ The im_web channel MUST NOT gain a user concept or a user id.
 - No Agent Cluster state watcher that uses the interactive `watch -t` command, because it cannot run unattended. The resident watcher MUST poll `agent-cluster-cli list --json` and deliver through the bridge socket.
 - No im_web channel that owns the bot token, polls WeChat, reads the listener's state files or context-token store directly, imports listener internals, or adds a second intake path into the agent.
 - No WeChat login from a listener whose connect marker is present: the marker gate is checked before any login, and a marker-closed listener MUST NOT attempt a second QR login that would evict the session held by the primary host.
+- No outbound delivery that bypasses the target adaptor's cache queue: the bridge MUST NOT call a transport directly, and no adaptor may share another target's queue.

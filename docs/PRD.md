@@ -44,6 +44,8 @@ A local im_web channel gives an operator a simple view of the messages the bridg
 
 One marker file decides whether the listener connects to external WeChat at startup. When the marker file exists, the listener skips WeChat login and polling but keeps the bridge socket, the cluster watcher, the delivery worker, and the agent delivery path running, so the same systemd unit can serve as an agent-only service without a second unit and without externalizing any in-memory state. The marker is read once at startup; an unreadable marker is logged and treated as absent, so the gate fails open. The gate is complementary to the failover component: failover decides which host runs the bridge unit, and the marker decides whether that unit talks to WeChat. A marker-closed listener never attempts a WeChat login, because a second QR login would evict the session held by the primary host.
 
+Every message `im_bridge` sends out is enqueued into the cache queue of the adaptor that owns that delivery target, and the adaptor consumes that queue. A successful enqueue is a successful delivery: that is the whole of the bridge's delivery contract, and the bridge reports the message as delivered once the enqueue succeeds. A message the adaptor cannot consume stays in its queue, and the queue has a bounded size. How the adaptor sends, whether it retries, and when it drains are the adaptor's own behaviour, not the bridge's. The rule applies to every delivery target — the WeChat adaptor, the Agent adaptor, and any component added later — so a new target implements its own queue and adaptor rather than reusing another target's queue.
+
 ## Goals
 
 - Start an agent from an accepted WeChat message only when the latest recorded session is publicly confirmed to have no running process.
@@ -100,6 +102,7 @@ As the WeChat bot owner, I want accepted messages to operate one headless Topsai
 | PRD-M08 | Connect marker gate for the WeChat connection | In progress | listener |
 | PRD-M09 | im_bridge message bus: endpoints, message source, and routing | In progress | listener |
 | PRD-M10 | Multi-user mode: one agent session per WeChat user | In progress | listener |
+| PRD-M11 | Adaptor-owned outbound cache queue: enqueue is delivery | In progress | listener |
 
 ## Priority
 
@@ -336,4 +339,9 @@ Must have.
 - Given a stored message was produced by a session, then the record carries that session identifier, and the reply hook and tool-call notice carry the session identity the CLI forwards to hooks.
 - Given the im_web page is open, then it stays a global view with no user concept, and it can filter the messages of one session through the existing `recent` action's optional `session_id` parameter, which narrows both the bounded in-memory view and the persisted history.
 - Given a caller reads recent messages without asking for metadata, then no session label appears in the reply, so the existing shape is unchanged.
-- Contract impact: S-01 defines latest-session exclusivity, inbound content translation and quote diagnostics; S-02 defines the mid-turn reply and unavailable-WeChat fallback boundary; S-03 defines the Agent Cluster CLI argv command boundary; S-04 defines the persistent interactive REPL boundary that `/ac` uses; S-09 defines the local im_web channel and durable-read boundary; S-10 defines the connect marker boundary; S-11 defines the im_bridge message bus boundary, source vocabulary, availability routing, and persistence rule; S-12 defines the per-user session boundary, the session registry, the per-user workspace, and the im_web session filter.
+- Given the bridge sends a message to a delivery target, then it enqueues the message into the cache queue of the adaptor that owns that target, and a successful enqueue is reported as a successful delivery.
+- Given the adaptor cannot consume an enqueued message, then the message stays in the adaptor's queue and the bridge's delivery result is unchanged.
+- Given an adaptor's queue is full, then the adaptor decides what happens to the new message and the bridge is told only whether the enqueue succeeded.
+- Given an adaptor sends, retries, or drains its queue, then that behaviour belongs to the adaptor and the bridge imposes no retry, drain schedule, or send order on it.
+- Given a delivery target is the WeChat adaptor, the Agent adaptor, or a component added later, then each has its own cache queue and adaptor, and no target shares another target's queue.
+- Contract impact: S-01 defines latest-session exclusivity, inbound content translation and quote diagnostics; S-02 defines the mid-turn reply and unavailable-WeChat fallback boundary; S-03 defines the Agent Cluster CLI argv command boundary; S-04 defines the persistent interactive REPL boundary that `/ac` uses; S-09 defines the local im_web channel and durable-read boundary; S-10 defines the connect marker boundary; S-11 defines the im_bridge message bus boundary, source vocabulary, availability routing, and persistence rule; S-12 defines the per-user session boundary, the session registry, the per-user workspace, and the im_web session filter; S-13 defines the adaptor cache-queue boundary, where a successful enqueue is the bridge's delivery success and the adaptor owns its bounded queue and send policy.
