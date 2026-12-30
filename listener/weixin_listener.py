@@ -103,10 +103,10 @@ RETRY_MIN_S = 1.0
 RETRY_MAX_S = 30.0
 QUEUE_RETRY_S = 2.0
 # How long the outbound drain worker waits when the queue is empty before it
-# checks again, and how long it waits after a provably refused send before it
-# retries the same entry. The TTL bounds how long a poison entry can block.
+# checks again. The retry interval after a provably refused send is
+# configuration (`TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S`), and zero, the default,
+# disables the retry so a refused reply is dropped instead of kept queued.
 OUTBOUND_POLL_S = 1.0
-OUTBOUND_RETRY_S = 2.0
 # Filesystem mtime granularity can be a whole second, so a marker written just
 # after this process started may appear slightly older than it. A marker is only
 # treated as belonging to an earlier run when it predates this one by more than
@@ -896,12 +896,16 @@ class Listener:
         The bridge and the listener only enqueue; this worker owns the send.
         It wakes when an entry is enqueued and otherwise polls, so an entry
         that could not be sent yet is retried without waiting for a new reply.
-        A provably refused send keeps its entry queued and stops the pass, so
-        the remaining entries keep their order; the retry waits
-        `OUTBOUND_RETRY_S` before the next pass.
+        A provably refused send keeps its entry queued and stops the pass when
+        the configured retry interval is positive, so the remaining entries
+        keep their order and the retry waits that interval before the next
+        pass. When the interval is zero, the default, the retry is disabled: a
+        refused reply is dropped instead of being kept queued forever, and the
+        worker only paces itself at the poll interval.
         """
         cache = self._state.reply_cache(DIRECTION_WECHAT)
         event = self._state.outbound_event()
+        retry_s = self._config.outbound_retry_s
         while not self._stopped.is_set():
             event.clear()
             if cache.count() == 0:
@@ -915,16 +919,19 @@ class Listener:
                 self._drain_send,
                 lambda user_id: bool(self._state.context_token_for(user_id)),
                 on_error=self._record_outbound_error,
+                retry=retry_s > 0,
             )
             if delivered == 0 and cache.count() > 0:
-                await self._sleep(OUTBOUND_RETRY_S)
+                await self._sleep(retry_s if retry_s > 0 else OUTBOUND_POLL_S)
 
     def _record_outbound_error(self, reason: str) -> None:
         """Record a refused outbound send so the stall is visible.
 
-        A provably refused send keeps its entry queued, so the queue stops
-        draining until the platform accepts it again. Recording the cause on
-        the state and the log keeps that stall diagnosable instead of silent.
+        A provably refused send keeps its entry queued while the configured
+        retry interval is positive, so the queue stops draining until the
+        platform accepts it again; when the interval is zero the entry is
+        dropped instead. Recording the cause on the state and the log keeps
+        either outcome diagnosable instead of silent.
 
         Args:
             reason (str): A short, operator-readable cause.

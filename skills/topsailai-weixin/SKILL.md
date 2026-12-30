@@ -93,7 +93,9 @@ Semantics:
 - The send goes through `deliver_or_cache` (`:304`), which enqueues the text
   into the WeChat adaptor's own outbound queue: a successful enqueue is the
   delivery success the caller sees. The adaptor's drain worker sends the entry
-  later, and a send the platform provably refuses stays queued and is retried.
+  later, and a send the platform provably refuses stays queued and is retried
+  while `TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S` is positive, or is dropped when it
+  is zero (the default).
   This is the WeChat instance of the general rule in `docs/Contract.md` S-13:
   delivery into an adaptor's cache queue counts as success for every adaptor,
   and only a provable refusal is a failure.
