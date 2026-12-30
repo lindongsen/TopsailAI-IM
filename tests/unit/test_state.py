@@ -289,6 +289,7 @@ def test_recent_meta_is_opt_in_and_names_source_and_destination():
             "kind": "text",
             "timestamp_ms": 1,
             "source": "user_wechat",
+            "source_kind": "user",
             "destination": "agent",
             "delivery": "sent",
         }

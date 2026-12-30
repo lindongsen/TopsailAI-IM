@@ -67,12 +67,14 @@ from im_bridge import (
     SOURCE_AGENT,
     SOURCE_COMMAND,
     SOURCE_HOOK,
+    SOURCE_KIND_AGENT,
     SOURCE_SYSTEM,
     SOURCE_IM_WEB,
     SOURCE_USER_WECHAT,
     BridgeMessage,
     ImBridge,
     is_ambiguous_delivery,
+    source_kind_for,
 )
 from message_index import MessageIndex
 from message_store import MessageStore, default_store_url
@@ -1929,7 +1931,12 @@ class Listener:
                 session_id=getattr(row, "session_id", "") or "",
             )
             for row in reversed(rows)
-            if row.source == SOURCE_AGENT and row.destination == SOURCE_IM_WEB
+            # The family decides, not the concrete value: a row written before the
+            # split carries `agent`, and the rows written after it carry
+            # `agent_tool` or `agent_hook`. Testing the family keeps every one of
+            # them seeded.
+            if source_kind_for(row.source) == SOURCE_KIND_AGENT
+            and row.destination == SOURCE_IM_WEB
         ]
         if not seeded:
             return

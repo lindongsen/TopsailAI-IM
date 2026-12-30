@@ -123,7 +123,7 @@ class WeixinChannelPolicy:
         return f"{REPLY_PREFIX}{text}"
 
     async def deliver(
-        self, send: SendText, recipient: str, text: str
+        self, send: SendText, recipient: str, text: str, source: str = ""
     ) -> None:
         """Enqueue into the WeChat direction's outbound queue.
 
@@ -139,10 +139,14 @@ class WeixinChannelPolicy:
                 called here, because the drain worker owns the send.
             recipient (str): The WeChat user the reply is addressed to.
             text (str): The reply text.
+            source (str): The provenance the bridge dispatched the text with.
+                It rides with the queued entry so the drain records the same
+                source instead of the queue's default.
         """
         await deliver_or_cache(
             self._state,
             recipient,
             text,
             self.direction_label,
+            source or "agent",
         )

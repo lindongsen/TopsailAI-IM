@@ -157,10 +157,17 @@ registry, the routing decision, and the persistence call. `class ImBridge`
 (`im_bridge/im_bridge.py:329`).
 
 The source vocabulary is closed: `user_wechat`, `im_web`, `scheduler`, `hook`,
-`agent`, `system`, `command` (`im_bridge/im_bridge.py:37-44`). A message is one `BridgeMessage`
-(`im_bridge/im_bridge.py:103`) carrying `source`, `destination`, `user_id`,
-`text`, `kind`, `timestamp_ms`, `direction`, `delivery`, and an optional
-`session_id` that is empty in single-user mode. An endpoint is any object with a
+`agent`, `agent_tool`, `agent_hook`, `system`, `command`
+(`im_bridge/im_bridge.py:37-44`). `agent` is kept for a record written before the
+two agent paths were split; the reply tool writes `agent_tool` and the hook
+writes `agent_hook`. A message is one `BridgeMessage`
+(`im_bridge/im_bridge.py:103`) carrying `source`, `source_kind`, `destination`,
+`user_id`, `text`, `kind`, `timestamp_ms`, `direction`, `delivery`, and an
+optional `session_id` that is empty in single-user mode. `source_kind` names the
+family its source belongs to (`agent`, `user`, `scheduler`, `hook`, `system`),
+is derived from `source` when the message is built, and keeps the source's own
+name when the source is outside the mapping, so the family vocabulary stays
+open-ended. An endpoint is any object with a
 `name` and a `deliver` coroutine (`im_bridge/im_bridge.py:132`).
 
 `dispatch` resolves the destination, persists the message as `pending`, calls
@@ -648,9 +655,9 @@ keep their order.
 The message store is written through the bus, never directly: `dispatch`
 records the message (`im_bridge/im_bridge.py:354`), and the listener records
 the outbound leg with `bus.record` (`listener/weixin_listener.py:1698`). The
-stored row carries `source`, `destination`, `user_id`, `text`, `kind`,
-`timestamp_ms`, `direction`, `delivery`, `session_id` and `created_at_ms`
-(`im_bridge/message_store.py:86`).
+stored row carries `source`, `source_kind`, `destination`, `user_id`, `text`,
+`kind`, `timestamp_ms`, `direction`, `delivery`, `session_id` and
+`created_at_ms` (`im_bridge/message_store.py:86`).
 
 ## Which process runs what
 

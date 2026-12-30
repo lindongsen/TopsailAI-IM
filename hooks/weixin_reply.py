@@ -109,9 +109,11 @@ def record_im_web_only(text: str) -> int | None:
 
     The listener owns the bridge socket and the message store. When the socket
     does not exist the listener is down, so the answer is written directly to
-    the same store as an `agent -> im_web` record, which is what the bridge
-    writes when WeChat is unavailable. A caller that gets a row id back may
-    report acceptance; None means nothing was written.
+    the same store as an `agent_hook -> im_web` record, which is what the bridge
+    writes when WeChat is unavailable. The concrete source names this hook path
+    so the record stays distinguishable from the mid-turn reply tool, and the
+    family is derived from it. A caller that gets a row id back may report
+    acceptance; None means nothing was written.
 
     Args:
         text (str): The answer text.
@@ -123,7 +125,9 @@ def record_im_web_only(text: str) -> int | None:
     if store is None:
         return None
     store_url = store.resolve_store_url(resolve_state_dir())
-    return store.record_im_web_message(store_url, text)
+    return store.record_im_web_message(
+        store_url, text, source=store.SOURCE_AGENT_HOOK
+    )
 
 
 def resolve_timeout_s() -> float:

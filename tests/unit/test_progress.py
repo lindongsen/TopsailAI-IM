@@ -62,7 +62,9 @@ class RecordingSender:
         self.sent = []
         self._fail_for = set(fail_for)
 
-    async def __call__(self, user_id: str, text: str) -> None:
+    async def __call__(
+        self, user_id: str, text: str, source: str = ""
+    ) -> None:
         """Record one send, or raise for a text configured to fail.
 
         Args:

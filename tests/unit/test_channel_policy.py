@@ -19,7 +19,9 @@ class Recorder:
         """Create an empty recorder."""
         self.calls = []
 
-    async def __call__(self, recipient: str, text: str) -> None:
+    async def __call__(
+        self, recipient: str, text: str, source: str = ""
+    ) -> None:
         """Record one delivery."""
         self.calls.append((recipient, text))
 
@@ -74,7 +76,9 @@ class CustomChannelPolicy:
         """Decorate a custom mid-turn reply."""
         return f"custom: {text}"
 
-    async def deliver(self, send, recipient: str, text: str) -> None:
+    async def deliver(
+        self, send, recipient: str, text: str, source: str = ""
+    ) -> None:
         """Record policy use and invoke the supplied transport."""
         self.deliveries.append((recipient, text))
         await send(recipient, text)

@@ -92,16 +92,36 @@ PAGE_SCRIPT = (
   }
   // A message whose source belongs to the user sits on the right, and the
   // bubble background colour names the source instead of the small label text.
-  var USER_SOURCES = { user_wechat: true, im_web: true };
+  // The grouping reads the family (`source_kind`) the bridge sends, so a new
+  // concrete source in an existing family needs no page change; the fallback
+  // table keeps an older bridge that sends no family working.
+  var USER_KINDS = { user: true };
+  var SOURCE_KIND_FALLBACK = {
+    user_wechat: "user",
+    im_web: "user",
+    agent: "agent",
+    agent_tool: "agent",
+    agent_hook: "agent",
+    scheduler: "scheduler",
+    hook: "hook",
+    system: "system",
+    command: "system"
+  };
   var SOURCE_CLASSES = {
     user_wechat: "source-user-wechat",
     im_web: "source-im-web",
     agent: "source-agent",
+    agent_tool: "source-agent",
+    agent_hook: "source-agent",
     scheduler: "source-scheduler",
     hook: "source-hook",
     system: "source-system",
     command: "source-command"
   };
+  function sourceKindOf(message) {
+    if (message.source_kind) { return message.source_kind; }
+    return SOURCE_KIND_FALLBACK[message.source] || message.source || "";
+  }
 '''
     + PAGE_PARSER
     + r'''
@@ -368,7 +388,7 @@ PAGE_SCRIPT = (
     item.className = "message";
     if (message.delivery === "failed") { item.className += " undelivered"; }
     if (SOURCE_CLASSES[message.source]) { item.className += " " + SOURCE_CLASSES[message.source]; }
-    if (USER_SOURCES[message.source]) { item.className += " user-source"; }
+    if (USER_KINDS[sourceKindOf(message)]) { item.className += " user-source"; }
     var meta = document.createElement("span");
     meta.className = "meta";
     function appendLabel(name, value, className) {

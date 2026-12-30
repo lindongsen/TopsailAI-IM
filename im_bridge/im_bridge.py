@@ -33,25 +33,57 @@ from typing import Any, Protocol
 
 # The closed source vocabulary. A message names the endpoint that produced it,
 # and a value outside this set is refused rather than stored, because an
-# unattributed message cannot be routed or diagnosed.
+# unattributed message cannot be routed or diagnosed. `source` is the concrete
+# value; `source_kind` below names its open-ended family.
 SOURCE_USER_WECHAT = "user_wechat"
 SOURCE_IM_WEB = "im_web"
 SOURCE_SCHEDULER = "scheduler"
 SOURCE_HOOK = "hook"
 SOURCE_AGENT = "agent"
+SOURCE_AGENT_TOOL = "agent_tool"
+SOURCE_AGENT_HOOK = "agent_hook"
 SOURCE_SYSTEM = "system"
 SOURCE_COMMAND = "command"
-SOURCES = frozenset(
-    {
-        SOURCE_USER_WECHAT,
-        SOURCE_IM_WEB,
-        SOURCE_SCHEDULER,
-        SOURCE_HOOK,
-        SOURCE_AGENT,
-        SOURCE_SYSTEM,
-        SOURCE_COMMAND,
-    }
-)
+
+SOURCES = frozenset({
+    SOURCE_USER_WECHAT,
+    SOURCE_IM_WEB,
+    SOURCE_SCHEDULER,
+    SOURCE_HOOK,
+    SOURCE_AGENT,
+    SOURCE_AGENT_TOOL,
+    SOURCE_AGENT_HOOK,
+    SOURCE_SYSTEM,
+    SOURCE_COMMAND,
+})
+
+# The family a concrete source belongs to. `agent` stays a valid concrete value
+# for records written before the split, and it maps to the `agent` family.
+SOURCE_KIND_AGENT = "agent"
+SOURCE_KIND_USER = "user"
+SOURCE_KIND_SCHEDULER = "scheduler"
+SOURCE_KIND_HOOK = "hook"
+SOURCE_KIND_SYSTEM = "system"
+
+SOURCE_KINDS = frozenset({
+    SOURCE_KIND_AGENT,
+    SOURCE_KIND_USER,
+    SOURCE_KIND_SCHEDULER,
+    SOURCE_KIND_HOOK,
+    SOURCE_KIND_SYSTEM,
+})
+
+SOURCE_KIND_BY_SOURCE = {
+    SOURCE_AGENT: SOURCE_KIND_AGENT,
+    SOURCE_AGENT_TOOL: SOURCE_KIND_AGENT,
+    SOURCE_AGENT_HOOK: SOURCE_KIND_AGENT,
+    SOURCE_USER_WECHAT: SOURCE_KIND_USER,
+    SOURCE_IM_WEB: SOURCE_KIND_USER,
+    SOURCE_SCHEDULER: SOURCE_KIND_SCHEDULER,
+    SOURCE_HOOK: SOURCE_KIND_HOOK,
+    SOURCE_SYSTEM: SOURCE_KIND_SYSTEM,
+    SOURCE_COMMAND: SOURCE_KIND_SYSTEM,
+}
 
 # The destination that means "the agent". A message that names no destination
 # goes here, which keeps every existing caller working unchanged.
@@ -156,6 +188,29 @@ def normalize_source(value: Any, default: str = SOURCE_HOOK) -> str:
     return candidate
 
 
+def source_kind_for(source: Any) -> str:
+    """Return the family a concrete source belongs to.
+
+    The family is derived, never stored as a separate decision, so a consumer
+    that groups by family does not have to know every concrete value. A source
+    outside the vocabulary keeps its own name as its family, which is what makes
+    the family set open-ended: a new source is usable before anyone names a
+    family for it.
+
+    Args:
+        source: The concrete source, as received from a caller or a record.
+
+    Returns:
+        str: The family name for that source.
+    """
+    if not isinstance(source, str):
+        return SOURCE_KIND_SYSTEM
+    candidate = source.strip()
+    if not candidate:
+        return SOURCE_KIND_SYSTEM
+    return SOURCE_KIND_BY_SOURCE.get(candidate, candidate)
+
+
 @dataclass
 class BridgeMessage:
     """One message carried by the bus.
@@ -180,10 +235,24 @@ class BridgeMessage:
     direction: str = DIRECTION_IN
     delivery: str = DELIVERY_SENT
     session_id: str = ""
+    # The family `source` belongs to. It is derived from `source` by
+    # `source_kind_for` and is never an independent decision, so a consumer that
+    # groups by family reads one field instead of knowing every concrete value.
+    source_kind: str = ""
     # The persisted row id, stamped by `dispatch` before delivery so an endpoint
     # that records the message names the same row. None means the message was
     # never persisted.
     row_id: int | None = None
+
+    def __post_init__(self) -> None:
+        """Fill the derived family when the caller named none.
+
+        A caller that sets `source_kind` explicitly keeps its value, so a record
+        read back from a store is not recomputed and a caller that names a family
+        for a source outside the vocabulary is not overridden.
+        """
+        if not self.source_kind:
+            self.source_kind = source_kind_for(self.source)
 
 
 class Endpoint(Protocol):
@@ -370,7 +439,10 @@ class ImBridge:
             return []
         return [
             {
-                "id": row.id, "source": row.source, "destination": row.destination,
+                "id": row.id, "source": row.source,
+                "source_kind": getattr(row, "source_kind", "")
+                or source_kind_for(row.source),
+                "destination": row.destination,
                 "user_id": row.user_id, "text": row.text, "kind": row.kind,
                 "timestamp_ms": row.timestamp_ms or row.created_at_ms, "direction": row.direction,
                 "delivery": row.delivery, "session_id": row.session_id,
