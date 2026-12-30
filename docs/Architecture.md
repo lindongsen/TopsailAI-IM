@@ -296,8 +296,12 @@ own queue (`wechat` and `web`, `listener/reply_cache.py:57-58`), with a bound of
 100 entries (`listener/reply_cache.py:40`), a TTL of 86400 s
 (`listener/reply_cache.py:45`), a dedupe window of 300 s
 (`listener/reply_cache.py:48`), and a bounded record of flushed texts of 200
-(`listener/reply_cache.py:51`). Hint and notification messages are never cached
-(`listener/hint_messages.py:84`).
+(`listener/reply_cache.py:51`). A hint or notification message is enqueued like
+any other entry so it is delivered once, but it is marked non-retryable: a
+provable refusal drops it instead of keeping it queued for replay, because a
+notice reports a stage rather than an answer and replaying it after channel
+recovery would re-deliver stale noise (`listener/hint_messages.py:84`,
+`listener/reply_cache.py:619`).
 
 ### The listener state
 
