@@ -127,12 +127,16 @@ It runs as the listener unit's `User=` when that unit is installed, because the
 bridge socket is mode `0600` and owned by the listener's account.
 
 The unit publishes an explicit `Environment=PATH` whose first entry is the
-topsailai-data CLI's install directory, resolved by `postinst` with
-`command -v` the same way the listener unit resolves the `topsailai` CLI
-directory. systemd gives a service a minimal PATH and never reads
+topsailai-data CLI's install directory, resolved by `postinst`. The CLI is its
+own package with its own install prefix, so `postinst` reads the directory from
+that package's file list (`dpkg-query -L topsailai-data`) when `command -v` does
+not find it: dpkg runs `postinst` with a minimal PATH, and a source checkout of
+the core `topsailai` CLI on PATH names a directory that holds no
+`topsailai-data`. A directory that does not actually contain the executable is
+discarded. systemd gives a service a minimal PATH and never reads
 `/etc/profile.d`, so without that line the ledger sidebar reports
 "topsailai-data is not installed" on a host where the CLI is installed and
-working. A host with neither CLI still installs: the entry stays empty and the
+working. A host without the CLI still installs: the entry stays empty and the
 sidebar reports the CLI as missing instead of the unit failing to start. An
 operator whose CLI lives outside that directory sets
 `TOPSAILAI_WEIXIN_LEDGER_CLI` to its absolute path.

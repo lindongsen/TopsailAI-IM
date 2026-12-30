@@ -68,23 +68,41 @@ GATEWAY_DIR="$(readlink -f "${TOPSAILAI_HOME}")/gateway/topsailai-weixin"
 # The ledger sidebar runs the `topsailai-data` CLI, and systemd gives a service a
 # minimal PATH that does not contain the CLI's install directory, so the unit
 # publishes that directory explicitly. Resolving it here keeps the unit portable
-# instead of hardcoding one machine's install location: the CLI's own directory
-# first, then the directory of the `topsailai` CLI it ships beside (the same
-# resolution scripts/install-service.sh uses for the listener unit).
+# instead of hardcoding one machine's install location.
 #
-# A host without either CLI still gets a unit: the placeholder becomes empty,
-# the service keeps the standard directories, and the sidebar reports the CLI as
+# The CLI is its own package with its own install prefix, so the directory is
+# read from that package's file list rather than from the invoking shell's PATH:
+# dpkg runs postinst with a minimal PATH, and a source checkout of the core
+# `topsailai` CLI on PATH names a directory that does not hold `topsailai-data`.
+# A directory that does not actually contain the executable is discarded, so a
+# stale or unrelated hit can never be published.
+#
+# A host without the CLI still gets a unit: the placeholder becomes empty, the
+# service keeps the standard directories, and the sidebar reports the CLI as
 # missing instead of the unit failing to start.
 TOPSAILAI_DATA_BIN_DIR=""
 if command -v topsailai-data >/dev/null 2>&1; then
     TOPSAILAI_DATA_BIN_DIR="$(dirname "$(readlink -f "$(command -v topsailai-data)")")"
-elif command -v topsailai >/dev/null 2>&1; then
-    TOPSAILAI_DATA_BIN_DIR="$(dirname "$(readlink -f "$(command -v topsailai)")")"
+fi
+if [ -z "${TOPSAILAI_DATA_BIN_DIR}" ] && command -v dpkg-query >/dev/null 2>&1; then
+    while IFS= read -r candidate; do
+        case "${candidate}" in
+            */topsailai-data) ;;
+            *) continue ;;
+        esac
+        if [ -f "${candidate}" ] && [ -x "${candidate}" ]; then
+            TOPSAILAI_DATA_BIN_DIR="$(dirname "$(readlink -f "${candidate}")")"
+            break
+        fi
+    done < <(dpkg-query -L topsailai-data 2>/dev/null || true)
+fi
+if [ -n "${TOPSAILAI_DATA_BIN_DIR}" ] && [ ! -x "${TOPSAILAI_DATA_BIN_DIR}/topsailai-data" ]; then
+    TOPSAILAI_DATA_BIN_DIR=""
 fi
 if [ -n "${TOPSAILAI_DATA_BIN_DIR}" ]; then
     log "ledger CLI directory: ${TOPSAILAI_DATA_BIN_DIR}"
 else
-    log "WARN: neither topsailai-data nor topsailai is on PATH; the ledger sidebar will report the CLI as missing"
+    log "WARN: the topsailai-data CLI was not found; the ledger sidebar will report the CLI as missing"
 fi
 
 # --- Legacy configuration migration -----------------------------------------
