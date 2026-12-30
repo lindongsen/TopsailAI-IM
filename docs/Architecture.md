@@ -495,7 +495,10 @@ a path that traverses, reads only Markdown files, and caps one file at 256 KiB
 (`endpoints/im_web/im_web_ledger.py:16`).
 
 Below 800 px the sidebar is hidden and a header toggle opens it as a full-screen
-panel; Escape or the panel's close button returns to the chat.
+panel; Escape or the panel's close button returns to the chat. The same breakpoint
+collapses the header to one line: the session filter and the Ledger button move
+into `#header-details`, which the header toggle opens, while the desktop header
+keeps `display: contents` so its flex row is unchanged.
 
 The page markup, script, and style are four modules:
 `endpoints/im_web/im_web_page.py` (`render_page` at `:55`),

@@ -63,6 +63,12 @@ PAGE_STYLE = '''
   }
   header h1 { font-size: 1.05rem; margin: 0; font-weight: 650; }
   #state { font-size: 0.85rem; color: var(--muted); }
+  /* The header details are a plain group on a desktop: `display: contents`
+     keeps the session filter and the Ledger button as direct flex items of the
+     header, so the desktop row is unchanged. The toggle exists only for the
+     phone layout below. */
+  #header-details { display: contents; }
+  #header-toggle { display: none; }
   .session-filter {
     margin-left: auto;
     font-size: 0.8rem;
@@ -449,6 +455,29 @@ PAGE_STYLE = '''
   #ledger-close:hover { background: var(--surface-2); color: var(--text); }
   @media (max-width: 800px) {
     main { grid-template-columns: 1fr; }
+    /* A phone has little vertical room, so the header collapses to one line:
+       the title, the state and the toggle. The session filter and the Ledger
+       button live in #header-details and appear only when the operator taps
+       the toggle; the expanded row is the same row the page showed before. */
+    #header-toggle {
+      display: inline-block;
+      margin-left: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--control-radius);
+      background: var(--surface-2);
+      font-size: 0.8rem;
+      padding: 0.3rem 0.6rem;
+      line-height: 1.2;
+    }
+    #header-toggle:hover { border-color: var(--accent); color: var(--accent); }
+    #header-details { display: none; }
+    header.open #header-details {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem;
+      width: 100%;
+    }
     #ledger-toggle { display: inline-block; }
     #ledger-panel { display: none; }
     #ledger-panel.open {
