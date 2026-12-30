@@ -28,6 +28,12 @@ Environment=HOME=__HOME__
 # The install tree is root-owned and the service runs as another account, so a
 # bytecode cache could never be written there; skip the attempt.
 Environment=PYTHONDONTWRITEBYTECODE=1
+# The ledger sidebar reads the configured object through the `topsailai-data`
+# CLI, but systemd gives a service a minimal PATH that does not include the
+# CLI's install directory. Without this the sidebar reports "topsailai-data is
+# not installed" while the CLI is installed and working. postinst resolves the
+# real directory with `command -v`, the same way the listener unit does.
+Environment=PATH=__TOPSAILAI_BIN_DIR__:/usr/local/bin:/usr/bin:/bin
 # Same host-level dbus guard as the listener unit: a child that inherits this
 # environment must not autolaunch a session bus and a keyring daemon.
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent-bus-socket

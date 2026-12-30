@@ -469,9 +469,12 @@ A sidebar browses one configured `topsailai-data` ledger object through
 (`endpoints/im_web/im_web_server.py:361`), served by
 `class LedgerReader` (`endpoints/im_web/im_web_ledger.py:72`). The object id is
 configuration (`TOPSAILAI_WEIXIN_LEDGER_OBJECT`,
-`endpoints/im_web/im_web_config.py:48`); an empty value disables the browser.
-The reader is read-only, refuses a path that traverses, reads only Markdown
-files, and caps one file at 256 KiB
+`endpoints/im_web/im_web_config.py:68`); an empty value disables the browser.
+The CLI it runs is configuration too (`TOPSAILAI_WEIXIN_LEDGER_CLI`,
+`endpoints/im_web/im_web_config.py:69`, default `topsailai-data`), and the unit
+publishes the CLI's install directory on its own PATH because systemd gives a
+service a minimal PATH that never includes it. The reader is read-only, refuses
+a path that traverses, reads only Markdown files, and caps one file at 256 KiB
 (`endpoints/im_web/im_web_ledger.py:16`).
 
 Below 800 px the sidebar is hidden and a header toggle opens it as a full-screen

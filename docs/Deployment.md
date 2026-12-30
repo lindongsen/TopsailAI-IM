@@ -126,6 +126,17 @@ stdlib-only Python, so it needs no virtualenv and no network at service start.
 It runs as the listener unit's `User=` when that unit is installed, because the
 bridge socket is mode `0600` and owned by the listener's account.
 
+The unit publishes an explicit `Environment=PATH` whose first entry is the
+topsailai-data CLI's install directory, resolved by `postinst` with
+`command -v` the same way the listener unit resolves the `topsailai` CLI
+directory. systemd gives a service a minimal PATH and never reads
+`/etc/profile.d`, so without that line the ledger sidebar reports
+"topsailai-data is not installed" on a host where the CLI is installed and
+working. A host with neither CLI still installs: the entry stays empty and the
+sidebar reports the CLI as missing instead of the unit failing to start. An
+operator whose CLI lives outside that directory sets
+`TOPSAILAI_WEIXIN_LEDGER_CLI` to its absolute path.
+
 Because the unit uses the system interpreter, the package declares `python3`
 with no version constraint and the channel modules postpone annotation
 evaluation (`from __future__ import annotations`). A host whose `python3` is

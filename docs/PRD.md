@@ -295,6 +295,7 @@ Must have.
 - Given no ledger object is configured, then the sidebar reports that the browser is disabled and guesses no object id.
 - Given a ledger path is absolute, traverses outside the object, or names a non-Markdown file, then the channel refuses the read before calling the CLI.
 - Given the ledger CLI fails or returns malformed data, then the page reports an explicit error instead of an empty folder.
+- Given the im_web channel is installed, then its unit publishes the topsailai-data CLI's install directory on its own PATH, so the ledger sidebar resolves the CLI without an interactive shell, and an operator whose CLI lives elsewhere names it through `TOPSAILAI_WEIXIN_LEDGER_CLI`.
 - Given the operator quotes a message on the im_web page, then the composer shows the quoted body, the sent text carries the quoted body ahead of the operator's own text, and the resulting bubble shows the quoted summary; the quote is cleared once the message is sent.
 - Given the page loads, then it shows the persisted message history and pages backward through older messages without reloading the whole list, and new messages arrive through a cursor rather than a full re-read.
 - Given the page asks for a page of messages with a `limit`, then the channel reads no more than that many, never more than the configured maximum, and an absent `limit` keeps the configured maximum, so the page can tell a full page from the end of the history.

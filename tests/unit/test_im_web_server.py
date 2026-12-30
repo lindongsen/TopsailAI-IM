@@ -734,6 +734,28 @@ def test_config_time_format_falls_back_on_an_empty_value(monkeypatch):
     assert im_web_config.load_config().time_format == "local"
 
 
+def test_config_ledger_cli_defaults_to_the_bare_name(monkeypatch):
+    """The bare CLI name is the default, resolved through the unit's PATH."""
+    monkeypatch.delenv("TOPSAILAI_WEIXIN_LEDGER_CLI", raising=False)
+
+    assert im_web_config.load_config().ledger_cli == im_web_config.DEFAULT_LEDGER_CLI
+    assert im_web_config.DEFAULT_LEDGER_CLI == "topsailai-data"
+
+
+def test_config_ledger_cli_accepts_an_absolute_path(monkeypatch):
+    """An operator whose CLI lives off the unit's PATH names it explicitly."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_LEDGER_CLI", "/opt/custom/bin/topsailai-data")
+
+    assert im_web_config.load_config().ledger_cli == "/opt/custom/bin/topsailai-data"
+
+
+def test_config_ledger_cli_falls_back_on_an_empty_value(monkeypatch):
+    """An empty value means unset, so the bare name decides."""
+    monkeypatch.setenv("TOPSAILAI_WEIXIN_LEDGER_CLI", "   ")
+
+    assert im_web_config.load_config().ledger_cli == im_web_config.DEFAULT_LEDGER_CLI
+
+
 def test_config_show_meta_is_off_for_every_false_spelling(monkeypatch):
     """An explicit false spelling keeps the metadata line hidden."""
     for value in ("0", "false", "no", "off", "FALSE"):
@@ -1117,6 +1139,50 @@ def test_ledger_file_endpoint_reads_markdown(tmp_path, monkeypatch):
     assert status == 200
     assert payload["ok"] is True
     assert payload["content"] == "# Ledger\n"
+
+
+def test_ledger_tree_endpoint_uses_the_configured_cli_path(tmp_path, monkeypatch):
+    """An absolute CLI path is used even when the service PATH cannot find it.
+
+    The service runs with a minimal PATH that does not contain the topsailai-data
+    install directory, so the configured path must be honoured on its own.
+    """
+    directory = _fake_ledger_cli(tmp_path)
+    # The fake CLI's shebang is `env python3`, so PATH must still resolve the
+    # interpreter; only the CLI's own directory is absent.
+    monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
+    instance = Channel(
+        tmp_path,
+        ledger_object="ledger--object",
+        ledger_cli=os.path.join(directory, "topsailai-data"),
+    )
+    try:
+        status, body = instance.get("/api/ledger/tree?path=.")
+    finally:
+        instance.close()
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["entries"] == [
+        {"name": "2026", "folder": True},
+        {"name": "ledger.md", "folder": False},
+    ]
+
+
+def test_ledger_tree_endpoint_reports_a_cli_that_is_not_installed(tmp_path, monkeypatch):
+    """A CLI the PATH cannot resolve is reported, not silently skipped."""
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
+    instance = Channel(tmp_path, ledger_object="ledger--object")
+    try:
+        status, body = instance.get("/api/ledger/tree?path=.")
+    finally:
+        instance.close()
+
+    payload = json.loads(body)
+    assert status == 400
+    assert payload["ok"] is False
+    assert "not installed" in payload["error"]
 
 
 def test_ledger_endpoints_are_disabled_without_a_configured_object(tmp_path):

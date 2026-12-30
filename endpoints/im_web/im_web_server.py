@@ -105,7 +105,9 @@ class ImWebChannel:
         self._config = config
         self._log = log_sink
         self._uploads = im_web_media.UploadStore(config.upload_dir, log=log_sink)
-        self._ledger = im_web_ledger.LedgerReader(config.ledger_object)
+        self._ledger = im_web_ledger.LedgerReader(
+            config.ledger_object, executable=config.ledger_cli
+        )
 
     def _write_log(self, text: str) -> None:
         """Write one line to the log sink when one is configured.
