@@ -11,6 +11,7 @@ ChannelPolicy seam and never imports this module.
 '''
 
 from channel_policy import SendText
+from hint_messages import is_hint_message
 from im_bridge import SOURCE_USER_WECHAT
 from reply_cache import DIRECTION_WECHAT, deliver_or_cache
 
@@ -134,6 +135,13 @@ class WeixinChannelPolicy:
         its reachability test; the queue module never has to know the WeChat
         rule, so the policy does not pass it here.
 
+        A stage notice is delivered once and dropped on a provable refusal
+        instead of being kept queued for replay, because replaying a stale
+        notice after channel recovery would re-deliver noise. The policy owns
+        that classification, because the bridge `action=send` path reaches the
+        queue only through here and only this module knows the WeChat notice
+        convention.
+
         Args:
             send (SendText): The transport the adaptor drains with. It is not
                 called here, because the drain worker owns the send.
@@ -149,4 +157,5 @@ class WeixinChannelPolicy:
             text,
             self.direction_label,
             source or "agent",
+            retryable=not is_hint_message(text),
         )
