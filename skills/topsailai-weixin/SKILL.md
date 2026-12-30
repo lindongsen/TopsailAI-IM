@@ -59,6 +59,12 @@ endpoints. The listener registers two endpoints, `agent` and `user_wechat`
 registered destination endpoint, because it reads the conversation through
 `recent` with `include_outbound` instead of receiving a bus delivery.
 
+Every delivery target owns its own bounded cache queue, and the bridge only
+enqueues into it: a successful enqueue is the delivery success the bridge
+records, for every adaptor, and only a provable refusal is a failure. The
+adaptor consumes its own queue and owns its send policy; see `docs/Contract.md`
+S-13.
+
 ## The three delivery paths
 
 These are the three actions that move a message rather than report state. They
@@ -88,6 +94,9 @@ Semantics:
   into the WeChat adaptor's own outbound queue: a successful enqueue is the
   delivery success the caller sees. The adaptor's drain worker sends the entry
   later, and a send the platform provably refuses stays queued and is retried.
+  This is the WeChat instance of the general rule in `docs/Contract.md` S-13:
+  delivery into an adaptor's cache queue counts as success for every adaptor,
+  and only a provable refusal is a failure.
 - Success is `{"ok": true}` (`:309`); a raised enqueue error becomes
   `{"ok": false, "error": "send failed: ..."}` (`:305-307`).
 
