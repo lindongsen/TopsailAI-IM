@@ -49,6 +49,12 @@ TIME_FORMAT_RELATIVE = "relative"
 DEFAULT_TIME_FORMAT = TIME_FORMAT_LOCAL
 TIME_FORMATS = (TIME_FORMAT_LOCAL, TIME_FORMAT_RELATIVE)
 
+# The topsailai-data CLI the ledger browser runs. A bare name is the portable
+# default, because the CLI is normally installed on the operator's PATH; the
+# unit publishes the directory that holds it, and an operator who keeps it
+# elsewhere names it through `TOPSAILAI_WEIXIN_LEDGER_CLI`.
+DEFAULT_LEDGER_CLI = "topsailai-data"
+
 # The channel keys, and the legacy spelling each one replaced. The legacy name
 # is read only when the new one is unset or empty, so an operator who already
 # edited the old conffile keeps their value after the rename.
@@ -60,6 +66,7 @@ ENV_UPLOAD_DIR = "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR"
 ENV_SHOW_META = "TOPSAILAI_WEIXIN_IM_WEB_SHOW_META"
 ENV_TIME_FORMAT = "TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT"
 ENV_LEDGER_OBJECT = "TOPSAILAI_WEIXIN_LEDGER_OBJECT"
+ENV_LEDGER_CLI = "TOPSAILAI_WEIXIN_LEDGER_CLI"
 LEGACY_ENV_HOST = "TOPSAILAI_WEIXIN_WEB_HOST"
 LEGACY_ENV_PORT = "TOPSAILAI_WEIXIN_WEB_PORT"
 LEGACY_ENV_MAX_MESSAGES = "TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES"
@@ -84,6 +91,10 @@ class ImWebConfig:
     upload_dir: str = ""
     # Empty disables ledger browsing; no deployment-specific object is guessed.
     ledger_object: str = ""
+    # Command name or absolute path of the topsailai-data CLI the ledger browser
+    # runs. The service PATH is minimal and does not contain the CLI's install
+    # directory, so a bare name resolves only in an interactive shell.
+    ledger_cli: str = DEFAULT_LEDGER_CLI
     # The im_bridge message store URL, read only when the bridge socket is
     # unreachable so the page can show the durable recent history. Empty keeps
     # the default derived from the state directory.
@@ -337,6 +348,7 @@ def load_config() -> ImWebConfig:
         allowed_hosts=_read_allowed_hosts(),
         upload_dir=_read_upload_dir(state_dir),
         ledger_object=(os.environ.get(ENV_LEDGER_OBJECT) or "").strip(),
+        ledger_cli=(os.environ.get(ENV_LEDGER_CLI) or "").strip() or DEFAULT_LEDGER_CLI,
         message_store_url=_read_message_store_url(state_dir),
         show_meta=_read_bool(ENV_SHOW_META, DEFAULT_SHOW_META),
         time_format=_read_time_format(ENV_TIME_FORMAT, DEFAULT_TIME_FORMAT),

@@ -278,6 +278,28 @@ def test_unit_runs_the_system_interpreter_without_uv():
     assert "After=network-online.target topsailai-weixin.service" in unit
 
 
+def test_unit_publishes_the_ledger_cli_directory_on_its_path():
+    """The ledger sidebar runs a CLI the service PATH would not otherwise hold.
+
+    systemd gives a service a minimal PATH and never reads /etc/profile.d, so
+    without this line the sidebar reports the CLI as missing on a host where it
+    is installed and working.
+    """
+    unit = _directives(_read(UNIT_PATH))
+
+    assert "Environment=PATH=__TOPSAILAI_BIN_DIR__:/usr/local/bin:/usr/bin:/bin" in unit
+
+
+def test_postinst_resolves_the_ledger_cli_directory():
+    """The unit's PATH entry is resolved at install time, never hardcoded."""
+    postinst = _read(POSTINST_PATH)
+
+    assert 'command -v topsailai-data' in postinst
+    assert 'command -v topsailai' in postinst
+    assert 'dirname "$(readlink -f "$(command -v topsailai-data)")"' in postinst
+    assert '-e "s|__TOPSAILAI_BIN_DIR__|${TOPSAILAI_DATA_BIN_DIR}|g"' in postinst
+
+
 def test_unit_sources_the_gateway_env_before_the_im_web_template():
     """The gateway file wins over the im_web template's defaults."""
     command = _exec_start(_read(UNIT_PATH))
@@ -341,6 +363,13 @@ def test_im_web_env_template_declares_the_channel_keys_with_code_defaults():
     # the template declares it empty rather than naming one deployment's object.
     ledger = im_web_config.ENV_LEDGER_OBJECT
     assert f'{ledger}="${{{ledger}:-}}"' in template, "missing ledger object declaration"
+
+    # The ledger CLI has a code default, so the template declares that spelling
+    # rather than an empty value: an empty value would mean the bare name.
+    ledger_cli = im_web_config.ENV_LEDGER_CLI
+    assert (
+        f'{ledger_cli}="${{{ledger_cli}:-{im_web_config.DEFAULT_LEDGER_CLI}}}"' in template
+    ), "missing ledger CLI declaration"
 
 
 def test_listener_env_no_longer_declares_the_im_web_keys():
@@ -608,6 +637,7 @@ def test_rendered_unit_passes_systemd_analyze(tmp_path):
         ("__GATEWAY_DIR__", "/var/lib/topsailai/gateway/topsailai-weixin"),
         ("__USER__", "root"),
         ("__HOME__", "/var/lib/topsailai"),
+        ("__TOPSAILAI_BIN_DIR__", "/topsailai/bin"),
     ):
         rendered = rendered.replace(placeholder, value)
     unit_file = tmp_path / UNIT_NAME

@@ -63,6 +63,30 @@ TOPSAILAI_HOME="${TOPSAILAI_HOME:-${RUN_HOME}/.topsailai}"
 [ -d "${TOPSAILAI_HOME}" ] || TOPSAILAI_HOME="/topsailai"
 GATEWAY_DIR="$(readlink -f "${TOPSAILAI_HOME}")/gateway/topsailai-weixin"
 
+# --- topsailai-data CLI directory -------------------------------------------
+#
+# The ledger sidebar runs the `topsailai-data` CLI, and systemd gives a service a
+# minimal PATH that does not contain the CLI's install directory, so the unit
+# publishes that directory explicitly. Resolving it here keeps the unit portable
+# instead of hardcoding one machine's install location: the CLI's own directory
+# first, then the directory of the `topsailai` CLI it ships beside (the same
+# resolution scripts/install-service.sh uses for the listener unit).
+#
+# A host without either CLI still gets a unit: the placeholder becomes empty,
+# the service keeps the standard directories, and the sidebar reports the CLI as
+# missing instead of the unit failing to start.
+TOPSAILAI_DATA_BIN_DIR=""
+if command -v topsailai-data >/dev/null 2>&1; then
+    TOPSAILAI_DATA_BIN_DIR="$(dirname "$(readlink -f "$(command -v topsailai-data)")")"
+elif command -v topsailai >/dev/null 2>&1; then
+    TOPSAILAI_DATA_BIN_DIR="$(dirname "$(readlink -f "$(command -v topsailai)")")"
+fi
+if [ -n "${TOPSAILAI_DATA_BIN_DIR}" ]; then
+    log "ledger CLI directory: ${TOPSAILAI_DATA_BIN_DIR}"
+else
+    log "WARN: neither topsailai-data nor topsailai is on PATH; the ledger sidebar will report the CLI as missing"
+fi
+
 # --- Legacy configuration migration -----------------------------------------
 #
 # The five channel keys were renamed from TOPSAILAI_WEIXIN_WEB_* to
@@ -162,6 +186,7 @@ sed \
     -e "s|__GATEWAY_DIR__|${GATEWAY_DIR}|g" \
     -e "s|__USER__|${RUN_USER}|g" \
     -e "s|__HOME__|${RUN_HOME}|g" \
+    -e "s|__TOPSAILAI_BIN_DIR__|${TOPSAILAI_DATA_BIN_DIR}|g" \
     "${UNIT_TEMPLATE}" > "${UNIT_TARGET}"
 chmod 0644 "${UNIT_TARGET}"
 

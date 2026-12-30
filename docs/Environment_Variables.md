@@ -82,6 +82,7 @@ the gateway file wins over the default here.
 | `TOPSAILAI_WEIXIN_IM_WEB_SHOW_META` | bool | `0` | Whether the page shows the small message metadata line (the compact `#<id>`, `source`, `destination`, `kind`, `direction`, `delivery`). Off by default, because the bubble colour already names the source; `0`, `false`, `no`, `off` and an empty value keep it hidden, any other value shows it |
 | `TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT` | string | `local` | How a message timestamp is rendered on the page. `local` (the default) shows the message's own local time as `MM-DD HH:MM`; `relative` shows a relative form (`just now`, `N min ago`, `N h ago`) for the recent past and falls back to the local form beyond that. An unknown or empty value falls back to `local` |
 | `TOPSAILAI_WEIXIN_LEDGER_OBJECT` | string | empty | topsailai-data object id displayed by the im_web ledger browser; empty disables the browser and no deployment-specific object is guessed |
+| `TOPSAILAI_WEIXIN_LEDGER_CLI` | string | `topsailai-data` | Command name or absolute path of the topsailai-data CLI the im_web ledger browser runs. The unit publishes the CLI's install directory on its own PATH at install time, so the bare name normally resolves; set an absolute path when the CLI lives somewhere that PATH does not reach. An empty value keeps the bare name |
 
 The bridge socket and timeout follow the listener's own settings:
 `TOPSAILAI_WEIXIN_BRIDGE_SOCKET` and `TOPSAILAI_WEIXIN_TIMEOUT_MS`.
