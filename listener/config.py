@@ -59,6 +59,12 @@ DEFAULT_REPLY_DEDUPE_WINDOW_S = 300.0
 # instead of being kept queued forever. A positive integer retries at that
 # interval.
 DEFAULT_OUTBOUND_RETRY_S = 0
+# Whether an inbound message wakes the outbound drain worker to consume the
+# cached reply queue. The default is on: the operator's own message is the
+# signal that the conversation is reachable again, so a refused reply is
+# retried then instead of on a timer. The pass stops at the first error and
+# keeps the remaining entries queued.
+DEFAULT_OUTBOUND_FLUSH_ON_INBOUND = True
 DEFAULT_PROGRESS_ENABLED = True
 # The two per-message receipts (received / delivered) are throttled by a sliding
 # window: every receipt occurrence restarts it, so the chat stays quiet while the
@@ -210,6 +216,9 @@ class ListenerConfig:
     # instead of being kept queued forever. A positive integer retries at that
     # interval.
     outbound_retry_s: int = DEFAULT_OUTBOUND_RETRY_S
+    # Whether an inbound message wakes the outbound drain worker to consume the
+    # cached reply queue. On by default; off restores the timer-only pacing.
+    outbound_flush_on_inbound: bool = DEFAULT_OUTBOUND_FLUSH_ON_INBOUND
     progress_enabled: bool = DEFAULT_PROGRESS_ENABLED
     # Seconds of quiet required before a receipt already sent to a conversation
     # is sent again; the window slides with every receipt occurrence. Zero
@@ -684,6 +693,10 @@ def load_config() -> ListenerConfig:
         ),
         outbound_retry_s=_read_non_negative_int(
             "TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S", DEFAULT_OUTBOUND_RETRY_S
+        ),
+        outbound_flush_on_inbound=_read_bool(
+            "TOPSAILAI_WEIXIN_OUTBOUND_FLUSH_ON_INBOUND",
+            DEFAULT_OUTBOUND_FLUSH_ON_INBOUND,
         ),
         progress_enabled=_read_bool(
             "TOPSAILAI_WEIXIN_PROGRESS", DEFAULT_PROGRESS_ENABLED

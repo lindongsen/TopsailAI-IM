@@ -902,10 +902,18 @@ class Listener:
         pass. When the interval is zero, the default, the retry is disabled: a
         refused reply is dropped instead of being kept queued forever, and the
         worker only paces itself at the poll interval.
+
+        When the flush-on-inbound switch is on, the operator's own message is
+        the retry signal instead of a timer: a provably refused reply stays
+        queued and stops the pass, and the worker then waits for the next wake
+        (an inbound message or a new enqueue) rather than polling. The pass is
+        still bounded by the queue bound, so one wake can never send more than
+        the queue holds.
         """
         cache = self._state.reply_cache(DIRECTION_WECHAT)
         event = self._state.outbound_event()
         retry_s = self._config.outbound_retry_s
+        flush_on_inbound = self._config.outbound_flush_on_inbound
         while not self._stopped.is_set():
             event.clear()
             if cache.count() == 0:
@@ -919,9 +927,14 @@ class Listener:
                 self._drain_send,
                 lambda user_id: bool(self._state.context_token_for(user_id)),
                 on_error=self._record_outbound_error,
-                retry=retry_s > 0,
+                retry=flush_on_inbound or retry_s > 0,
             )
             if delivered == 0 and cache.count() > 0:
+                if flush_on_inbound and retry_s == 0:
+                    # The retry is driven by the next inbound message, so the
+                    # worker waits for that wake instead of polling on a timer.
+                    await event.wait()
+                    continue
                 await self._sleep(retry_s if retry_s > 0 else OUTBOUND_POLL_S)
 
     def _record_outbound_error(self, reason: str) -> None:
@@ -938,6 +951,23 @@ class Listener:
         """
         self._state.set_error(reason)
         self._log.write(reason)
+
+    def _wake_outbound_flush(self) -> None:
+        """Wake the outbound drain worker after an inbound message.
+
+        The operator's own message is the signal that the conversation is
+        reachable again, so a reply the platform refused earlier is retried
+        then instead of on a timer. Only the wake is issued here: the drain
+        worker owns the send, so inbound handling never blocks on a send, and
+        the pass is bounded by the queue bound. An empty queue or a disabled
+        switch costs nothing.
+        """
+        if not self._config.outbound_flush_on_inbound:
+            return
+        cache = self._state.reply_cache(DIRECTION_WECHAT)
+        if cache.count() == 0:
+            return
+        self._state.wake_outbound()
 
     async def _drain_send(
         self,
@@ -1254,6 +1284,12 @@ class Listener:
         # The context token is cached before dispatch because a command reply is
         # sent over the same conversation and needs it.
         self._state.remember_context(message.user_id, message.context_token)
+        # The operator's own message is the signal that the conversation is
+        # reachable again, so a reply the platform refused earlier is retried
+        # now instead of on a timer. The wake only sets an event: the drain
+        # worker owns the send, so inbound handling never blocks on it, and an
+        # empty queue costs nothing.
+        self._wake_outbound_flush()
 
         # Dispatch sits after the allowlist check and before agent delivery. The
         # order is a security property: if it ran first, any stranger who found
