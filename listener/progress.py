@@ -25,7 +25,10 @@ MAX_PENDING_REPORTS = 50
 
 # The two per-message receipts. The operator sends several messages in a row,
 # so these two lines are the ones that flood the conversation; every other
-# status line reports a distinct event and is never suppressed.
+# status line reports a distinct event and is never suppressed. The window is
+# sliding: every receipt occurrence, sent or suppressed, starts the window
+# again, so a conversation that keeps receiving messages stays quiet until it
+# has been idle for one whole period.
 DEFAULT_RECEIPT_WINDOW_S = 300.0
 
 # Leading symbols convey the actual status of each message.
@@ -156,9 +159,11 @@ class ProgressReporter:
             send: Coroutine taking (user_id, text) that delivers one message.
             log: Bounded log sink exposing write(text).
             enabled (bool): When False, every report is dropped silently.
-            receipt_window_s (float): Seconds during which a receipt already
-                sent to a conversation is not sent again. Zero disables the
-                throttle, so every receipt is sent as before.
+            receipt_window_s (float): Seconds of quiet required before a receipt
+                already sent to a conversation is sent again. The window slides:
+                each receipt occurrence starts it again, so a conversation that
+                keeps receiving messages stays quiet. Zero disables the throttle,
+                so every receipt is sent as before.
             clock (callable, optional): Monotonic time source, injectable so a
                 test can advance the window without sleeping.
         """
@@ -167,6 +172,9 @@ class ProgressReporter:
         self._enabled = enabled
         self._receipt_window_s = receipt_window_s
         self._clock = clock or time.monotonic
+        # Per (conversation, receipt) time of the last receipt occurrence, which
+        # is the start of the sliding window. A suppressed occurrence updates it
+        # too, so the window keeps moving while the operator is still writing.
         self._receipt_sent_at = {}
         self._queue = deque()
         self._event = asyncio.Event()
@@ -199,9 +207,11 @@ class ProgressReporter:
         A repeated message for the same conversation is skipped when it is
         already the newest queued item, so a busy agent does not produce a wall
         of identical lines. The two per-message receipts are additionally
-        throttled: once one has been sent to a conversation, the same receipt
-        is not sent again until the configured window has passed, so a burst of
-        messages from the operator does not flood the chat.
+        throttled by a sliding window: every occurrence of a receipt restarts
+        the window, sent or suppressed, so a conversation that keeps receiving
+        messages stays quiet, and the receipt is only sent again after a whole
+        window of quiet, so a burst of messages from the operator does not
+        flood the chat.
 
         Args:
             user_id (str): The WeChat conversation to report to.
@@ -211,9 +221,11 @@ class ProgressReporter:
             return
         if not user_id or not text:
             return
-        if self._queue and self._queue[-1] == (user_id, text):
-            return
+        # The receipt check runs first so a receipt event still restarts its
+        # sliding window when the identical line is already the queued tail.
         if self._receipt_suppressed(user_id, text):
+            return
+        if self._queue and self._queue[-1] == (user_id, text):
             return
         if len(self._queue) >= MAX_PENDING_REPORTS:
             # Dropping the oldest status line keeps the newest state visible
@@ -226,33 +238,40 @@ class ProgressReporter:
         """Decide whether a receipt is inside its window and must be dropped.
 
         Only the two per-message receipts are throttled; every other status
-        line reports a distinct event and is always queued. A window of zero
-        disables the throttle, so every receipt is sent as before.
+        line reports a distinct event and is always queued. The window slides:
+        an occurrence restarts it whether or not the receipt is sent, so the
+        window starts at the most recent receipt occurrence rather than at the
+        one that was last sent. A window of zero disables the throttle, so
+        every receipt is sent as before.
 
         Args:
             user_id (str): The WeChat conversation to report to.
             text (str): The already-rendered status text.
 
         Returns:
-            bool: True when the receipt was sent inside the window and must be
-            skipped; False when it should be queued (and its time recorded).
+            bool: True when the previous receipt occurrence is inside the
+            window and this receipt must be skipped; False when it should be
+            queued.
         """
         if self._receipt_window_s <= 0 or text not in RECEIPT_TEXTS:
             return False
         key = (user_id, text)
         now = self._clock()
-        sent_at = self._receipt_sent_at.get(key)
-        if sent_at is not None and now - sent_at < self._receipt_window_s:
-            return True
+        last = self._receipt_sent_at.get(key)
+        # Restart the window on every occurrence. Recording before the check
+        # keeps a suppressed receipt inside the quiet period instead of letting
+        # the window expire while the operator is still writing.
         self._record_receipt(key, now)
+        if last is not None and now - last < self._receipt_window_s:
+            return True
         return False
 
     def _record_receipt(self, key, now: float) -> None:
-        """Store the send time of one receipt, keeping the map bounded.
+        """Store the start of one receipt's sliding window, keeping the map bounded.
 
         Args:
             key (tuple): The (user_id, text) pair that identifies the receipt.
-            now (float): The monotonic time the receipt was queued.
+            now (float): The monotonic time of the latest receipt occurrence.
         """
         if len(self._receipt_sent_at) >= MAX_RECEIPT_KEYS and key not in self._receipt_sent_at:
             # Evict the oldest entry so a long-running listener cannot grow the

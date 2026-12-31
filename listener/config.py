@@ -60,9 +60,10 @@ DEFAULT_REPLY_DEDUPE_WINDOW_S = 300.0
 # interval.
 DEFAULT_OUTBOUND_RETRY_S = 0
 DEFAULT_PROGRESS_ENABLED = True
-# The two per-message receipts (received / delivered) are sent at most once per
-# conversation inside this window, so a burst of messages from the operator does
-# not flood the chat. The default is five minutes; zero disables the throttle.
+# The two per-message receipts (received / delivered) are throttled by a sliding
+# window: every receipt occurrence restarts it, so the chat stays quiet while the
+# operator keeps writing and the receipt returns after a whole period of quiet.
+# The default is five minutes; zero disables the throttle.
 DEFAULT_RECEIPT_WINDOW_S = 300.0
 # The Agent Cluster CLI is NOT on the service PATH: the systemd unit runs with
 # a minimal PATH that holds only the topsailai CLI directory, while the binary
@@ -210,8 +211,9 @@ class ListenerConfig:
     # interval.
     outbound_retry_s: int = DEFAULT_OUTBOUND_RETRY_S
     progress_enabled: bool = DEFAULT_PROGRESS_ENABLED
-    # Seconds during which a receipt already sent to a conversation is not sent
-    # again. Zero disables the throttle, so every receipt is sent as before.
+    # Seconds of quiet required before a receipt already sent to a conversation
+    # is sent again; the window slides with every receipt occurrence. Zero
+    # disables the throttle, so every receipt is sent as before.
     receipt_window_s: float = DEFAULT_RECEIPT_WINDOW_S
     media_dir: str = ""
     outbound_media_dirs: tuple[str, ...] = ()
