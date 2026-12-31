@@ -287,11 +287,15 @@ queue the adaptor owns, and returns, so a successful enqueue is the delivery
 success the caller sees. The listener's drain worker
 (`_drain_outbound_forever`, `listener/weixin_listener.py:888`) consumes the
 queue oldest-first and owns the send. A send the platform provably refuses
-keeps its entry queued and stops the pass when the configured retry interval
-(`TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S`) is positive, so the remaining entries keep
-their order and the retry waits that interval; when the interval is zero, the
-default, the refused entry is dropped instead of being kept queued forever. An
-ambiguous outcome is counted as delivered and is never resent.
+keeps its entry queued and stops the pass while the flush-on-inbound switch
+(`TOPSAILAI_WEIXIN_OUTBOUND_FLUSH_ON_INBOUND`, on by default) or the configured
+retry interval (`TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S`, zero by default) is on, so
+the remaining entries keep their order. With the flush-on-inbound switch on, the
+operator's own inbound message wakes the drain worker (`_wake_outbound_flush`,
+`listener/weixin_listener.py:955`) and the worker waits for that wake instead of
+polling; with the retry interval positive it also retries after that interval.
+When both are off, the refused entry is dropped instead of being kept queued
+forever. An ambiguous outcome is counted as delivered and is never resent.
 
 It is **in memory only and never persisted**. Each delivery direction owns its
 own queue (`wechat` and `web`, `listener/reply_cache.py:57-58`), with a bound of
@@ -664,11 +668,12 @@ provable refusal keeps it queued for the next drain pass, while an ambiguous
 outcome is counted as delivered and is never resent.
 
 On a provable refusal, the drain releases the claim, reports the cause through
-`on_error`, and stops the pass when the configured retry interval
-(`TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S`) is positive (`listener/reply_cache.py:559`).
-The entry stays in the queue and is retried after that interval, so the remaining
-entries keep their order. When the interval is zero, the default, the refused
-entry is dropped and the pass continues with the next entry.
+`on_error`, and stops the pass while the flush-on-inbound switch
+(`TOPSAILAI_WEIXIN_OUTBOUND_FLUSH_ON_INBOUND`) or the configured retry interval
+(`TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S`) is on (`listener/reply_cache.py:559`).
+The entry stays in the queue and is retried on the next wake (an inbound message)
+or after that interval, so the remaining entries keep their order. When both are
+off, the refused entry is dropped and the pass continues with the next entry.
 
 The message store is written through the bus, never directly: `dispatch`
 records the message (`im_bridge/im_bridge.py:354`), and the listener records

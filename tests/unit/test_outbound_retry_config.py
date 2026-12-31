@@ -140,7 +140,7 @@ def test_a_refused_body_reply_is_kept_when_the_retry_is_enabled():
     assert errors == ["outbound send refused, entry kept: prepare failed"]
 
 
-def _bare_listener(tmp_path, retry_s: int) -> Listener:
+def _bare_listener(tmp_path, retry_s: int, flush_on_inbound: bool = False) -> Listener:
     """Build a listener with only the fields the drain worker reads."""
     resolved = listener_config.ListenerConfig(
         state_dir=str(tmp_path),
@@ -152,6 +152,7 @@ def _bare_listener(tmp_path, retry_s: int) -> Listener:
         allowed_users=(),
         base_url="",
         outbound_retry_s=retry_s,
+        outbound_flush_on_inbound=flush_on_inbound,
     )
     log = RotatingLog(resolved.log_path, resolved.log_max_bytes, resolved.log_backups)
     listener = object.__new__(Listener)
@@ -162,9 +163,9 @@ def _bare_listener(tmp_path, retry_s: int) -> Listener:
     return listener
 
 
-def _drain_once(tmp_path, retry_s: int, monkeypatch):
+def _drain_once(tmp_path, retry_s: int, monkeypatch, flush_on_inbound: bool = False):
     """Run one drain pass and report the retry switch and the sleep interval."""
-    listener = _bare_listener(tmp_path, retry_s)
+    listener = _bare_listener(tmp_path, retry_s, flush_on_inbound)
     listener._state.remember_context("user-a", "ctx-1")
     listener._state.reply_cache(reply_cache.DIRECTION_WECHAT).add("user-a", "answer")
     seen = []
