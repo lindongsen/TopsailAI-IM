@@ -12,7 +12,7 @@ Inbound flow:
     WeChat -> getupdates long poll -> allowlist filter -> session FIFO -> agent
 
 Outbound flow:
-    agent -> weixin_tool-send tool -> bridge socket -> sendmessage -> WeChat
+    agent -> im-tool-send tool -> bridge socket -> sendmessage -> WeChat
 
 A tool is a capability the model chooses to call; it cannot wake the agent when
 a message arrives. That is why inbound delivery is this separate process.

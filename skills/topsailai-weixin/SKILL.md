@@ -70,7 +70,7 @@ whether an agent process may be started.
 | Target | the `to` user id, which must already have a cached context token |
 | Starts an agent | no; it never touches the agent |
 | Handler | `listener/bridge_server.py:271` `_action_send` |
-| Callers | `plugin_weixin/weixin_tool.py:62`, `scripts/weixin_send.py:295`, `hooks/weixin_summary_notify.py:319`, `hooks/weixin_tool_notify.py:1222` |
+| Callers | `plugin_weixin/im_tool.py:62`, `scripts/weixin_send.py:295`, `hooks/weixin_summary_notify.py:319`, `hooks/weixin_tool_notify.py:1222` |
 
 Semantics:
 
@@ -202,7 +202,7 @@ To the operator's WeChat (7):
 | `reply_pending` | `:491` | text to the waiting conversation, consuming the marker; called only by tests today |
 | `reply_agent` | `:541` | final answer without consuming the marker; `hooks/weixin_reply.py:284` |
 | `notify_pending` | `:631` | input notice without consuming the marker; `hooks/weixin_notice.py:322` |
-| `reply_now` | `:648` | mid-turn reply keeping the marker; `plugin_weixin/weixin_chat.py:72`, `scripts/weixin_send.py:298` |
+| `reply_now` | `:648` | mid-turn reply keeping the marker; `plugin_weixin/im_chat.py:72`, `scripts/weixin_send.py:298` |
 
 To the agent (2):
 
@@ -215,8 +215,8 @@ Query (2):
 
 | Action | Handler | Notes |
 |---|---|---|
-| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `destination` and `delivery` labels and, when the message was persisted, its stable `id`, the `session_id` label when the record names a session, and the `marker` label when the business side set one; the optional `session_id` parameter narrows the reply to one session; `plugin_weixin/weixin_tool.py:146`, `scripts/weixin_send.py:235` |
-| `status` | `:900` | login state, account id, last error, pending-reply marker; `plugin_weixin/weixin_tool.py:172`, `scripts/weixin_send.py:197` |
+| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `destination` and `delivery` labels and, when the message was persisted, its stable `id`, the `session_id` label when the record names a session, and the `marker` label when the business side set one; the optional `session_id` parameter narrows the reply to one session; `plugin_weixin/im_tool.py:146`, `scripts/weixin_send.py:235` |
+| `status` | `:900` | login state, account id, last error, pending-reply marker; `plugin_weixin/im_tool.py:172`, `scripts/weixin_send.py:197` |
 
 ## Multi-user mode
 

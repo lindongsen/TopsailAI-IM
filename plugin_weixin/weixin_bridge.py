@@ -4,9 +4,9 @@ Email: lin_dongsen@126.com
 Created: 2026-11-25
 Purpose: Shared client for the local weixin bridge socket.
 
-Three tool modules talk to the same bridge: weixin_tool.py exposes the
-operator-facing send/recent/status actions, weixin_chat.py exposes the mid-turn
-reply the agent uses while a task is still running, and weixin_media_tool.py
+Three tool modules talk to the same bridge: im_tool.py exposes the
+operator-facing send/recent/status actions, im_chat.py exposes the mid-turn
+reply the agent uses while a task is still running, and im_media_tool.py
 exposes the recipient-less media send. All of them need the same socket
 resolution, the same timeout handling and the same failure wording, so that
 logic lives here once instead of being copied into each module.
