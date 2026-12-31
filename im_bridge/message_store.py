@@ -68,6 +68,7 @@ MS_PER_DAY = 24 * 60 * 60 * 1000
 ADDED_COLUMNS = (
     ("session_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
     ("source_kind", "VARCHAR(32) NOT NULL DEFAULT ''"),
+    ("marker", "VARCHAR(128) NOT NULL DEFAULT ''"),
 )
 
 
@@ -103,6 +104,12 @@ class BridgeMessageRow(Base):
     delivery: Mapped[str] = mapped_column(String(16), nullable=False, default=DELIVERY_SENT)
     created_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     session_id: Mapped[str] = mapped_column(
+        String(128), nullable=False, default="", server_default=""
+    )
+    # The business side's own label on the message. The store carries it
+    # verbatim and never interprets it, so the column is a plain bounded string
+    # with no vocabulary of its own.
+    marker: Mapped[str] = mapped_column(
         String(128), nullable=False, default="", server_default=""
     )
 
@@ -277,6 +284,7 @@ class MessageStore:
                     delivery=message.delivery,
                     created_at_ms=moment,
                     session_id=message.session_id,
+                    marker=message.marker,
                 )
                 session.add(row)
                 session.commit()

@@ -30,7 +30,9 @@ class Recorder:
         self.calls = []
         self._fail = fail
 
-    async def __call__(self, user_id: str, text: str, source: str = "agent") -> None:
+    async def __call__(
+        self, user_id: str, text: str, source: str = "agent", marker: str = ""
+    ) -> None:
         self.calls.append((user_id, text))
         if self._fail:
             raise RuntimeError("transport down")
@@ -1015,7 +1017,9 @@ class InjectRecorder:
         self.calls = []
         self._fail = fail
 
-    async def __call__(self, user_id: str, text: str, kind: str) -> None:
+    async def __call__(
+        self, user_id: str, text: str, kind: str, *, marker: str = ""
+    ) -> None:
         self.calls.append((user_id, text, kind))
         if self._fail:
             raise RuntimeError("intake closed")
@@ -1028,7 +1032,13 @@ class SourceRecorder:
         self.calls = []
 
     async def __call__(
-        self, user_id: str, text: str, kind: str, *, source: str = ""
+        self,
+        user_id: str,
+        text: str,
+        kind: str,
+        *,
+        source: str = "",
+        marker: str = "",
     ) -> None:
         self.calls.append((user_id, text, kind, source))
 
@@ -1041,7 +1051,9 @@ class RefusingRecorder:
         self._reason = reason
         self._detail = detail
 
-    async def __call__(self, user_id: str, text: str, kind: str) -> dict:
+    async def __call__(
+        self, user_id: str, text: str, kind: str, *, marker: str = ""
+    ) -> dict:
         self.calls.append((user_id, text, kind))
         return {"accepted": False, "reason": self._reason, "detail": self._detail}
 
@@ -2577,7 +2589,13 @@ class MediaRecorder:
         self._row_id = row_id
 
     async def __call__(
-        self, user_id: str, media_path: str, kind: str, fallback_as_file: bool
+        self,
+        user_id: str,
+        media_path: str,
+        kind: str,
+        fallback_as_file: bool,
+        *,
+        marker: str = "",
     ) -> int | None:
         self.calls.append((user_id, media_path, kind, fallback_as_file))
         if self._fail:
@@ -3602,7 +3620,13 @@ class MediaResultRecorder:
         self._result = result
 
     async def __call__(
-        self, user_id: str, media_path: str, kind: str, fallback_as_file: bool
+        self,
+        user_id: str,
+        media_path: str,
+        kind: str,
+        fallback_as_file: bool,
+        *,
+        marker: str = "",
     ):
         self.calls.append((user_id, media_path, kind, fallback_as_file))
         return self._result

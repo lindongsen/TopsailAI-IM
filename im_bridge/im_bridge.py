@@ -243,6 +243,11 @@ class BridgeMessage:
     # that records the message names the same row. None means the message was
     # never persisted.
     row_id: int | None = None
+    # An opaque marker the business side attaches to the message. The bridge
+    # carries it verbatim, records it, and hands it back on a read; it never
+    # interprets the value, never whitelists it, and never derives behaviour
+    # from it. Empty means no marker, which is what every existing caller has.
+    marker: str = ""
 
     def __post_init__(self) -> None:
         """Fill the derived family when the caller named none.
@@ -437,8 +442,14 @@ class ImBridge:
         """
         if self._store is None or not hasattr(self._store, "history"):
             return []
-        return [
-            {
+        rows = []
+        for row in self._store.history(
+            limit,
+            after_id=after_id,
+            before_id=before_id,
+            session_id=session_id,
+        ):
+            entry = {
                 "id": row.id, "source": row.source,
                 "source_kind": getattr(row, "source_kind", "")
                 or source_kind_for(row.source),
@@ -447,13 +458,13 @@ class ImBridge:
                 "timestamp_ms": row.timestamp_ms or row.created_at_ms, "direction": row.direction,
                 "delivery": row.delivery, "session_id": row.session_id,
             }
-            for row in self._store.history(
-                limit,
-                after_id=after_id,
-                before_id=before_id,
-                session_id=session_id,
-            )
-        ]
+            # The marker is reported only when the row carries one, so a reader
+            # that never sets it sees exactly the shape it saw before.
+            marker = getattr(row, "marker", "")
+            if marker:
+                entry["marker"] = marker
+            rows.append(entry)
+        return rows
 
     async def dispatch(
         self, message: BridgeMessage, require_persistence: bool = False

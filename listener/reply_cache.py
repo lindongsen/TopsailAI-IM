@@ -144,6 +144,9 @@ class ReplyCache:
             retryable (bool): False for a stage notice, which is delivered once
                 and dropped on a provable refusal instead of being kept queued
                 for replay.
+            marker (str): The business side's own label on the message. It
+                rides with the entry and is forwarded to the send only when
+                non-empty; it never changes the delivery decision.
 
         Returns:
             int: How many oldest entries were dropped to make room; zero when
@@ -157,7 +160,7 @@ class ReplyCache:
         if any(entry[:2] == (user_id, text) for entry in self._entries):
             return 0
         self._entries.append(
-            (user_id, text, self._clock(), source, row_id, retryable)
+            (user_id, text, self._clock(), source, row_id, retryable, marker)
         )
         dropped = 0
         while len(self._entries) > self._max_entries:
@@ -386,8 +389,8 @@ class ReplyCache:
             (entry[0], entry[1], entry[3], entry[4]) for entry in self._entries
         ]
 
-    def entries_with_retryable(self) -> list[tuple[str, str, str, int | None, bool]]:
-        """Return the queued replies with provenance, row id, and retryability.
+    def entries_with_retryable(self) -> list[tuple[str, str, str, int | None, bool, str]]:
+        """Return the queued replies with provenance, row id, retryability, and marker.
 
         A drain needs to know whether a provable refusal should drop the entry
         (a stage notice, delivered once) or keep it queued for replay (body
@@ -395,13 +398,13 @@ class ReplyCache:
         the persisted row id.
 
         Returns:
-            list[tuple[str, str, str, int | None, bool]]: A snapshot of
-                (user id, text, source, row id, retryable) tuples, so a caller
-                cannot mutate the queue through it.
+            list[tuple[str, str, str, int | None, bool, str]]: A snapshot of
+                (user id, text, source, row id, retryable, marker) tuples, so a
+                caller cannot mutate the queue through it.
         """
         self._prune_expired()
         return [
-            (entry[0], entry[1], entry[3], entry[4], entry[5])
+            (entry[0], entry[1], entry[3], entry[4], entry[5], entry[6])
             for entry in self._entries
         ]
 
@@ -608,7 +611,7 @@ async def flush_pending_replies(
     cache._flushing = True
     delivered = 0
     try:
-        for user_id, text, source, row_id, retryable in cache.entries_with_retryable():
+        for user_id, text, source, row_id, retryable, marker in cache.entries_with_retryable():
             if not has_token(user_id):
                 continue
             # A concurrent caller may have delivered this entry and removed it
@@ -620,9 +623,9 @@ async def flush_pending_replies(
                 continue
             try:
                 if row_id is None:
-                    await send(user_id, text, source=source)
+                    await send(user_id, text, source=source, marker=marker)
                 else:
-                    await send(user_id, text, source=source, row_id=row_id)
+                    await send(user_id, text, source=source, row_id=row_id, marker=marker)
             except Exception as exc:
                 cache.release(user_id, text)
                 if not retryable:
@@ -663,6 +666,7 @@ async def deliver_or_cache(
     source: str = "agent",
     row_id: int | None = None,
     retryable: bool = True,
+    marker: str = "",
 ) -> None:
     """Enqueue one reply into the adaptor's outbound queue.
 
@@ -693,12 +697,15 @@ async def deliver_or_cache(
             dropped on a provable refusal instead of being kept queued for
             replay. The caller classifies the text, because only the caller
             knows whether it is a stage notice or body content.
+        marker (str): The business side's own label on the message. It rides
+            with the entry and is forwarded to the send only when non-empty; it
+            never changes whether, when, or how the text is delivered.
     """
     cache = state.reply_cache(direction)
     if not cache.claim(user_id, text):
         return
     try:
-        cache.add(user_id, text, source, row_id, retryable)
+        cache.add(user_id, text, source, row_id, retryable, marker)
     finally:
         cache.release(user_id, text)
     wake = getattr(state, "wake_outbound", None)

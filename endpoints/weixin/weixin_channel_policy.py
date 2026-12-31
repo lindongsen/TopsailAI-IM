@@ -124,7 +124,7 @@ class WeixinChannelPolicy:
         return f"{REPLY_PREFIX}{text}"
 
     async def deliver(
-        self, send: SendText, recipient: str, text: str, source: str = ""
+        self, send: SendText, recipient: str, text: str, source: str = "", *, marker: str = ""
     ) -> None:
         """Enqueue into the WeChat direction's outbound queue.
 
@@ -142,6 +142,9 @@ class WeixinChannelPolicy:
         queue only through here and only this module knows the WeChat notice
         convention.
 
+        The marker is carried into the send and never changes the delivery
+        decision, because the bridge does not interpret it.
+
         Args:
             send (SendText): The transport the adaptor drains with. It is not
                 called here, because the drain worker owns the send.
@@ -150,6 +153,8 @@ class WeixinChannelPolicy:
             source (str): The provenance the bridge dispatched the text with.
                 It rides with the queued entry so the drain records the same
                 source instead of the queue's default.
+            marker (str): The business side's own label on the message, carried
+                verbatim and never interpreted; empty means no marker.
         """
         await deliver_or_cache(
             self._state,
@@ -158,4 +163,6 @@ class WeixinChannelPolicy:
             self.direction_label,
             source or "agent",
             retryable=not is_hint_message(text),
+            reachable=lambda uid: bool(self._state.context_token_for(uid)),
+            marker=marker,
         )

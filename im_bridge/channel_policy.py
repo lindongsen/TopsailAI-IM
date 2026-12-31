@@ -54,7 +54,13 @@ class ChannelPolicy(Protocol):
         """Decorate a mid-turn reply for this channel."""
 
     async def deliver(
-        self, send: SendText, recipient: str, text: str, source: str = ""
+        self,
+        send: SendText,
+        recipient: str,
+        text: str,
+        source: str = "",
+        *,
+        marker: str = "",
     ) -> None:
         """Deliver text using this channel's retry and cache policy.
 
@@ -62,6 +68,11 @@ class ChannelPolicy(Protocol):
         that records outbound provenance passes it on; an empty value means the
         channel's own default, so a caller that names no source keeps the
         behaviour it had before the field existed.
+
+        The optional `marker` is the business side's own label on the message.
+        A policy that carries it forwards it to the transport; a policy that
+        ignores it still delivers the text, because the marker never changes
+        delivery behaviour.
         """
 
 
@@ -111,11 +122,22 @@ class NoOpChannelPolicy:
         return text
 
     async def deliver(
-        self, send: SendText, recipient: str, text: str, source: str = ""
+        self,
+        send: SendText,
+        recipient: str,
+        text: str,
+        source: str = "",
+        *,
+        marker: str = "",
     ) -> None:
         """Call the supplied transport directly.
 
         The no-op policy owns no outbound record, so it has nowhere to attribute
-        the source and passes only the recipient and the text.
+        the source and passes only the recipient and the text. The marker is
+        forwarded only when it is set, so a transport that takes the plain
+        two-argument call keeps working.
         """
-        await send(recipient, text)
+        if marker:
+            await send(recipient, text, marker=marker)
+        else:
+            await send(recipient, text)

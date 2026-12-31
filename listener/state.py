@@ -70,6 +70,12 @@ class RecentMessage:
     # positional construction keeps its meaning, and it is opt-in on the read
     # for the same reason the provenance fields are.
     id: int = 0
+    # The business side's own label on the message, carried verbatim from the
+    # bridge request. It sits last so every existing positional construction
+    # keeps its meaning, and it is opt-in on the read: a message with no marker
+    # carries no key, so the documented shape does not grow for callers that
+    # never set one.
+    marker: str = ""
 
     def __post_init__(self) -> None:
         """Fill the derived source family when the caller named none.
@@ -118,6 +124,8 @@ class RecentMessage:
                 payload["session_id"] = self.session_id
             if self.id:
                 payload["id"] = self.id
+            if self.marker:
+                payload["marker"] = self.marker
         return payload
 
 

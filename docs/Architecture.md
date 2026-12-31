@@ -139,6 +139,13 @@ optional `session_id` field on a request is read by `_request_session`
 (`listener/bridge_server.py:299`): an absent or empty value keeps the single
 shared pending-reply slot, so every existing caller is unchanged.
 
+The optional `marker` field on a delivery request is read by `_request_marker`
+(`listener/bridge_server.py`): one string of at most `MAX_MARKER_CHARS` (128)
+characters, carried verbatim and never interpreted, so the meaning belongs to
+the business side that set it. A non-string or an over-long value is refused and
+nothing is delivered; an absent value leaves every reply and record unchanged.
+`inject_btw` refuses a marker because that action writes no message record.
+
 `reply_agent` and `reply_now` route by channel availability. When the channel
 is unavailable, the answer is persisted as an `agent -> im_web` record with
 delivery `sent` and the transport is never called
@@ -162,12 +169,13 @@ The source vocabulary is closed: `user_wechat`, `im_web`, `scheduler`, `hook`,
 two agent paths were split; the reply tool writes `agent_tool` and the hook
 writes `agent_hook`. A message is one `BridgeMessage`
 (`im_bridge/im_bridge.py:103`) carrying `source`, `source_kind`, `destination`,
-`user_id`, `text`, `kind`, `timestamp_ms`, `direction`, `delivery`, and an
-optional `session_id` that is empty in single-user mode. `source_kind` names the
-family its source belongs to (`agent`, `user`, `scheduler`, `hook`, `system`),
-is derived from `source` when the message is built, and keeps the source's own
-name when the source is outside the mapping, so the family vocabulary stays
-open-ended. An endpoint is any object with a
+`user_id`, `text`, `kind`, `timestamp_ms`, `direction`, `delivery`, an optional
+`session_id` that is empty in single-user mode, and an optional `marker` that is
+empty when the business side set none. `source_kind` names the family its source
+belongs to (`agent`, `user`, `scheduler`, `hook`, `system`), is derived from
+`source` when the message is built, and keeps the source's own name when the
+source is outside the mapping, so the family vocabulary stays open-ended. An
+endpoint is any object with a
 `name` and a `deliver` coroutine (`im_bridge/im_bridge.py:132`).
 
 `dispatch` resolves the destination, persists the message as `pending`, calls
@@ -454,7 +462,7 @@ source, and text (`endpoints/im_web/im_web_page_script.py:164`). The durable
 reader selects the row id (`plugin_weixin/weixin_direct_store.py:283`), so a
 socket read and a durable read of the same message agree on its identity. Each
 message's meta line shows that id first, then source, destination, kind,
-direction, delivery, and time
+direction, delivery, the business marker when the message carries one, and time
 (`endpoints/im_web/im_web_page_script.py:248`). The provenance labels are
 gated by `SHOW_META`, which the server injects from
 `TOPSAILAI_WEIXIN_IM_WEB_SHOW_META` and which is off by default, so the
@@ -679,7 +687,7 @@ The message store is written through the bus, never directly: `dispatch`
 records the message (`im_bridge/im_bridge.py:354`), and the listener records
 the outbound leg with `bus.record` (`listener/weixin_listener.py:1698`). The
 stored row carries `source`, `source_kind`, `destination`, `user_id`, `text`,
-`kind`, `timestamp_ms`, `direction`, `delivery`, `session_id` and
+`kind`, `timestamp_ms`, `direction`, `delivery`, `session_id`, `marker` and
 `created_at_ms` (`im_bridge/message_store.py:86`).
 
 ## Which process runs what

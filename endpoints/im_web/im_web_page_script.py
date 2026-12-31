@@ -410,6 +410,9 @@ PAGE_SCRIPT = (
       if (message.delivery && (message.direction !== "in" || message.delivery === "failed")) {
         appendLabel("delivery", message.delivery, "label-secondary");
       }
+      // The marker is the business side's own tag, so the page shows it as
+      // given and never interprets it.
+      if (message.marker) { appendLabel("marker", message.marker, "label-secondary"); }
     }
     var time = document.createElement("span");
     time.className = "time";

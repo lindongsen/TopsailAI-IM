@@ -591,6 +591,39 @@ def test_the_id_label_is_the_first_meta_label():
     assert result["texts"][1] == "source: user_wechat"
 
 
+def test_the_marker_label_shows_the_business_tag_verbatim():
+    """A message marker is shown as given, and only when the message has one."""
+    result = json.loads(
+        _run_node(
+            _DOM_HARNESS
+            + "\n"
+            + 'payloads = [{ ok: true, logged_in: true, messages: [\n'
+            + '  { id: 1, source: "agent", destination: "user_wechat", kind: "text",\n'
+            + '    text: "hi", timestamp_ms: 1, marker: "biz-tag" },\n'
+            + '  { id: 2, source: "agent", destination: "user_wechat", kind: "text",\n'
+            + '    text: "plain", timestamp_ms: 2 }\n'
+            + '] }];\n'
+            + _page_script(show_meta=True)
+            + "\n"
+            + """
+(async function () {
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var metas = messageRows().map(function (row) {
+    return row.children.filter(function (child) { return child.className === "meta"; })[0];
+  });
+  process.stdout.write(JSON.stringify({
+    tagged: metas[0].children.map(function (c) { return c.textContent; }),
+    plain: metas[1].children.map(function (c) { return c.textContent; })
+  }));
+})();
+"""
+        )
+    )
+
+    assert "marker: biz-tag" in result["tagged"]
+    assert not any(text.startswith("marker:") for text in result["plain"])
+
+
 def test_bubble_is_wide_enough_for_the_meta_row_to_stay_on_one_line():
     """The bubble may grow to hold the whole meta row, so the row does not wrap."""
     document = im_web_page.render_page()

@@ -74,7 +74,7 @@ SEND_HEADER_VALUE = "topsailai-weixin-im-web"
 # family keeps the documented shape and the page derives it from the source.
 VISIBLE_FIELDS = ("text", "kind", "timestamp_ms", "source", "destination")
 OPTIONAL_VISIBLE_FIELDS = (
-    "id", "direction", "delivery", "session_id", "source_kind"
+    "id", "direction", "delivery", "session_id", "source_kind", "marker"
 )
 
 
@@ -337,23 +337,23 @@ class ImWebChannel:
         return ""
 
     def send_media(self, name, stream, length):
-        """Store one upload, send it to WeChat, and feed it to the agent.
+        """Store one upload, feed it to the agent, and try the WeChat leg.
 
-        The durable im_bridge record is the success boundary: once the bridge
-        reports the message was recorded, the upload is kept for a bounded
+        The agent intake is the success boundary: once the listener's inbound
+        intake accepts the media, the upload has reached the agent and the
+        reply reflects the file content. The WeChat leg is an optional outbound
+        attempt whose refusal is a service-layer diagnostic, never a failure,
+        because a deployment with the weixin channel closed has no WeChat
+        conversation to send to and the agent must still see the file.
+
+        The injection runs before the WeChat leg so a closed weixin channel
+        cannot stop the upload. The injected text mirrors the WeChat inbound
+        media format so the agent receives the stored path and can open the
+        file. A refused injection is logged and reported, because then the
+        agent never saw the media. A recorded WeChat send is kept for a bounded
         display window and indexed by the persisted message id, so the page can
-        show the media it sent. A failed WeChat leg is a service-layer
-        diagnostic and does not turn a recorded message into a refused send.
-        A refused or unrecorded send deletes its file at once, because nothing
-        will ever display it.
+        show the media it sent.
 
-        A recorded upload is also injected into the listener's inbound intake,
-        because an image the operator sends through the page is a message the
-        agent must be able to see, not only an outbound WeChat item. The
-        injected text mirrors the WeChat inbound media format so the agent
-        receives the stored path and can open the file. A refused injection is
-        logged and does not turn a recorded send into a failure, because the
-        WeChat leg already succeeded.
 
         Args:
             name (str): The uploaded file name.
@@ -361,9 +361,10 @@ class ImWebChannel:
             length (int): The declared body length in bytes.
 
         Returns:
-            dict: `ok`, `sent`, `kind`, `message_id` when the bridge reported
-                one, `injected` when the agent intake accepted the media, and
-                `error` when the send failed.
+            dict: `ok`, `sent`, `kind`, `injected` when the agent intake
+                accepted the media, `message_id` when the bridge recorded the
+                WeChat send, and `error` when the upload could not be stored or
+                the agent intake refused it.
         """
         refusal = self.media_refusal(name, length)
         if refusal:
@@ -375,44 +376,48 @@ class ImWebChannel:
         except (OSError, ValueError) as error:
             self._write_log(f"media upload could not be stored: {error}")
             return {"ok": False, "error": f"upload could not be stored: {error}"}
+
+        # The agent intake runs first: it is the weixin-free path, so a closed
+        # weixin channel cannot stop the upload from reaching the agent.
+        injected = self._inject_media(kind, path)
+        if not injected:
+            self._uploads.remove(path)
+            self._write_log(
+                f"media upload refused by the agent intake: kind={kind} name={name}"
+            )
+            return {
+                "ok": False,
+                "error": "the agent intake refused the media",
+            }
+
+        result = {"ok": True, "sent": True, "kind": kind, "injected": True}
+
+        # The WeChat leg is optional. A refusal is logged as a diagnostic and
+        # does not turn a delivered upload into a failure.
         try:
             reply = im_web_bridge.send_media(
                 self._config, self._config.operator_user, path, kind
             )
         except im_web_bridge.BridgeError as error:
-            self._uploads.remove(path)
-            self._write_log(f"media send failed: kind={kind} error={error}")
-            return {"ok": False, "error": str(error)}
+            self._write_log(f"media wechat leg failed: kind={kind} error={error}")
+            return result
         if not reply.get("ok"):
-            self._uploads.remove(path)
             self._write_log(
-                f"media send failed: kind={kind} "
+                f"media wechat leg refused: kind={kind} "
                 f"error={reply.get('error') or 'the bridge refused the media send'}"
             )
-            return {
-                "ok": False,
-                "error": reply.get("error") or "the bridge refused the media send",
-            }
+            return result
         message_id = reply.get("message_id")
         if isinstance(message_id, int) and not isinstance(message_id, bool) and message_id > 0:
             self._uploads.remember(message_id, path, kind, name)
+            result["message_id"] = message_id
             if not reply.get("sent", True):
                 self._write_log(
                     f"media recorded but not delivered: kind={kind} "
                     f"message_id={message_id} "
                     f"reason={reply.get('reason') or 'unknown'}"
                 )
-            injected = self._inject_media(kind, path)
-            result = {
-                "ok": True,
-                "sent": True,
-                "kind": kind,
-                "message_id": message_id,
-                "injected": injected,
-            }
-            return result
-        self._uploads.remove(path)
-        return {"ok": True, "sent": True, "kind": kind}
+        return result
 
     def _inject_media(self, kind, path):
         """Feed one stored upload into the listener's inbound intake.
@@ -501,7 +506,6 @@ class ImWebHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         if not getattr(self, "_head_only", False):
             self.wfile.write(body)

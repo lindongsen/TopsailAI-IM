@@ -20,7 +20,7 @@ class Recorder:
         self.calls = []
 
     async def __call__(
-        self, recipient: str, text: str, source: str = ""
+        self, recipient: str, text: str, source: str = "", *, marker: str = ""
     ) -> None:
         """Record one delivery."""
         self.calls.append((recipient, text))
@@ -77,7 +77,7 @@ class CustomChannelPolicy:
         return f"custom: {text}"
 
     async def deliver(
-        self, send, recipient: str, text: str, source: str = ""
+        self, send, recipient: str, text: str, source: str = "", *, marker: str = ""
     ) -> None:
         """Record policy use and invoke the supplied transport."""
         self.deliveries.append((recipient, text))
