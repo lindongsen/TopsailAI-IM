@@ -772,10 +772,6 @@ class BridgeServer:
                 "reason": self._channel.missing_pending_reason(),
             }
 
-        refusal = self._channel.recipient_refusal(user_id, explicit=False)
-        if refusal:
-            return {"ok": True, "sent": False, "reason": refusal}
-
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if self._last_agent_digest.get(agent_id) == digest:
             return {
@@ -784,7 +780,16 @@ class BridgeServer:
                 "reason": f"duplicate answer from {agent_id}",
             }
 
-        if not self._channel.available():
+        # WeChat's own preconditions — a connected channel and a cached context
+        # token for this conversation — gate only the WeChat leg. The im_web
+        # record is an independent delivery target, so an answer WeChat cannot
+        # deliver is persisted for im_web instead of being refused: an
+        # im_web-originated conversation never reaches WeChat (its synthetic
+        # inbound carries no context token), and refusing it would lose the
+        # answer.
+        if not self._channel.available() or self._channel.recipient_refusal(
+            user_id, explicit=False
+        ):
             return self._record_im_web_only(
                 text, user_id, agent_id, digest, session_id, marker
             )

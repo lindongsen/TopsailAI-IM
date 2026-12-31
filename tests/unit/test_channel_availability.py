@@ -26,7 +26,9 @@ class Recorder:
         """Create an empty recorder."""
         self.calls = []
 
-    async def __call__(self, user_id: str, text: str) -> None:
+    async def __call__(
+        self, user_id: str, text: str, source: str = "agent", marker: str = ""
+    ) -> None:
         """Record one WeChat delivery attempt."""
         self.calls.append((user_id, text))
 
@@ -344,3 +346,96 @@ def test_available_is_true_when_configured_connected_and_marker_open():
     )
 
     assert policy.available() is True
+
+
+def test_reply_agent_records_im_web_only_when_the_conversation_has_no_context_token(
+    tmp_path,
+):
+    """An im_web-originated conversation has no WeChat token; the answer is kept.
+
+    A synthetic im_web inbound carries an empty context token, so WeChat can
+    never deliver the answer. im_web is an independent delivery target, so the
+    answer must be persisted as an `agent -> im_web` record instead of being
+    refused with `no context token`.
+    """
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.set_logged_in("bot-1")
+    shared.mark_pending_reply("test-operator")
+    sender = Recorder()
+    store = RecordingStore()
+    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
+    socket_path, server = _server(tmp_path, shared, sender, store, policy)
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {"action": "reply_agent", "text": "final answer", "agent_id": "manager"},
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is True
+    assert reply["accepted"] is True
+    assert reply["sent"] is True
+    assert reply["destination"] == "im_web"
+    assert reply["to"] == "test-operator"
+    assert sender.calls == []
+    assert len(store.rows) == 1
+    assert store.rows[0].source == "agent"
+    assert store.rows[0].destination == "im_web"
+    assert store.rows[0].delivery == "sent"
+
+
+def test_reply_agent_still_delivers_to_wechat_when_the_token_is_cached(tmp_path):
+    """A real WeChat conversation with a token keeps the WeChat delivery."""
+    shared = _connected_state()
+    sender = Recorder()
+    store = RecordingStore()
+    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
+    socket_path, server = _server(tmp_path, shared, sender, store, policy)
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {"action": "reply_agent", "text": "final answer", "agent_id": "manager"},
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is True
+    assert reply["sent"] is True
+    assert reply["to"] == "user-a"
+    assert sender.calls == [("user-a", "final answer")]
+
+
+def test_reply_agent_without_a_recipient_records_nothing(tmp_path):
+    """No recipient is still refused: the bridge must never guess one."""
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.set_logged_in("bot-1")
+    sender = Recorder()
+    store = RecordingStore()
+    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
+    socket_path, server = _server(tmp_path, shared, sender, store, policy)
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {"action": "reply_agent", "text": "final answer", "agent_id": "manager"},
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is True
+    assert reply["sent"] is False
+    assert reply["reason"] == "no pending weixin reply"
+    assert sender.calls == []
+    assert store.rows == []
