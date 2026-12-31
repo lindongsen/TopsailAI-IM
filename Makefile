@@ -108,11 +108,11 @@ PAYLOAD_HOOKS := \
 	hooks/weixin_tool_notify.py
 
 PAYLOAD_TOOLS := \
-	plugin_weixin/weixin_tool.py \
+	plugin_weixin/im_tool.py \
 	plugin_weixin/weixin_bridge.py \
 	plugin_weixin/weixin_direct_store.py \
-	plugin_weixin/weixin_chat.py \
-	plugin_weixin/weixin_media_tool.py
+	plugin_weixin/im_chat.py \
+	plugin_weixin/im_media_tool.py
 
 # The im_web channel modules belong to the im_web package, not to the listener
 # package: the channel has one owner, and installing the listener must not

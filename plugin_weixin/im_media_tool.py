@@ -9,9 +9,9 @@ only registered tool was the text reply. This module exposes the media send as
 one action so a session can deliver a local file to the conversation it is
 answering.
 
-It is a separate module from weixin_tool.py on purpose. The plugin loader
-decides enablement per module, so enabling weixin_tool.py would also register
-weixin_tool-send, weixin_tool-recent and weixin_tool-status, which let the agent
+It is a separate module from im_tool.py on purpose. The plugin loader
+decides enablement per module, so enabling im_tool.py would also register
+im-tool-send, im-tool-recent and im-tool-status, which let the agent
 read and answer other people's conversations. This module exposes one action
 and no recipient parameter: it addresses the conversation that is already
 waiting, or the configured operator when the turn was started from another
@@ -98,7 +98,7 @@ TOOLS_INFO = {
     "send_media": {
         "type": "function",
         "function": {
-            "name": "weixin_media_tool-send_media",
+            "name": "im-media_tool-send_media",
             "description": (
                 "Send one local image, video, voice message, or file to the "
                 "waiting WeChat conversation right now, without ending the "

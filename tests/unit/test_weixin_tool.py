@@ -12,7 +12,7 @@ import threading
 
 import pytest
 
-import weixin_tool
+import im_tool
 
 
 class FakeBridge:
@@ -86,31 +86,31 @@ def bridge_factory(socket_dir, monkeypatch):
 
 def test_tools_registry_shape():
     """The module must expose the four documented actions."""
-    assert set(weixin_tool.TOOLS) == {"send", "send_media", "recent", "status"}
-    assert weixin_tool.FLAG_TOOL_ENABLED is False
-    for name in weixin_tool.TOOLS:
-        assert callable(weixin_tool.TOOLS[name])
-        assert weixin_tool.TOOLS[name].__doc__
+    assert set(im_tool.TOOLS) == {"send", "send_media", "recent", "status"}
+    assert im_tool.FLAG_TOOL_ENABLED is False
+    for name in im_tool.TOOLS:
+        assert callable(im_tool.TOOLS[name])
+        assert im_tool.TOOLS[name].__doc__
 
 
 def test_tools_info_matches_registry():
     """Every action must have a schema and a matching function name."""
-    assert set(weixin_tool.TOOLS_INFO) == set(weixin_tool.TOOLS)
-    for action, info in weixin_tool.TOOLS_INFO.items():
-        assert info["function"]["name"] == f"weixin_tool-{action}"
+    assert set(im_tool.TOOLS_INFO) == set(im_tool.TOOLS)
+    for action, info in im_tool.TOOLS_INFO.items():
+        assert info["function"]["name"] == f"im-tool-{action}"
         assert info["function"]["description"]
 
 
 def test_import_has_no_side_effects():
     """Importing the module must not create a socket or connect anywhere."""
-    config = weixin_tool._load_config()
+    config = im_tool._load_config()
     assert not os.path.exists(config.socket_path)
 
 
 def test_send_success(bridge_factory):
     """A successful bridge reply maps to the literal ok."""
     bridge = bridge_factory({"ok": True})
-    result = weixin_tool.send("user@im.wechat", "hello")
+    result = im_tool.send("user@im.wechat", "hello")
     assert result == "ok"
     assert bridge.requests[0]["action"] == "send"
     assert bridge.requests[0]["to"] == "user@im.wechat"
@@ -120,16 +120,16 @@ def test_send_success(bridge_factory):
 def test_send_bridge_error_is_returned(bridge_factory):
     """A bridge-level failure must surface as an error string, not an exception."""
     bridge_factory({"ok": False, "error": "no context token for this user"})
-    result = weixin_tool.send("user@im.wechat", "hello")
+    result = im_tool.send("user@im.wechat", "hello")
     assert result == "error: no context token for this user"
 
 
 def test_send_rejects_empty_arguments(bridge_factory):
     """Empty arguments must fail before any bridge call."""
     bridge = bridge_factory({"ok": True})
-    assert weixin_tool.send("", "hello").startswith("error:")
-    assert weixin_tool.send("user@im.wechat", "").startswith("error:")
-    assert weixin_tool.send(None, "hello").startswith("error:")
+    assert im_tool.send("", "hello").startswith("error:")
+    assert im_tool.send("user@im.wechat", "").startswith("error:")
+    assert im_tool.send(None, "hello").startswith("error:")
     assert bridge.requests == []
 
 
@@ -138,7 +138,7 @@ def test_send_missing_bridge_is_actionable(monkeypatch, socket_dir):
     monkeypatch.setenv(
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
     )
-    result = weixin_tool.send("user@im.wechat", "hello")
+    result = im_tool.send("user@im.wechat", "hello")
     assert result.startswith("error:")
     assert "listener" in result
 
@@ -149,7 +149,7 @@ def test_recent_returns_json(bridge_factory):
         {"user_id": "u1@im.wechat", "text": "hi", "type": "text", "timestamp_ms": 1}
     ]
     bridge = bridge_factory({"ok": True, "messages": messages})
-    result = weixin_tool.recent(5)
+    result = im_tool.recent(5)
     assert json.loads(result) == messages
     assert bridge.requests[0]["action"] == "recent"
     assert bridge.requests[0]["limit"] == 5
@@ -158,16 +158,16 @@ def test_recent_returns_json(bridge_factory):
 def test_recent_validates_limit(bridge_factory):
     """Out-of-range and non-integer limits must be rejected locally."""
     bridge = bridge_factory({"ok": True, "messages": []})
-    assert weixin_tool.recent(0).startswith("error:")
-    assert weixin_tool.recent(51).startswith("error:")
-    assert weixin_tool.recent("abc").startswith("error:")
+    assert im_tool.recent(0).startswith("error:")
+    assert im_tool.recent(51).startswith("error:")
+    assert im_tool.recent("abc").startswith("error:")
     assert bridge.requests == []
 
 
 def test_recent_default_limit(bridge_factory):
     """The default limit must be ten."""
     bridge = bridge_factory({"ok": True, "messages": []})
-    weixin_tool.recent()
+    im_tool.recent()
     assert bridge.requests[0]["limit"] == 10
 
 
@@ -176,7 +176,7 @@ def test_status_reports_fields(bridge_factory):
     bridge_factory(
         {"ok": True, "logged_in": True, "account_id": "bot@example.bot", "last_error": ""}
     )
-    result = json.loads(weixin_tool.status())
+    result = json.loads(im_tool.status())
     assert result["running"] is True
     assert result["logged_in"] is True
     assert result["account_id"] == "bot@example.bot"
@@ -192,7 +192,7 @@ def test_config_defaults(monkeypatch):
     ):
         monkeypatch.delenv(name, raising=False)
 
-    config = weixin_tool._load_config()
+    config = im_tool._load_config()
     assert config.socket_path.endswith("bridge.sock")
     assert config.timeout_s == pytest.approx(15.0)
 
@@ -200,16 +200,16 @@ def test_config_defaults(monkeypatch):
 def test_config_rejects_bad_timeout(monkeypatch):
     """A malformed timeout must fall back instead of crashing."""
     monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "not-a-number")
-    assert weixin_tool._load_config().timeout_s == pytest.approx(15.0)
+    assert im_tool._load_config().timeout_s == pytest.approx(15.0)
 
     monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "-5")
-    assert weixin_tool._load_config().timeout_s == pytest.approx(15.0)
+    assert im_tool._load_config().timeout_s == pytest.approx(15.0)
 
 
 def test_send_media_success(bridge_factory):
     """A media request must carry its recipient, absolute path, and kind."""
     bridge = bridge_factory({"ok": True})
-    result = weixin_tool.send_media(
+    result = im_tool.send_media(
         "user@im.wechat", "/approved/photo.jpg", "image"
     )
     assert result == "ok"
@@ -225,16 +225,16 @@ def test_send_media_success(bridge_factory):
 def test_send_media_rejects_invalid_arguments_before_bridge(bridge_factory):
     """Malformed media calls must not touch the local bridge."""
     bridge = bridge_factory({"ok": True})
-    assert weixin_tool.send_media("", "/approved/a.jpg", "image").startswith(
+    assert im_tool.send_media("", "/approved/a.jpg", "image").startswith(
         "error:"
     )
-    assert weixin_tool.send_media("user@im.wechat", "", "image").startswith(
+    assert im_tool.send_media("user@im.wechat", "", "image").startswith(
         "error:"
     )
-    assert weixin_tool.send_media(
+    assert im_tool.send_media(
         "user@im.wechat", "/approved/a.jpg", "archive"
     ).startswith("error:")
-    assert weixin_tool.send_media(
+    assert im_tool.send_media(
         "user@im.wechat", "/approved/a.wav", "voice", "yes"
     ).startswith("error:")
     assert bridge.requests == []
@@ -244,7 +244,7 @@ def test_send_media_voice_can_disable_file_fallback(bridge_factory):
     """The explicit false value reaches the bridge without coercion."""
     bridge = bridge_factory({"ok": False, "error": "native voice unsupported"})
 
-    result = weixin_tool.send_media(
+    result = im_tool.send_media(
         "user@im.wechat",
         "/approved/message.wav",
         "voice",
@@ -258,7 +258,7 @@ def test_send_media_voice_can_disable_file_fallback(bridge_factory):
 def test_send_media_bridge_failure_is_returned(bridge_factory):
     """A rejected media source must stay a visible tool failure."""
     bridge_factory({"ok": False, "error": "media path is outside approved roots"})
-    result = weixin_tool.send_media(
+    result = im_tool.send_media(
         "user@im.wechat", "/private/photo.jpg", "image"
     )
     assert result == "error: media path is outside approved roots"

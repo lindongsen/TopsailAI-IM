@@ -8,7 +8,7 @@ The tool exists so the agent can deliver an image, video, voice message, or
 file to the conversation it is answering. These tests pin the properties that
 make it safe: it can only address the waiting conversation or the configured
 operator, it never consumes the reply marker, and it is a separate module from
-weixin_tool.py so enabling it cannot expose send, recent, or status.
+im_tool.py so enabling it cannot expose send, recent, or status.
 '''
 
 import json
@@ -18,7 +18,7 @@ import threading
 
 import pytest
 
-import weixin_media_tool
+import im_media_tool
 
 
 class FakeBridge:
@@ -91,16 +91,16 @@ def bridge_factory(socket_dir, monkeypatch):
 
 def test_registry_exposes_only_the_media_action():
     """One action only: the tool must not grow a recipient parameter."""
-    assert set(weixin_media_tool.TOOLS) == {"send_media"}
-    assert callable(weixin_media_tool.TOOLS["send_media"])
-    assert weixin_media_tool.TOOLS["send_media"].__doc__
+    assert set(im_media_tool.TOOLS) == {"send_media"}
+    assert callable(im_media_tool.TOOLS["send_media"])
+    assert im_media_tool.TOOLS["send_media"].__doc__
 
 
 def test_tool_info_matches_registry():
     """The schema must describe the same single action."""
-    assert set(weixin_media_tool.TOOLS_INFO) == set(weixin_media_tool.TOOLS)
-    info = weixin_media_tool.TOOLS_INFO["send_media"]["function"]
-    assert info["name"] == "weixin_media_tool-send_media"
+    assert set(im_media_tool.TOOLS_INFO) == set(im_media_tool.TOOLS)
+    info = im_media_tool.TOOLS_INFO["send_media"]["function"]
+    assert info["name"] == "im-media_tool-send_media"
     assert info["description"]
     assert list(info["parameters"]["properties"]) == ["media_path", "kind"]
     assert info["parameters"]["required"] == ["media_path", "kind"]
@@ -114,19 +114,19 @@ def test_tool_is_enabled_without_an_allowlist():
     That variable is an allowlist, so requiring it would silently disable every
     built-in tool that is not named in it.
     """
-    assert weixin_media_tool.FLAG_TOOL_ENABLED is True
+    assert im_media_tool.FLAG_TOOL_ENABLED is True
 
 
 def test_import_has_no_side_effects():
     """Importing the module must not create a socket or connect anywhere."""
-    config = weixin_media_tool.weixin_bridge.load_config()
+    config = im_media_tool.weixin_bridge.load_config()
     assert not os.path.exists(config.socket_path)
 
 
 def test_send_media_sends_to_the_waiting_conversation(bridge_factory):
     """A successful bridge reply maps to the literal ok."""
     bridge = bridge_factory({"ok": True, "sent": True, "to": "user-a"})
-    result = weixin_media_tool.send_media("/approved/photo.jpg", "image")
+    result = im_media_tool.send_media("/approved/photo.jpg", "image")
     assert result == "ok"
     assert bridge.requests[0]["action"] == "send_media_now"
     assert bridge.requests[0]["media_path"] == "/approved/photo.jpg"
@@ -138,24 +138,24 @@ def test_send_media_sends_to_the_waiting_conversation(bridge_factory):
 def test_send_media_always_enables_file_fallback(bridge_factory):
     """The tool has no fallback switch; the bridge parameter stays the opt-out."""
     bridge = bridge_factory({"ok": True, "sent": True, "to": "user-a"})
-    result = weixin_media_tool.send_media("/approved/clip.mp4", "video")
+    result = im_media_tool.send_media("/approved/clip.mp4", "video")
     assert result == "ok"
     assert bridge.requests[0]["fallback_as_file"] is True
     with pytest.raises(TypeError):
-        weixin_media_tool.send_media("/approved/clip.mp4", "video", False)
+        im_media_tool.send_media("/approved/clip.mp4", "video", False)
 
 
 def test_send_media_reports_when_nothing_is_waiting(bridge_factory):
     """A turn with no waiting conversation is not an error."""
     bridge_factory({"ok": True, "sent": False, "reason": "no pending weixin reply"})
-    result = weixin_media_tool.send_media("/approved/photo.jpg", "image")
+    result = im_media_tool.send_media("/approved/photo.jpg", "image")
     assert result == "not sent: no pending weixin reply"
 
 
 def test_send_media_surfaces_bridge_error(bridge_factory):
     """A bridge-level failure must surface as an error string."""
     bridge_factory({"ok": False, "error": "media send failed: transport down"})
-    assert weixin_media_tool.send_media("/approved/photo.jpg", "image") == (
+    assert im_media_tool.send_media("/approved/photo.jpg", "image") == (
         "error: media send failed: transport down"
     )
 
@@ -163,10 +163,10 @@ def test_send_media_surfaces_bridge_error(bridge_factory):
 def test_send_media_rejects_invalid_arguments_before_bridge(bridge_factory):
     """Invalid arguments must fail before any bridge call."""
     bridge = bridge_factory({"ok": True, "sent": True})
-    assert weixin_media_tool.send_media("", "image").startswith("error:")
-    assert weixin_media_tool.send_media("   ", "image").startswith("error:")
-    assert weixin_media_tool.send_media(None, "image").startswith("error:")
-    assert weixin_media_tool.send_media("/approved/a.jpg", "audio").startswith(
+    assert im_media_tool.send_media("", "image").startswith("error:")
+    assert im_media_tool.send_media("   ", "image").startswith("error:")
+    assert im_media_tool.send_media(None, "image").startswith("error:")
+    assert im_media_tool.send_media("/approved/a.jpg", "audio").startswith(
         "error:"
     )
     assert bridge.requests == []
@@ -177,7 +177,7 @@ def test_send_media_missing_bridge_is_actionable(monkeypatch, socket_dir):
     monkeypatch.setenv(
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
     )
-    result = weixin_media_tool.send_media("/approved/photo.jpg", "image")
+    result = im_media_tool.send_media("/approved/photo.jpg", "image")
     assert result.startswith("error:")
     assert "listener" in result
 
@@ -262,4 +262,4 @@ def test_send_media_reports_ok_when_the_message_was_recorded(bridge_factory):
             "reason": "ApiError: prepare failed",
         }
     )
-    assert weixin_media_tool.send_media("/approved/photo.jpg", "image") == "ok"
+    assert im_media_tool.send_media("/approved/photo.jpg", "image") == "ok"

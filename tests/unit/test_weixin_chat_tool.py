@@ -7,7 +7,7 @@ Purpose: Unit tests for the mid-turn WeChat reply tool.
 The tool exists so the agent can answer the operator while a task keeps running.
 These tests pin the three properties that make it safe: it can only address the
 waiting conversation, it never consumes the reply marker, and it is a separate
-module from weixin_tool.py so enabling it cannot expose send or recent.
+module from im_tool.py so enabling it cannot expose send or recent.
 '''
 
 import json
@@ -17,7 +17,7 @@ import threading
 
 import pytest
 
-import weixin_chat
+import im_chat
 
 
 class FakeBridge:
@@ -90,16 +90,16 @@ def bridge_factory(socket_dir, monkeypatch):
 
 def test_registry_exposes_only_the_reply_action():
     """One action only: the tool must not grow a recipient parameter."""
-    assert set(weixin_chat.TOOLS) == {"reply"}
-    assert callable(weixin_chat.TOOLS["reply"])
-    assert weixin_chat.TOOLS["reply"].__doc__
+    assert set(im_chat.TOOLS) == {"reply"}
+    assert callable(im_chat.TOOLS["reply"])
+    assert im_chat.TOOLS["reply"].__doc__
 
 
 def test_tool_info_matches_registry():
     """The schema must describe the same single action."""
-    assert set(weixin_chat.TOOLS_INFO) == set(weixin_chat.TOOLS)
-    info = weixin_chat.TOOLS_INFO["reply"]["function"]
-    assert info["name"] == "weixin_chat-reply"
+    assert set(im_chat.TOOLS_INFO) == set(im_chat.TOOLS)
+    info = im_chat.TOOLS_INFO["reply"]["function"]
+    assert info["name"] == "im-reply"
     assert info["description"]
     assert list(info["parameters"]["properties"]) == ["text"]
     assert info["parameters"]["required"] == ["text"]
@@ -111,19 +111,19 @@ def test_tool_is_enabled_without_an_allowlist():
     That variable is an allowlist, so requiring it would silently disable every
     built-in tool that is not named in it.
     """
-    assert weixin_chat.FLAG_TOOL_ENABLED is True
+    assert im_chat.FLAG_TOOL_ENABLED is True
 
 
 def test_import_has_no_side_effects():
     """Importing the module must not create a socket or connect anywhere."""
-    config = weixin_chat.weixin_bridge.load_config()
+    config = im_chat.weixin_bridge.load_config()
     assert not os.path.exists(config.socket_path)
 
 
 def test_reply_sends_to_the_waiting_conversation(bridge_factory):
     """A successful bridge reply maps to the literal ok."""
     bridge = bridge_factory({"ok": True, "sent": True, "to": "user-a"})
-    result = weixin_chat.reply("still working on it")
+    result = im_chat.reply("still working on it")
     assert result == "ok"
     assert bridge.requests[0]["action"] == "reply_now"
     assert bridge.requests[0]["text"] == "still working on it"
@@ -144,7 +144,7 @@ def test_reply_returns_ok_when_bridge_accepts_but_wechat_delivery_fails(
             "reason": "RuntimeError: prepare failed",
         }
     )
-    assert weixin_chat.reply("hello") == "ok"
+    assert im_chat.reply("hello") == "ok"
 
 
 def test_reply_surfaces_im_bridge_persistence_failure(bridge_factory):
@@ -157,7 +157,7 @@ def test_reply_surfaces_im_bridge_persistence_failure(bridge_factory):
         }
     )
     assert (
-        weixin_chat.reply("hello")
+        im_chat.reply("hello")
         == "error: reply failed: im_bridge persistence failed"
     )
 
@@ -165,29 +165,29 @@ def test_reply_surfaces_im_bridge_persistence_failure(bridge_factory):
 def test_reply_reports_when_nothing_is_waiting(bridge_factory):
     """A terminal turn has no waiting conversation, which is not an error."""
     bridge_factory({"ok": True, "sent": False, "reason": "no pending weixin reply"})
-    result = weixin_chat.reply("hello")
+    result = im_chat.reply("hello")
     assert result == "not sent: no pending weixin reply"
 
 
 def test_reply_surfaces_bridge_error(bridge_factory):
     """A bridge-level failure must surface as an error string."""
     bridge_factory({"ok": False, "error": "reply failed: transport down"})
-    assert weixin_chat.reply("hello") == "error: reply failed: transport down"
+    assert im_chat.reply("hello") == "error: reply failed: transport down"
 
 
 def test_reply_rejects_empty_text(bridge_factory):
     """Empty text must fail before any bridge call."""
     bridge = bridge_factory({"ok": True, "sent": True})
-    assert weixin_chat.reply("").startswith("error:")
-    assert weixin_chat.reply("   ").startswith("error:")
-    assert weixin_chat.reply(None).startswith("error:")
+    assert im_chat.reply("").startswith("error:")
+    assert im_chat.reply("   ").startswith("error:")
+    assert im_chat.reply(None).startswith("error:")
     assert bridge.requests == []
 
 
 def test_reply_rejects_oversized_text(bridge_factory):
     """An oversized message must be refused locally, not truncated silently."""
     bridge = bridge_factory({"ok": True, "sent": True})
-    result = weixin_chat.reply("x" * (weixin_chat.MAX_TEXT_CHARS + 1))
+    result = im_chat.reply("x" * (im_chat.MAX_TEXT_CHARS + 1))
     assert result.startswith("error:")
     assert "longer than" in result
     assert bridge.requests == []
@@ -199,7 +199,7 @@ def test_reply_missing_bridge_stores_for_im_web(monkeypatch, socket_dir):
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
     )
     monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", socket_dir)
-    result = weixin_chat.reply("hello")
+    result = im_chat.reply("hello")
     assert result == "ok"
     assert os.path.exists(os.path.join(socket_dir, "messages.db"))
 
@@ -210,7 +210,7 @@ def test_reply_missing_bridge_reports_a_store_it_cannot_write(monkeypatch, socke
         "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
     )
     monkeypatch.setenv("TOPSAILAI_WEIXIN_MESSAGE_STORE_URL", "postgresql://host/db")
-    result = weixin_chat.reply("hello")
+    result = im_chat.reply("hello")
     assert result.startswith("error:")
     assert "listener" in result
 

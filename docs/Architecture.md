@@ -405,12 +405,12 @@ shared stdlib store reader and writer used when the listener is not running
 
 | Module | Tool | Action | Evidence |
 |---|---|---|---|
-| `plugin_weixin/weixin_chat.py` | `weixin_chat-reply` | `reply_now` | `plugin_weixin/weixin_chat.py:70` |
-| `plugin_weixin/weixin_media_tool.py` | `weixin_media_tool-send_media` | `send_media_now` | `plugin_weixin/weixin_media_tool.py:68` |
-| `plugin_weixin/weixin_tool.py` | `weixin_tool-send`, `-send_media`, `-recent`, `-status` | `send`, `send_media`, `recent`, `status` | `plugin_weixin/weixin_tool.py:39`, `:76`, `:122`, `:160` |
+| `plugin_weixin/im_chat.py` | `im-reply` | `reply_now` | `plugin_weixin/im_chat.py:70` |
+| `plugin_weixin/im_media_tool.py` | `im-media_tool-send_media` | `send_media_now` | `plugin_weixin/im_media_tool.py:68` |
+| `plugin_weixin/im_tool.py` | `im-tool-send`, `-send_media`, `-recent`, `-status` | `send`, `send_media`, `recent`, `status` | `plugin_weixin/im_tool.py:39`, `:76`, `:122`, `:160` |
 
-`plugin_weixin/weixin_tool.py` is disabled by default
-(`plugin_weixin/weixin_tool.py:312`), because enabling it would also expose the
+`plugin_weixin/im_tool.py` is disabled by default
+(`plugin_weixin/im_tool.py:312`), because enabling it would also expose the
 tools that read and answer other people's conversations.
 
 ### The scheduler entry point

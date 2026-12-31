@@ -46,7 +46,7 @@ def send(to: str, text: str) -> str:
 
     Args:
         to (str): The WeChat user id, for example
-            "user-id@im.wechat". Call weixin_tool-recent to find it.
+            "user-id@im.wechat". Call im-tool-recent to find it.
         text (str): The message text. Text longer than 2000 characters is split
             into several messages by the bridge.
 
@@ -83,7 +83,7 @@ def send_media(
     and file are each attempted once and a failure is final.
 
     Args:
-        to (str): WeChat user id obtained from weixin_tool-recent.
+        to (str): WeChat user id obtained from im-tool-recent.
         media_path (str): Absolute path to the local source file.
         kind (str): One of image, video, voice, or file.
         fallback_as_file (bool): For voice, select MP3 file representation.
@@ -123,7 +123,7 @@ def recent(limit: int = 10) -> str:
     """List recent inbound WeChat messages known to the local weixin bridge.
 
     Use this to see who has messaged the bot and what they said, and to obtain
-    the user id needed by weixin_tool-send.
+    the user id needed by im-tool-send.
 
     Args:
         limit (int): How many recent messages to return, from 1 to 50.
@@ -202,7 +202,7 @@ TOOLS_INFO = {
     "send": {
         "type": "function",
         "function": {
-            "name": "weixin_tool-send",
+            "name": "im-tool-send",
             "description": (
                 "Send a text message to a WeChat user through the local weixin "
                 "bridge. Only users who have messaged the bot recently can be "
@@ -217,7 +217,7 @@ TOOLS_INFO = {
                         "description": (
                             "WeChat user id, for example "
                             "user-id@im.wechat. Obtain it from "
-                            "weixin_tool-recent."
+                            "im-tool-recent."
                         ),
                     },
                     "text": {
@@ -232,7 +232,7 @@ TOOLS_INFO = {
     "send_media": {
         "type": "function",
         "function": {
-            "name": "weixin_tool-send_media",
+            "name": "im-tool-send_media",
             "description": (
                 "Send one local image, video, or file through the WeChat "
                 "bridge. Voice becomes an MP3 file; image, video, and file "
@@ -244,7 +244,7 @@ TOOLS_INFO = {
                 "properties": {
                     "to": {
                         "type": "string",
-                        "description": "WeChat user id from weixin_tool-recent.",
+                        "description": "WeChat user id from im-tool-recent.",
                     },
                     "media_path": {
                         "type": "string",
@@ -272,7 +272,7 @@ TOOLS_INFO = {
     "recent": {
         "type": "function",
         "function": {
-            "name": "weixin_tool-recent",
+            "name": "im-tool-recent",
             "description": (
                 "List recent inbound WeChat messages known to the local weixin "
                 "bridge, including the user id needed to reply."
@@ -295,7 +295,7 @@ TOOLS_INFO = {
     "status": {
         "type": "function",
         "function": {
-            "name": "weixin_tool-status",
+            "name": "im-tool-status",
             "description": (
                 "Report whether the local weixin bridge is running and logged "
                 "in, and the last error it recorded."

@@ -9,9 +9,9 @@ the operator asks something while a task is still running, the agent needs to
 answer immediately and then keep working. This tool provides exactly that: it
 sends one message into the conversation that is waiting, and the turn continues.
 
-It is a separate module from weixin_tool.py on purpose. The plugin loader decides
-enablement per module, so enabling weixin_tool.py would also register weixin_tool-send and
-weixin_tool-recent, which let the agent read and answer other people's conversations.
+It is a separate module from im_tool.py on purpose. The plugin loader decides
+enablement per module, so enabling im_tool.py would also register im-tool-send and
+im-tool-recent, which let the agent read and answer other people's conversations.
 This module exposes one action and no recipient parameter: it addresses the
 conversation that is already waiting, or the configured operator when the turn
 was started from another channel, so it cannot contact anyone else.
@@ -95,7 +95,7 @@ TOOLS_INFO = {
     "reply": {
         "type": "function",
         "function": {
-            "name": "weixin_chat-reply",
+            "name": "im-reply",
             "description": (
                 "Send a message to the waiting WeChat conversation right now, "
                 "without ending the current turn. Use it when the operator asks "

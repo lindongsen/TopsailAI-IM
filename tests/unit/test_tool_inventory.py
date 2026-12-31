@@ -4,7 +4,7 @@ Email: lin_dongsen@126.com
 Created: 2026-12-09
 Purpose: Test guard that prevents tool-loading configuration omissions.
 
-Background: on 2026-12-09 the weixin_chat-reply tool was missing from a
+Background: on 2026-12-09 the im-reply tool was missing from a
 Manager session even though its code existed in this repository's
 plugin_weixin/ directory with FLAG_TOOL_ENABLED=True. The root cause was a
 configuration omission: TOPSAILAI_PLUGIN_TOOLS in the team env file did not
@@ -58,18 +58,18 @@ _ENV_SKIP_REASON = "TOOL_GUARD_ENV_PATH is not set; team env file is host config
 
 # Tool modules that must exist in the weixin tools directory.
 REQUIRED_WEIXIN_TOOL_MODULES = [
-    "weixin_chat.py",
-    "weixin_media_tool.py",
-    "weixin_tool.py",
+    "im_chat.py",
+    "im_media_tool.py",
+    "im_tool.py",
 ]
 
 # Tool names that must be discoverable from the weixin tools directory.
 REQUIRED_WEIXIN_TOOL_NAMES = [
-    "weixin_chat-reply",
-    "weixin_media_tool-send_media",
-    "weixin_tool-send",
-    "weixin_tool-recent",
-    "weixin_tool-status",
+    "im-reply",
+    "im-media_tool-send_media",
+    "im-tool-send",
+    "im-tool-recent",
+    "im-tool-status",
 ]
 
 
@@ -233,7 +233,7 @@ class TestWeixinToolsDirectoryGuard:
         assert wanted in resolved, (
             f"TOPSAILAI_PLUGIN_TOOLS does not include {WEIXIN_TOOLS_DIR}. "
             f"Current value: {dirs}. This is the exact omission that made "
-            f"weixin_chat-reply disappear from the Manager session."
+            f"im-reply disappear from the Manager session."
         )
 
     @pytest.mark.skipif(
@@ -321,13 +321,13 @@ class TestEnabledToolsWhitelist:
                                 f"tool '{name}' is not in "
                                 f"TOPSAILAI_ENABLED_TOOLS"
                             )
-        # weixin_tool.py has FLAG_TOOL_ENABLED=False; its tools are intentionally
+        # im_tool.py has FLAG_TOOL_ENABLED=False; its tools are intentionally
         # not whitelisted (the operator chose not to enable them). This test
         # documents the current state rather than failing on it.
         if problems:
             pytest.skip(
                 "FLAG_TOOL_ENABLED=False tools not in whitelist (intentional "
-                "for weixin_tool.py): " + "; ".join(problems)
+                "for im_tool.py): " + "; ".join(problems)
             )
 
 

@@ -5,8 +5,8 @@ Created: 2026-12-01
 Purpose: General-purpose command line sender for the local weixin bridge.
 
 Why this exists: the project could already send a WeChat message, but only from
-inside an agent turn. `plugin_weixin/weixin_tool.py` exposes `send` as a plugin
-tool, so it is reachable only by the model; `plugin_weixin/weixin_chat.py` can
+inside an agent turn. `plugin_weixin/im_tool.py` exposes `send` as a plugin
+tool, so it is reachable only by the model; `plugin_weixin/im_chat.py` can
 address only the waiting conversation; the two hook scripts fire on agent
 events; and `workspace/cli/cluster_state_notifier.py` hard-wires its send path to
 a `running -> waiting_input` transition. An operator with a shell had no way to
