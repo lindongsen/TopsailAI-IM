@@ -186,7 +186,7 @@ IM_WEB_PAYLOAD := $(PAYLOAD_IM_WEB) \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build test package deb package-im-web deb-im-web verify-package verify-im-web-package deploy deploy-im-web clean release sync-check
+.PHONY: help build test package deb package-im-web deb-im-web verify-package verify-im-web-package deploy deploy-im-web image clean release sync-check
 
 help:
 	@echo "Targets:"
@@ -202,6 +202,7 @@ help:
 	@echo "  deploy-im-web       copy the im_web channel .deb to DEPLOY_HOST and install it"
 	@echo "  release             release build: $(PACKAGE) and $(IM_WEB_PACKAGE) $(BASE_VERSION)-$(REVISION)_$(ARCH).deb, annotated tag v$(BASE_VERSION), pushed and verified"
 	@echo "  sync-check          warn when pyproject.toml version diverges from VERSION"
+	@echo "  image               build the weixin bridge image (listener + im_web) on the core image"
 	@echo "  clean               remove dist, staging and verify trees"
 
 # Validate that the code parses and the pinned dependencies resolve. Bytecode
@@ -419,6 +420,54 @@ deploy-im-web: verify-im-web-package
 	@echo "[deploy-im-web] installing on $(DEPLOY_HOST)"
 	@ssh "$(DEPLOY_HOST)" "dpkg -i /tmp/$(notdir $(IM_WEB_DEB_FILE))"
 	@echo "[deploy-im-web] installed; the unit is enabled and started by postinst"
+
+# Build the weixin bridge image: the listener and the im_web channel in one
+# image layered on the core image.
+#
+# The listener launches the agent through the public `topsailai` CLI, so the
+# CLI and the agent runtime must be in the same container; that is why the base
+# is the core image and why BASE_IMAGE has no default. A silent default would
+# build on whatever tag happened to be around.
+#
+# The build context is staged from the same allowlists the deb targets use, so
+# the image carries exactly the files the package carries and never a copy of
+# the working tree. The Python dependencies come from uv.lock through
+# `uv export`, so the image and the deb install the same pinned versions.
+#
+# ffmpeg is deliberately not installed: the listener falls back to sending the
+# original file when ffmpeg is absent.
+BASE_IMAGE ?=
+IMAGE_TAG ?= $(PACKAGE):$(PKG_VERSION)
+DOCKER_CONTEXT := $(TMP_DIR)/docker-context
+
+image:
+	@if [ -z "$(BASE_IMAGE)" ]; then \
+		echo "[image] ERROR: BASE_IMAGE is not set" >&2; \
+		echo "[image] usage: make image BASE_IMAGE=topsailai:<tag>" >&2; \
+		exit 1; \
+	fi
+	@echo "[image] staging the build context under $(DOCKER_CONTEXT)"
+	@rm -rf "$(DOCKER_CONTEXT)"
+	@mkdir -p "$(DOCKER_CONTEXT)/listener-root" "$(DOCKER_CONTEXT)/im-web-root"
+	@for file in $(PAYLOAD); do \
+		install -D -m 0644 "$$file" "$(DOCKER_CONTEXT)/listener-root/$$file"; \
+	done
+	@for file in $(PAYLOAD_SCRIPTS) $(PAYLOAD_HOOKS); do \
+		chmod 0755 "$(DOCKER_CONTEXT)/listener-root/$$file"; \
+	done
+	@for file in $(IM_WEB_PAYLOAD); do \
+		install -D -m 0644 "$$file" "$(DOCKER_CONTEXT)/im-web-root/$$file"; \
+	done
+	@uv export --frozen --no-dev --no-hashes --no-emit-project \
+		> "$(DOCKER_CONTEXT)/requirements.txt"
+	@install -m 0755 docker/entrypoint-listener.sh "$(DOCKER_CONTEXT)/entrypoint-listener.sh"
+	@install -m 0755 docker/entrypoint-im-web.sh "$(DOCKER_CONTEXT)/entrypoint-im-web.sh"
+	@echo "[image] building $(IMAGE_TAG) on $(BASE_IMAGE)"
+	@docker build --network=host -f docker/Dockerfile \
+		--build-arg BASE_IMAGE=$(BASE_IMAGE) \
+		--label org.opencontainers.image.version=$(PKG_VERSION) \
+		-t $(IMAGE_TAG) "$(DOCKER_CONTEXT)"
+	@echo "[image] done: $(IMAGE_TAG)"
 
 clean:
 	@echo "[clean] removing $(DIST_DIR), $(STAGE_DIR), $(IM_WEB_STAGE_DIR), $(TMP_DIR)/verify and $(TMP_DIR)/verify-im-web"
