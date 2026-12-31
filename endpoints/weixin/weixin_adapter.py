@@ -136,6 +136,9 @@ class InboundMessage:
     # transport, which the listener attributes to `user_wechat`; a synthetic
     # message names its own source so the record can tell them apart.
     source: str = ""
+    # The business side's own label on the message. The listener carries it
+    # verbatim onto the record and never interprets it.
+    marker: str = ""
 
 
 @dataclass

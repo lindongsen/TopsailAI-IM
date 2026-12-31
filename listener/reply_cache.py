@@ -566,6 +566,7 @@ async def deliver_or_cache(
     source: str = "agent",
     reachable=None,
     row_id: int | None = None,
+    marker: str = "",
 ) -> None:
     """Send one reply once and report any failure without scheduling a retry.
 
@@ -596,6 +597,9 @@ async def deliver_or_cache(
         row_id (int | None): Id of a row already persisted by im_bridge. It is
             forwarded only to this direct send; a later cache retry has no row
             ownership and records a new attempt.
+        marker (str): The business side's own label on the message. It is
+            forwarded to the send only when non-empty, and it never changes
+            whether, when, or how the text is delivered.
 
     Raises:
         Exception: The send failure, unchanged, so the caller still reports it.
@@ -603,11 +607,15 @@ async def deliver_or_cache(
     cache = state.reply_cache(direction)
     if not cache.claim(user_id, text):
         return
+    # Optional keywords are forwarded only when the caller supplied them, so a
+    # transport that takes the plain three-argument signature keeps working.
+    extra: dict = {"source": source}
+    if row_id is not None:
+        extra["row_id"] = row_id
+    if marker:
+        extra["marker"] = marker
     try:
-        if row_id is None:
-            await send(user_id, text, source=source)
-        else:
-            await send(user_id, text, source=source, row_id=row_id)
+        await send(user_id, text, **extra)
     finally:
         cache.release(user_id, text)
     state.note_reply_delivered(user_id, text, direction)

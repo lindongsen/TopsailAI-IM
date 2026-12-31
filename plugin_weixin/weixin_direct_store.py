@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS bridge_messages (
     delivery VARCHAR(16) NOT NULL,
     created_at_ms BIGINT NOT NULL,
     session_id VARCHAR(128) NOT NULL DEFAULT '',
+    marker VARCHAR(128) NOT NULL DEFAULT '',
     PRIMARY KEY (id)
 )
 """
@@ -69,6 +70,7 @@ CREATE TABLE IF NOT EXISTS bridge_messages (
 # Each entry is added only when the column is absent.
 ADDED_COLUMNS = (
     ("session_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    ("marker", "VARCHAR(128) NOT NULL DEFAULT ''"),
 )
 
 
@@ -187,6 +189,7 @@ def record_im_web_message(
     now_ms: int | None = None,
     retention_days: int = DEFAULT_RETENTION_DAYS,
     session_id: str = "",
+    marker: str = "",
 ) -> int | None:
     """Persist one agent answer as an im_web-only record.
 
@@ -204,6 +207,8 @@ def record_im_web_message(
         retention_days (int): Days a row is kept before it is pruned.
         session_id (str): The agent session the answer belongs to, empty in
             single-session mode.
+        marker (str): The business side's own label on the message, carried
+            verbatim and never interpreted; empty means no marker.
 
     Returns:
         int | None: The new row id, or None when the row was not written.
@@ -222,8 +227,8 @@ def record_im_web_message(
             cursor = connection.execute(
                 "INSERT INTO bridge_messages "
                 "(source, destination, user_id, text, kind, timestamp_ms, "
-                "direction, delivery, created_at_ms, session_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "direction, delivery, created_at_ms, session_id, marker) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     SOURCE_AGENT,
                     SOURCE_IM_WEB,
@@ -235,6 +240,7 @@ def record_im_web_message(
                     DELIVERY_SENT,
                     moment,
                     session_id or "",
+                    marker or "",
                 ),
             )
             row_id = int(cursor.lastrowid)
@@ -279,9 +285,11 @@ def read_recent(store_url: str, limit: int = 50, session_id: str = "") -> list[d
             for row in connection.execute("PRAGMA table_info(bridge_messages)").fetchall()
         }
         session_column = "session_id" if "session_id" in columns else "'' AS session_id"
+        marker_column = "marker" if "marker" in columns else "'' AS marker"
         statement = (
             "SELECT id, user_id, text, kind, timestamp_ms, source, destination, "
-            f"direction, delivery, {session_column}, created_at_ms FROM bridge_messages "
+            f"direction, delivery, {session_column}, created_at_ms, {marker_column} "
+            "FROM bridge_messages "
         )
         parameters: tuple = ()
         if session_id:
@@ -292,8 +300,9 @@ def read_recent(store_url: str, limit: int = 50, session_id: str = "") -> list[d
         rows = connection.execute(statement, parameters).fetchall()
     finally:
         connection.close()
-    messages = [
-        {
+    messages = []
+    for row in rows:
+        entry = {
             "id": row[0],
             "user_id": row[1],
             "text": row[2],
@@ -305,7 +314,10 @@ def read_recent(store_url: str, limit: int = 50, session_id: str = "") -> list[d
             "delivery": row[8],
             "session_id": row[9],
         }
-        for row in rows
-    ]
+        # The marker is reported only when the row carries one, so a reader that
+        # never sets it sees exactly the shape it saw before.
+        if row[11]:
+            entry["marker"] = row[11]
+        messages.append(entry)
     messages.reverse()
     return messages

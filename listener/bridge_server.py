@@ -39,6 +39,10 @@ from im_bridge import (
 
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_TEXT_CHARS = 8000
+# The marker is the business side's own label on a message. The bridge carries
+# it verbatim and never interprets it, so the only limit is a length that keeps
+# the stored column bounded.
+MAX_MARKER_CHARS = 128
 MAX_MEDIA_BYTES = 20 * 1024 * 1024
 MAX_VIDEO_BYTES = 64 * 1024 * 1024
 MEDIA_KINDS = frozenset({"image", "video", "voice", "file"})
@@ -105,13 +109,21 @@ SendMedia = Callable[
 # supplies this callback; the bridge never reimplements those gates. The
 # optional keyword-only `source` names the endpoint that produced the message;
 # the bridge passes it only when the request named one, so a three-argument
-# callback keeps working.
+# callback keeps working. The optional keyword-only `marker` is the business
+# side's own label on the message and is passed on the same rule: only when the
+# request named one.
 
 class InjectInbound(Protocol):
     """The listener's synthetic inbound intake."""
 
     async def __call__(
-        self, user_id: str, text: str, kind: str, *, source: str = ...
+        self,
+        user_id: str,
+        text: str,
+        kind: str,
+        *,
+        source: str = ...,
+        marker: str = ...,
     ) -> dict | None:
         """Feed one synthetic message through the listener's intake.
 
@@ -362,6 +374,40 @@ class BridgeServer:
             }
         return session_id.strip(), None
 
+    def _request_marker(
+        self, request: dict[str, Any]
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Read the optional marker the business side attaches to a message.
+
+        The marker is opaque to the bridge: its meaning belongs to the caller,
+        so the value is carried verbatim and never trimmed, case-folded, or
+        checked against a vocabulary. Only the type and the length are
+        validated, because the value is stored in a bounded column. An absent
+        or empty value means "no marker", which is what every existing caller
+        already sends.
+
+        Args:
+            request (dict[str, Any]): The decoded request.
+
+        Returns:
+            tuple: The marker (empty when absent) and a refusal reply, or None
+                when the value is usable.
+        """
+        marker = request.get("marker", "")
+        if marker is None:
+            return "", None
+        if not isinstance(marker, str):
+            return "", {
+                "ok": False,
+                "error": "parameter 'marker' must be a string",
+            }
+        if len(marker) > MAX_MARKER_CHARS:
+            return "", {
+                "ok": False,
+                "error": f"marker is longer than {MAX_MARKER_CHARS} characters",
+            }
+        return marker, None
+
     async def _action_send(self, request: dict[str, Any]) -> dict[str, Any]:
         """Send text to one explicit recipient.
 
@@ -373,6 +419,9 @@ class BridgeServer:
         """
         user_id = request.get("to")
         text = request.get("text")
+        marker, refusal = self._request_marker(request)
+        if refusal:
+            return refusal
 
         if not isinstance(user_id, str) or not user_id.strip():
             return {"ok": False, "error": "parameter 'to' must be a non-empty string"}
@@ -390,7 +439,7 @@ class BridgeServer:
             return {"ok": False, "error": refusal}
 
         try:
-            await self._channel.deliver(self._send_text, user_id, text)
+            await self._channel.deliver(self._send_text, user_id, text, marker=marker)
         except Exception as error:
             self._state.set_error(f"send failed: {type(error).__name__}: {error}")
             return {"ok": False, "error": f"send failed: {error}"}
@@ -519,6 +568,9 @@ class BridgeServer:
         user_id = request.get("to")
         if not isinstance(user_id, str) or not user_id.strip():
             return {"ok": False, "error": "parameter 'to' must be a non-empty string"}
+        marker, refusal = self._request_marker(request)
+        if refusal:
+            return refusal
         parsed, refusal = self._parse_media_request(request)
         if refusal is not None:
             return refusal
@@ -531,8 +583,9 @@ class BridgeServer:
             return {"ok": False, "error": "media sending is not configured"}
         try:
             path = self._validate_media_path(media_path, kind)
+            extra = {"marker": marker} if marker else {}
             result = await self._send_media(
-                user_id, str(path), kind, fallback_as_file
+                user_id, str(path), kind, fallback_as_file, **extra
             )
         except ValueError as error:
             return {"ok": False, "error": str(error)}
@@ -563,6 +616,9 @@ class BridgeServer:
         session_id, refusal = self._request_session(request)
         if refusal is not None:
             return refusal
+        marker, refusal = self._request_marker(request)
+        if refusal:
+            return refusal
         parsed, refusal = self._parse_media_request(request)
         if refusal is not None:
             return refusal
@@ -586,8 +642,9 @@ class BridgeServer:
             return {"ok": False, "error": "media sending is not configured"}
         try:
             path = self._validate_media_path(media_path, kind)
+            extra = {"marker": marker} if marker else {}
             result = await self._send_media(
-                user_id, str(path), kind, fallback_as_file
+                user_id, str(path), kind, fallback_as_file, **extra
             )
         except ValueError as error:
             return {"ok": False, "error": str(error)}
@@ -628,6 +685,9 @@ class BridgeServer:
         session_id, refusal = self._request_session(request)
         if refusal is not None:
             return refusal
+        marker, refusal = self._request_marker(request)
+        if refusal:
+            return refusal
 
         user_id = self._channel.pending_target(consume=True, session_id=session_id)
         if not user_id:
@@ -642,7 +702,7 @@ class BridgeServer:
             return {"ok": True, "sent": False, "reason": refusal}
 
         try:
-            await self._channel.deliver(self._send_text, user_id, text)
+            await self._channel.deliver(self._send_text, user_id, text, marker=marker)
         except Exception as error:
             self._state.set_error(f"reply failed: {type(error).__name__}: {error}")
             return {"ok": False, "error": f"reply failed: {error}", "to": user_id}
@@ -698,6 +758,9 @@ class BridgeServer:
         session_id, refusal = self._request_session(request)
         if refusal is not None:
             return refusal
+        marker, refusal = self._request_marker(request)
+        if refusal:
+            return refusal
 
         user_id = self._channel.pending_target(
             allow_fallback=True, session_id=session_id
@@ -723,7 +786,7 @@ class BridgeServer:
 
         if not self._channel.available():
             return self._record_im_web_only(
-                text, user_id, agent_id, digest, session_id
+                text, user_id, agent_id, digest, session_id, marker
             )
 
         # Record the digest before the send so a failed attempt is final for
@@ -731,7 +794,7 @@ class BridgeServer:
         # duplicate rather than a retry.
         self._remember_agent_digest(agent_id, digest)
         try:
-            await self._channel.deliver(self._send_text, user_id, text)
+            await self._channel.deliver(self._send_text, user_id, text, marker=marker)
         except Exception as error:
             # The marker was never consumed, so a failed send needs no restore;
             # the failure is final and is reported to the caller.
@@ -747,6 +810,7 @@ class BridgeServer:
         agent_id: str,
         digest: str,
         session_id: str = "",
+        marker: str = "",
     ) -> dict[str, Any]:
         """Persist one agent answer for im_web only when WeChat is unavailable.
 
@@ -761,6 +825,7 @@ class BridgeServer:
             digest (str): Digest of the answer, recorded on success.
             session_id (str): The session that produced the answer, so the
                 im_web session filter can select it.
+            marker (str): The business side's own label, stored verbatim.
 
         Returns:
             dict[str, Any]: Acceptance and the im_web destination, or an error
@@ -775,6 +840,7 @@ class BridgeServer:
             direction=DIRECTION_OUT,
             delivery=DELIVERY_SENT,
             session_id=session_id,
+            marker=marker,
         )
         row_id = (
             self._message_bus.record(message, delivery=DELIVERY_SENT)
@@ -859,6 +925,9 @@ class BridgeServer:
         session_id, refusal = self._request_session(request)
         if refusal is not None:
             return refusal
+        marker, refusal = self._request_marker(request)
+        if refusal:
+            return refusal
         user_id = self._channel.pending_target(
             allow_fallback=True, session_id=session_id
         )
@@ -883,6 +952,7 @@ class BridgeServer:
             direction=DIRECTION_OUT,
             delivery=DELIVERY_PENDING,
             session_id=session_id,
+            marker=marker,
         )
         if not self._channel.available():
             message.destination = SOURCE_IM_WEB
@@ -975,6 +1045,9 @@ class BridgeServer:
         session_id, refusal = self._request_session(request)
         if refusal is not None:
             return refusal
+        marker, refusal = self._request_marker(request)
+        if refusal:
+            return refusal
         user_id = self._channel.pending_target(
             allow_fallback=allow_operator_fallback, session_id=session_id
         )
@@ -997,7 +1070,9 @@ class BridgeServer:
 
         delivered_text = self._channel.decorate_reply(text) if decorate else text
         try:
-            await self._channel.deliver(self._send_text, user_id, delivered_text)
+            await self._channel.deliver(
+                self._send_text, user_id, delivered_text, marker=marker
+            )
         except Exception as error:
             self._state.set_error(f"{label} failed: {type(error).__name__}: {error}")
             return {"ok": False, "error": f"{label} failed: {error}", "to": user_id}
@@ -1040,6 +1115,9 @@ class BridgeServer:
         text = request.get("text")
         kind = request.get("kind") or "text"
         source = request.get("source")
+        marker, refusal = self._request_marker(request)
+        if refusal:
+            return refusal
 
         if not isinstance(user_id, str) or not user_id.strip():
             return {"ok": False, "error": "parameter 'user_id' must be a non-empty string"}
@@ -1063,13 +1141,13 @@ class BridgeServer:
         user_id = user_id.strip()
         kind = kind.strip()
 
+        extra: dict[str, str] = {}
+        if named_source:
+            extra["source"] = named_source
+        if marker:
+            extra["marker"] = marker
         try:
-            if named_source:
-                outcome = await self._inject_inbound(
-                    user_id, text, kind, source=named_source
-                )
-            else:
-                outcome = await self._inject_inbound(user_id, text, kind)
+            outcome = await self._inject_inbound(user_id, text, kind, **extra)
         except Exception as error:
             self._state.set_error(
                 f"inbound injection failed: {type(error).__name__}: {error}"
@@ -1136,6 +1214,18 @@ class BridgeServer:
             return {
                 "ok": False,
                 "error": f"text is longer than {MAX_TEXT_CHARS} characters",
+            }
+
+        # A btw injection writes no message record, so a marker would be
+        # silently dropped. Refuse it instead of accepting a value the caller
+        # would never read back.
+        marker, refusal = self._request_marker(request)
+        if refusal:
+            return refusal
+        if marker:
+            return {
+                "ok": False,
+                "error": "parameter 'marker' is not supported by inject_btw",
             }
 
         session_id = request.get("session_id")

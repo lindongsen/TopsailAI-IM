@@ -205,7 +205,7 @@ class Listener:
         self._bridge_bus.register(AgentEndpoint(self._enqueue_agent_message))
         self._bridge_bus.register(
             UserWechatEndpoint(
-                lambda user_id, text, source=SOURCE_AGENT, row_id=None: (
+                lambda user_id, text, source=SOURCE_AGENT, row_id=None, marker="": (
                     deliver_or_cache(
                         self._state,
                         self._send_bridge_text,
@@ -214,6 +214,7 @@ class Listener:
                         DIRECTION_WECHAT,
                         source,
                         row_id=row_id,
+                        marker=marker,
                     )
                 )
             )
@@ -949,7 +950,7 @@ class Listener:
         await self._sleep(RETRY_MAX_S)
 
     async def _inject_inbound(
-        self, user_id: str, text: str, kind: str, source: str = ""
+        self, user_id: str, text: str, kind: str, source: str = "", marker: str = ""
     ) -> dict:
         """Feed one synthetic message through the normal inbound intake.
 
@@ -971,6 +972,8 @@ class Listener:
             source (str): The endpoint that produced the message. Empty means
                 the caller named none, so the record is attributed to the
                 delivering endpoint (`hook`).
+            marker (str): The business side's own label, carried verbatim onto
+                the record and never interpreted here.
 
         Returns:
             dict: The intake outcome: `accepted`, plus the `reason` and `detail`
@@ -983,6 +986,7 @@ class Listener:
             timestamp_ms=_now_ms(),
             context_token="",
             source=source or SOURCE_HOOK,
+            marker=marker,
         )
         self._log.write(f"injecting synthetic inbound message from {user_id}")
         return await self._handle_inbound(message)
@@ -1212,6 +1216,7 @@ class Listener:
                 timestamp_ms=message.timestamp_ms,
                 source=message.source or SOURCE_USER_WECHAT,
                 session_id=session_id,
+                marker=message.marker,
             )
         )
 
@@ -1229,6 +1234,7 @@ class Listener:
                 destination=DESTINATION_AGENT,
                 direction=DIRECTION_IN,
                 session_id=session_id,
+                marker=message.marker,
             )
         )
         # The bus persists the message before delivery, so the record kept for
@@ -1467,7 +1473,7 @@ class Listener:
         return not allowed or user_id in allowed
 
     async def _send_text(
-        self, user_id: str, text: str, source: str = SOURCE_AGENT
+        self, user_id: str, text: str, source: str = SOURCE_AGENT, marker: str = ""
     ) -> None:
         """Send text to one conversation using its cached context token.
 
@@ -1485,6 +1491,8 @@ class Listener:
             source (str): The provenance of the message. An agent answer keeps
                 the default; a progress line or a command reply names its own
                 source so the record says what produced it.
+            marker (str): The business side's own label on the message, carried
+                verbatim onto the record and never interpreted here.
 
         Raises:
             RuntimeError: When the connect marker closed the WeChat connection,
@@ -1506,6 +1514,7 @@ class Listener:
                 destination=SOURCE_USER_WECHAT,
                 delivery=DELIVERY_PENDING,
                 session_id=self._known_session(user_id),
+                marker=marker,
             )
         )
         try:
@@ -1514,7 +1523,7 @@ class Listener:
             if not is_ambiguous_delivery(error):
                 self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
                 record.id = self._record_outbound(
-                    user_id, text, "text", DELIVERY_FAILED, source
+                    user_id, text, "text", DELIVERY_FAILED, source, marker
                 ) or 0
                 raise
             # The platform may already have queued this message, so the outcome
@@ -1526,7 +1535,7 @@ class Listener:
             )
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
         record.id = self._record_outbound(
-            user_id, text, "text", source=source
+            user_id, text, "text", source=source, marker=marker
         ) or 0
 
     async def _send_system_text(self, user_id: str, text: str) -> None:
@@ -1549,6 +1558,7 @@ class Listener:
         source: str = SOURCE_AGENT,
         *,
         row_id: int | None = None,
+        marker: str = "",
     ) -> None:
         """Send text already persisted by the bridge without writing it twice.
 
@@ -1558,6 +1568,9 @@ class Listener:
             source (str): The provenance of the message, so a bridge-delivered
                 reply keeps the source it was dispatched with.
             row_id (int | None): The bridge row written before this delivery.
+            marker (str): The business side's own label, carried onto the
+                in-memory record so the page can show it. The durable row was
+                already written by the bridge with the same marker.
 
         Raises:
             RuntimeError: When WeChat delivery is unavailable.
@@ -1579,6 +1592,7 @@ class Listener:
                 delivery=DELIVERY_PENDING,
                 session_id=self._known_session(user_id),
                 id=row_id or 0,
+                marker=marker,
             )
         )
         try:
@@ -1610,6 +1624,7 @@ class Listener:
         media_path: str,
         kind: str,
         fallback_as_file: bool,
+        marker: str = "",
     ) -> MediaSendResult:
         """Send one validated local media file with the cached context token.
 
@@ -1653,10 +1668,11 @@ class Listener:
                 destination=SOURCE_USER_WECHAT,
                 delivery=DELIVERY_PENDING,
                 session_id=self._known_session(user_id),
+                marker=marker,
             )
         )
         row_id = self._record_outbound(
-            user_id, f"[{kind} message]", kind, DELIVERY_PENDING
+            user_id, f"[{kind} message]", kind, DELIVERY_PENDING, marker=marker
         )
         record.id = row_id or 0
         try:
@@ -1762,6 +1778,7 @@ class Listener:
                 destination=DESTINATION_AGENT,
                 direction=DIRECTION_IN,
                 delivery=DELIVERY_SENT,
+                marker=message.marker,
             )
         )
 
@@ -1772,6 +1789,7 @@ class Listener:
         kind: str,
         delivery: str = DELIVERY_SENT,
         source: str = SOURCE_AGENT,
+        marker: str = "",
     ) -> int | None:
         """Persist one outbound message the listener sent to WeChat.
 
@@ -1786,6 +1804,7 @@ class Listener:
             delivery (str): The delivery outcome of the WeChat leg.
             source (str): The provenance of the message, so a progress line or
                 a command reply is not recorded as an agent answer.
+            marker (str): The business side's own label, stored verbatim.
 
         Returns:
             int | None: The persisted row id, or None when no store is available.
@@ -1805,6 +1824,7 @@ class Listener:
                 destination=SOURCE_USER_WECHAT,
                 direction=DIRECTION_OUT,
                 delivery=delivery,
+                marker=marker,
             )
         )
 
@@ -1834,6 +1854,7 @@ class Listener:
                 destination=row.destination,
                 delivery=row.delivery,
                 session_id=getattr(row, "session_id", "") or "",
+                marker=getattr(row, "marker", "") or "",
             )
             for row in reversed(rows)
             if row.source == SOURCE_AGENT and row.destination == SOURCE_IM_WEB

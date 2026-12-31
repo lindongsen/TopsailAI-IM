@@ -249,3 +249,25 @@ def test_send_system_text_records_the_system_source(tmp_path):
     meta = listener._state.recent(50, include_outbound=True, include_meta=True)
     assert meta[0]["source"] == "system"
     assert meta[0]["text"] == "working"
+
+
+def test_send_text_records_the_marker_on_the_outbound_message(tmp_path):
+    """The business side's marker must survive into the outbound record."""
+    adapter = AdapterRecorder()
+    listener = _listener(adapter, str(tmp_path / "connect.enabled"))
+
+    asyncio.run(listener._send_text("user-a", "hello", marker="billing/Invoice-42"))
+
+    meta = listener._state.recent(50, include_outbound=True, include_meta=True)
+    assert meta[0]["marker"] == "billing/Invoice-42"
+
+
+def test_send_text_without_a_marker_keeps_the_record_shape(tmp_path):
+    """An absent marker must not add a key to the outbound record."""
+    adapter = AdapterRecorder()
+    listener = _listener(adapter, str(tmp_path / "connect.enabled"))
+
+    asyncio.run(listener._send_text("user-a", "hello"))
+
+    meta = listener._state.recent(50, include_outbound=True, include_meta=True)
+    assert "marker" not in meta[0]

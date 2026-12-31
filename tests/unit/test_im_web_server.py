@@ -1247,6 +1247,43 @@ def test_messages_endpoint_shows_the_session_label_when_the_bridge_reports_it(ch
     assert payload["messages"][0]["session_id"] == "s-a"
 
 
+def test_messages_endpoint_carries_the_message_marker(channel):
+    """The page API passes the business marker through and omits it when unset."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for(
+        "recent",
+        {
+            "ok": True,
+            "messages": [
+                {
+                    "text": "tagged",
+                    "kind": "text",
+                    "timestamp_ms": 1700000000000,
+                    "source": "agent",
+                    "destination": "user_wechat",
+                    "marker": "biz-tag",
+                },
+                {
+                    "text": "plain",
+                    "kind": "text",
+                    "timestamp_ms": 1700000000001,
+                    "source": "agent",
+                    "destination": "user_wechat",
+                },
+            ],
+        },
+    )
+
+    status, body = channel.get("/api/messages")
+
+    payload = json.loads(body)
+    assert status == 200
+    assert payload["messages"][0]["marker"] == "biz-tag"
+    assert "marker" not in payload["messages"][1]
+
+
 def test_messages_endpoint_reports_the_persisted_id_when_the_bridge_has_one(channel):
     """The page API carries the id and still never carries a user id."""
     channel.bridge.bridge.reply_for(

@@ -72,7 +72,7 @@ SEND_HEADER_VALUE = "topsailai-weixin-im-web"
 # direction, and delivery are secondary labels retained when the bridge reported
 # them.
 VISIBLE_FIELDS = ("text", "kind", "timestamp_ms", "source", "destination")
-OPTIONAL_VISIBLE_FIELDS = ("id", "direction", "delivery", "session_id")
+OPTIONAL_VISIBLE_FIELDS = ("id", "direction", "delivery", "session_id", "marker")
 
 
 def _visible(message):

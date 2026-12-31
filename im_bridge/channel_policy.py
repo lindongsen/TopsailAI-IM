@@ -14,7 +14,7 @@ therefore does not change when a new channel is added.
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
-SendText = Callable[[str, str], Awaitable[None]]
+SendText = Callable[..., Awaitable[None]]
 
 
 class ChannelPolicy(Protocol):
@@ -51,9 +51,15 @@ class ChannelPolicy(Protocol):
         """Decorate a mid-turn reply for this channel."""
 
     async def deliver(
-        self, send: SendText, recipient: str, text: str
+        self, send: SendText, recipient: str, text: str, *, marker: str = ""
     ) -> None:
-        """Deliver text using this channel's retry and cache policy."""
+        """Deliver text using this channel's retry and cache policy.
+
+        The optional `marker` is the business side's own label on the message.
+        A policy that carries it forwards it to the transport; a policy that
+        ignores it still delivers the text, because the marker never changes
+        delivery behaviour.
+        """
 
 
 class NoOpChannelPolicy:
@@ -102,7 +108,14 @@ class NoOpChannelPolicy:
         return text
 
     async def deliver(
-        self, send: SendText, recipient: str, text: str
+        self, send: SendText, recipient: str, text: str, *, marker: str = ""
     ) -> None:
-        """Call the supplied transport directly."""
-        await send(recipient, text)
+        """Call the supplied transport directly.
+
+        The marker is forwarded only when it is set, so a transport that takes
+        the plain two-argument call keeps working.
+        """
+        if marker:
+            await send(recipient, text, marker=marker)
+        else:
+            await send(recipient, text)

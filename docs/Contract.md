@@ -482,6 +482,19 @@ rather than as a reason to stop the listener or to claim a successful send,
 because persistence is an observation of the conversation, not a delivery
 guarantee.
 
+Message marker: a delivery request MAY carry an optional `marker`, a single
+string of at most 128 characters, whose meaning belongs entirely to the business
+side that set it. The bridge carries it verbatim — it never trims, case-folds,
+interprets, or checks it against a vocabulary — and validates only that it is a
+string within the length limit; a non-string or an over-long value is refused
+and nothing is delivered. The marker is recorded on the message record beside
+`source` and `destination`, so a reader of the conversation can tell which
+messages the business side tagged, and `recent` reports it only when the caller
+asks for `include_meta` and only when it is set, so a message without a marker
+keeps the exact shape it had before. A request that names no marker behaves
+exactly as it did before the field existed. `inject_btw` refuses a marker
+because that action writes no message record to carry it.
+
 Extensibility has two independent seams. A destination endpoint implements the
 `Endpoint` protocol (`name` plus asynchronous `deliver`) and registers with
 `ImBridge`; routing code does not change. A socket delivery channel implements

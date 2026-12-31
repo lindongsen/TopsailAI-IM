@@ -85,6 +85,11 @@ Semantics:
   is final and is reported to the caller without a retry.
 - Success is `{"ok": true}` (`:309`); a raised send error becomes
   `{"ok": false, "error": "send failed: ..."}` (`:305-307`).
+- An optional `marker` (one string, at most 128 characters) is carried verbatim
+  and recorded on the message; the bridge never interprets it, so its meaning
+  belongs to the business side that set it. A non-string or an over-long value
+  is refused and nothing is sent. The same optional field is accepted by every
+  delivery action except `inject_btw`, which writes no message record.
 
 ### `inject_btw` — into a running agent, never launching
 
@@ -210,7 +215,7 @@ Query (2):
 
 | Action | Handler | Notes |
 |---|---|---|
-| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `destination` and `delivery` labels and, when the message was persisted, its stable `id`, and the `session_id` label when the record names a session; the optional `session_id` parameter narrows the reply to one session; `plugin_weixin/weixin_tool.py:146`, `scripts/weixin_send.py:235` |
+| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `destination` and `delivery` labels and, when the message was persisted, its stable `id`, the `session_id` label when the record names a session, and the `marker` label when the business side set one; the optional `session_id` parameter narrows the reply to one session; `plugin_weixin/weixin_tool.py:146`, `scripts/weixin_send.py:235` |
 | `status` | `:900` | login state, account id, last error, pending-reply marker; `plugin_weixin/weixin_tool.py:172`, `scripts/weixin_send.py:197` |
 
 ## Multi-user mode

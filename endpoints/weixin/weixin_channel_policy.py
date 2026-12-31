@@ -123,13 +123,16 @@ class WeixinChannelPolicy:
         return f"{REPLY_PREFIX}{text}"
 
     async def deliver(
-        self, send: SendText, recipient: str, text: str
+        self, send: SendText, recipient: str, text: str, *, marker: str = ""
     ) -> None:
         """Deliver through the WeChat direction's retry and cache queue.
 
         WeChat allows a reply only after that user messaged the bot, so the
         reachability test is the cached context token. The policy supplies it
         here, so the cache module never has to know the WeChat rule.
+
+        The marker is carried into the send and never changes the delivery
+        decision, because the bridge does not interpret it.
         """
         await deliver_or_cache(
             self._state,
@@ -138,4 +141,5 @@ class WeixinChannelPolicy:
             text,
             self.direction_label,
             reachable=lambda uid: bool(self._state.context_token_for(uid)),
+            marker=marker,
         )

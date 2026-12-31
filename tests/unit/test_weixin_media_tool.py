@@ -207,10 +207,10 @@ def test_send_media_does_not_consume_the_pending_marker(tmp_path):
 
     sent = []
 
-    async def send_text(user_id, text, source="agent"):
+    async def send_text(user_id, text, source="agent", marker=""):
         sent.append((user_id, text))
 
-    async def send_media(user_id, media_path, kind, fallback_as_file):
+    async def send_media(user_id, media_path, kind, fallback_as_file, marker=""):
         sent.append((user_id, media_path, kind, fallback_as_file))
 
     server = bridge_server.BridgeServer(
