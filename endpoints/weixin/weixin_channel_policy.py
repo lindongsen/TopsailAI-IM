@@ -163,6 +163,5 @@ class WeixinChannelPolicy:
             self.direction_label,
             source or "agent",
             retryable=not is_hint_message(text),
-            reachable=lambda uid: bool(self._state.context_token_for(uid)),
             marker=marker,
         )

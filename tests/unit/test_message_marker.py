@@ -17,6 +17,7 @@ import json
 import bridge_server
 import im_bridge
 import message_store
+import reply_cache
 import state
 import weixin_channel_policy
 import weixin_channel_state
@@ -107,6 +108,29 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+def _drain(shared, send):
+    """Run one drain pass over the WeChat outbound queue.
+
+    The bridge only enqueues, so a test that wants to see the text reach the
+    transport must drain the queue the way the listener's worker does.
+
+    Args:
+        shared (WeixinChannelState): State owning the outbound queue.
+        send: Coroutine called with one queued entry.
+
+    Returns:
+        int: How many entries the drain delivered.
+    """
+    return _run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT),
+            send,
+            lambda uid: True,
+            on_error=shared.set_error,
+        )
+    )
+
+
 def _weixin_policy(shared):
     """Build the WeChat channel policy for one test server."""
     shared.set_logged_in("bot-1")
@@ -149,6 +173,7 @@ def test_send_carries_the_marker_to_the_transport(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["ok"] is True
     assert recorder.calls == [("user-a", "hi", "billing/Invoice-42")]
 
@@ -170,6 +195,7 @@ def test_send_without_a_marker_keeps_the_three_argument_call(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["ok"] is True
     assert recorder.calls == [("user-a", "hi")]
 
@@ -240,6 +266,7 @@ def test_send_accepts_a_marker_at_the_length_limit(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["ok"] is True
     assert recorder.calls == [("user-a", "hi", at_limit)]
 
@@ -501,6 +528,7 @@ def test_reply_now_carries_the_marker(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["ok"] is True
     assert reply["sent"] is True
     assert recorder.calls == [
@@ -528,6 +556,7 @@ def test_reply_pending_carries_the_marker(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["ok"] is True
     assert reply["sent"] is True
     assert recorder.calls == [("user-a", "the answer", "final")]
@@ -558,6 +587,7 @@ def test_reply_agent_carries_the_marker(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["ok"] is True
     assert reply["sent"] is True
     assert recorder.calls == [("user-a", "member answer", "member")]
@@ -587,6 +617,7 @@ def test_notify_pending_carries_the_marker(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, recorder)
     assert reply["ok"] is True
     assert reply["sent"] is True
     assert recorder.calls == [("user-a", "waiting for input", "notice")]

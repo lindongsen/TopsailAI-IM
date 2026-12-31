@@ -243,6 +243,7 @@ def test_a_tool_call_notice_dispatched_to_wechat_is_enqueued_non_retryable(tmp_p
             "agent_hook",
             result.row_id,
             False,
+            "",
         )
     ]
 
@@ -262,5 +263,5 @@ def test_a_body_reply_dispatched_to_wechat_stays_retryable(tmp_path):
 
     cache = listener._state.reply_cache(reply_cache.DIRECTION_WECHAT)
     assert cache.entries_with_retryable() == [
-        (SENDER, "the real answer", "agent", result.row_id, True)
+        (SENDER, "the real answer", "agent", result.row_id, True, "")
     ]

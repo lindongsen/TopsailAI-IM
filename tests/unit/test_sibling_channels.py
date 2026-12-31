@@ -17,6 +17,7 @@ import json
 import bridge_server
 import channels
 import im_bridge
+import reply_cache
 import weixin_channel_policy
 import weixin_channel_state
 
@@ -108,6 +109,29 @@ async def _request(socket_path: str, payload: dict) -> dict:
 def _run(coro):
     """Run one coroutine to completion."""
     return asyncio.run(coro)
+
+
+def _drain(shared, send):
+    """Run one drain pass over the WeChat outbound queue.
+
+    The bridge only enqueues, so a test that wants to see the text reach the
+    transport must drain the queue the way the listener's worker does.
+
+    Args:
+        shared (WeixinChannelState): State owning the outbound queue.
+        send: Coroutine called with one queued entry.
+
+    Returns:
+        int: How many entries the drain delivered.
+    """
+    return _run(
+        reply_cache.flush_pending_replies(
+            shared.reply_cache(reply_cache.DIRECTION_WECHAT),
+            send,
+            lambda uid: True,
+            on_error=shared.set_error,
+        )
+    )
 
 
 def _server(tmp_path, shared, sender, store, policy, im_web=None):
@@ -265,6 +289,7 @@ def test_reply_agent_still_reaches_wechat_when_the_token_is_cached(tmp_path):
             await server.stop()
 
     reply = _run(scenario())
+    _drain(shared, sender)
     assert reply["ok"] is True
     assert reply["sent"] is True
     assert reply["to"] == "user-a"

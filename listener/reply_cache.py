@@ -118,6 +118,7 @@ class ReplyCache:
         source: str = "agent",
         row_id: int | None = None,
         retryable: bool = True,
+        marker: str = "",
     ) -> int:
         """Append one entry to the outbound queue, dropping the oldest when full.
 
@@ -621,11 +622,13 @@ async def flush_pending_replies(
                 continue
             if not cache.claim(user_id, text):
                 continue
+            extra: dict = {"source": source}
+            if row_id is not None:
+                extra["row_id"] = row_id
+            if marker:
+                extra["marker"] = marker
             try:
-                if row_id is None:
-                    await send(user_id, text, source=source, marker=marker)
-                else:
-                    await send(user_id, text, source=source, row_id=row_id, marker=marker)
+                await send(user_id, text, **extra)
             except Exception as exc:
                 cache.release(user_id, text)
                 if not retryable:
