@@ -26,12 +26,12 @@ from typing import Any, Protocol
 
 from bridge_state import BridgeState
 from channel_policy import ChannelPolicy, NoOpChannelPolicy
+from channels import DeliveryChannel, ImWebChannel
 from im_bridge import (
     DELIVERY_PENDING,
     DELIVERY_SENT,
     DIRECTION_OUT,
     SOURCE_AGENT,
-    SOURCE_IM_WEB,
     BridgeMessage,
     ImBridge,
     normalize_source,
@@ -159,6 +159,7 @@ class BridgeServer:
         channel_policy: ChannelPolicy | None = None,
         exclude_session_ids: tuple[str, ...] = (),
         message_bus: ImBridge | None = None,
+        im_web_channel: DeliveryChannel | None = None,
     ) -> None:
         """Store the socket location, shared state and callbacks.
 
@@ -190,6 +191,10 @@ class BridgeServer:
             message_bus (ImBridge | None): The listener-owned message bus used
                 to persist and dispatch accepted mid-turn replies. None keeps
                 the legacy direct-send path for isolated test servers.
+            im_web_channel (DeliveryChannel | None): The im_web sibling channel.
+                It is a delivery target in its own right, not a fallback for the
+                WeChat channel, so it is held beside it and asked its own
+                questions. A missing channel uses the built-in local channel.
         """
         self._socket_path = socket_path
         self._state = state
@@ -204,6 +209,7 @@ class BridgeServer:
         self._inject_inbound = inject_inbound
         self._inject_btw = inject_btw
         self._channel = channel_policy or NoOpChannelPolicy()
+        self._im_web = im_web_channel or ImWebChannel()
         self._exclude_session_ids = frozenset(exclude_session_ids)
         self._message_bus = message_bus
         self._server: asyncio.AbstractServer | None = None
@@ -780,33 +786,57 @@ class BridgeServer:
                 "reason": f"duplicate answer from {agent_id}",
             }
 
-        # WeChat's own preconditions — a connected channel and a cached context
-        # token for this conversation — gate only the WeChat leg. The im_web
-        # record is an independent delivery target, so an answer WeChat cannot
-        # deliver is persisted for im_web instead of being refused: an
+        # Two sibling channels sit beside each other: WeChat and im_web. Each
+        # one answers from its own facts only. The WeChat leg is asked first
+        # because it is the channel the conversation started on; its preconditions
+        # — a connected channel and a cached context token for this conversation —
+        # are WeChat facts and decide only the WeChat leg. They never gate the
+        # im_web leg, and the im_web leg never gates the WeChat leg.
+        if self._wechat_takes(user_id):
+            # Record the digest before the send so a failed attempt is final for
+            # this agent and text: a repeated identical call is treated as a
+            # duplicate rather than a retry.
+            self._remember_agent_digest(agent_id, digest)
+            try:
+                await self._channel.deliver(
+                    self._send_text, user_id, text, marker=marker
+                )
+            except Exception as error:
+                # The marker was never consumed, so a failed send needs no
+                # restore; the failure is final and is reported to the caller.
+                self._state.set_error(
+                    f"reply failed: {type(error).__name__}: {error}"
+                )
+                return {"ok": False, "error": f"reply failed: {error}", "to": user_id}
+
+            return {"ok": True, "sent": True, "to": user_id, "agent_id": agent_id}
+
+        # The WeChat sibling did not take this answer. That says nothing about
+        # the im_web sibling, which is asked next and decides for itself: an
         # im_web-originated conversation never reaches WeChat (its synthetic
         # inbound carries no context token), and refusing it would lose the
         # answer.
-        if not self._channel.available() or self._channel.recipient_refusal(
-            user_id, explicit=False
-        ):
-            return self._record_im_web_only(
-                text, user_id, agent_id, digest, session_id, marker
-            )
+        return self._record_im_web_only(
+            text, user_id, agent_id, digest, session_id, marker
+        )
 
-        # Record the digest before the send so a failed attempt is final for
-        # this agent and text: a repeated identical call is treated as a
-        # duplicate rather than a retry.
-        self._remember_agent_digest(agent_id, digest)
-        try:
-            await self._channel.deliver(self._send_text, user_id, text, marker=marker)
-        except Exception as error:
-            # The marker was never consumed, so a failed send needs no restore;
-            # the failure is final and is reported to the caller.
-            self._state.set_error(f"reply failed: {type(error).__name__}: {error}")
-            return {"ok": False, "error": f"reply failed: {error}", "to": user_id}
+    def _wechat_takes(self, user_id: str) -> bool:
+        """Ask the WeChat sibling whether it can take this recipient now.
 
-        return {"ok": True, "sent": True, "to": user_id, "agent_id": agent_id}
+        The answer comes from WeChat's own facts only: the connect marker, the
+        configured credentials, the login state, and the cached context token for
+        this conversation. No other channel is consulted here, and the result is
+        never used to decide another channel's delivery.
+
+        Args:
+            user_id (str): The conversation the answer is addressed to.
+
+        Returns:
+            bool: True when the WeChat channel may take the delivery.
+        """
+        if not self._channel.available():
+            return False
+        return not self._channel.recipient_refusal(user_id, explicit=False)
 
     def _record_im_web_only(
         self,
@@ -817,11 +847,15 @@ class BridgeServer:
         session_id: str = "",
         marker: str = "",
     ) -> dict[str, Any]:
-        """Persist one agent answer for im_web only when WeChat is unavailable.
+        """Persist one agent answer for the im_web sibling channel.
 
         The WeChat transport is never called. The answer is written as an
         `agent -> im_web` record with delivery `sent`, so the im_web page can
         observe it and the caller learns the message was accepted for im_web.
+
+        The im_web sibling is asked its own questions here. Nothing above it
+        vetoes it: the WeChat channel's availability and context token decided
+        only the WeChat leg, so they never reach this method.
 
         Args:
             text (str): The agent answer.
@@ -833,25 +867,33 @@ class BridgeServer:
             marker (str): The business side's own label, stored verbatim.
 
         Returns:
-            dict[str, Any]: Acceptance and the im_web destination, or an error
-                when the record could not be persisted.
+            dict[str, Any]: Acceptance and the im_web destination, or the
+                im_web channel's own refusal, or an error when the record could
+                not be persisted.
         """
+        refusal = self._im_web.refusal(user_id)
+        if not self._im_web.available() or refusal:
+            # The im_web sibling declined on its own facts. Report it as the
+            # im_web channel's refusal, never as a WeChat outcome.
+            return {
+                "ok": True,
+                "sent": False,
+                "reason": refusal or "im_web channel unavailable",
+                "to": user_id,
+            }
+
         message = BridgeMessage(
             source=SOURCE_AGENT,
             text=text,
             user_id=user_id,
             timestamp_ms=_now_ms(),
-            destination=SOURCE_IM_WEB,
+            destination=self._im_web.name,
             direction=DIRECTION_OUT,
             delivery=DELIVERY_SENT,
             session_id=session_id,
             marker=marker,
         )
-        row_id = (
-            self._message_bus.record(message, delivery=DELIVERY_SENT)
-            if self._message_bus is not None
-            else None
-        )
+        row_id = self._im_web.record(self._message_bus, message)
         if row_id is None:
             self._state.set_error("reply failed: im_bridge persistence failed")
             return {
@@ -866,7 +908,7 @@ class BridgeServer:
             "accepted": True,
             "sent": True,
             "message_id": row_id,
-            "destination": SOURCE_IM_WEB,
+            "destination": self._im_web.name,
             "to": user_id,
             "agent_id": agent_id,
         }
@@ -960,8 +1002,11 @@ class BridgeServer:
             marker=marker,
         )
         if not self._channel.available():
-            message.destination = SOURCE_IM_WEB
-            row_id = self._message_bus.record(message, delivery=DELIVERY_SENT)
+            # The WeChat sibling is not available, so it does not take this
+            # reply. The im_web sibling is asked next and decides for itself;
+            # the WeChat channel's unavailability never gates it.
+            message.destination = self._im_web.name
+            row_id = self._im_web.record(self._message_bus, message)
             if row_id is None:
                 self._state.set_error("reply failed: im_bridge persistence failed")
                 return {
@@ -975,7 +1020,7 @@ class BridgeServer:
                 "accepted": True,
                 "sent": True,
                 "message_id": row_id,
-                "destination": SOURCE_IM_WEB,
+                "destination": self._im_web.name,
             }
 
         result = await self._message_bus.dispatch(message, require_persistence=True)

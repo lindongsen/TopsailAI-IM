@@ -65,6 +65,7 @@ PAYLOAD_LISTENER := \
 	endpoints/weixin/weixin_media.py \
 	im_bridge/bridge_state.py \
 	im_bridge/channel_policy.py \
+	im_bridge/channels.py \
 	im_bridge/im_bridge.py \
 	im_bridge/message_store.py \
 	listener/ac_command.py \
