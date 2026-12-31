@@ -31,6 +31,7 @@ This document defines the boundary between the WeChat iLink bridge and TopsailAI
 | S-11 | Any endpoint | im_bridge message bus | Endpoint to bridge, bridge to destination | im_bridge |
 | S-12 | WeChat user | TopsailAI agent session | User to session, session to user | WeChat bridge |
 | S-13 | im_bridge | Each delivery adaptor | Bridge to adaptor | im_bridge |
+| S-14 | Network client | TCP adapter channel | Network client to channel, channel to bridge | WeChat bridge |
 
 ## S-01 TopsailAI CLI boundary
 
@@ -690,6 +691,70 @@ text is enqueued into the adaptor's own outbound queue is the WeChat adaptor's
 instance of this seam, not a separate rule: the bridge's delivery result is the
 enqueue result, and the adaptor's send outcome is the adaptor's own state.
 
+## S-14 TCP adapter channel boundary
+
+A TCP adapter channel gives a network client the same four bridge actions the
+local im_web channel uses, over an HTTP endpoint on a TCP port. It is a sibling
+channel beside im_web and WeChat: a separate process that is a client of the
+bridge socket, so it is a seam of its own rather than part of S-09 or S-11. It
+never owns the bot token, never polls WeChat, and never reads the listener's
+state files.
+
+Direction: network client to channel, channel to bridge. The channel is the only
+caller of the bridge through this seam; the bridge never calls back into the
+channel.
+
+Transport class: HTTP over TCP, one route `POST /api/action`, carrying a JSON
+object whose `action` names one of the four existing actions (`status`,
+`recent`, `inject_inbound`, `send_media`). The channel adds no bridge action and
+forwards nothing else: the dispatch table stays at eleven actions, because it is
+pinned by the skill document guard. The bridge leg is the same JSON-line
+protocol over the bridge Unix socket that every other client uses, through the
+shared client in `plugin_weixin/weixin_bridge.py`.
+
+The channel is off by default (`TOPSAILAI_WEIXIN_TCP_CHANNEL_ENABLED`), so a
+deployment that sets nothing keeps the Unix socket path and every existing
+behaviour unchanged. When it is enabled the network transport is guarded by a
+bearer token read from `TOPSAILAI_WEIXIN_TCP_CHANNEL_TOKEN`: an enabled channel
+with an empty token refuses to start rather than listening open, every request
+must carry `Authorization: Bearer <token>` compared in constant time, the bind
+stays loopback by default, a request whose Host header is not an allowed host
+name is refused, the content type must be `application/json`, and the request
+body is bounded. The socket's `0600` same-host trust model does not carry over
+to TCP, so the token replaces it rather than supplementing it.
+
+Exchanged semantics: a read returns the same visible fields the local page shows
+(text, kind, timestamp, source, destination, and the optional id, direction,
+delivery, session and marker) and never a user id. A write addresses the
+configured operator from the first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS`,
+never a caller-supplied recipient; an empty allowlist leaves no recipient and
+the write is refused. A media send is accepted only for a path inside the
+channel's own media directory (`TOPSAILAI_WEIXIN_TCP_CHANNEL_MEDIA_DIR`), so a
+network caller cannot name an arbitrary file the bridge would accept; an unset
+directory refuses every media send. An injected message reports the existing
+`im_web` source, because the source vocabulary is closed and pinned by a unit
+test and the adapter adds no second spelling for one concept.
+
+Error behavior: an unreachable bridge, a refused injection, or a refused media
+send is reported to the caller as an explicit error and never as success. A
+missing or wrong token is refused before the bridge is called, and an action
+outside the four is refused before the bridge is called.
+
+Timeout principle: every bridge call carries the configured timeout, so a stalled
+bridge cannot hold a network request open indefinitely.
+
+Ownership: the bridge owns WeChat authentication, the inbound intake, message
+routing, and the conversation records. The channel owns its HTTP surface, token
+check, request validation, and media-directory containment; it owns no
+conversation state and no recipient.
+
+Forbidden crossings: the TCP adapter channel MUST NOT own or read the bot token,
+poll WeChat, read the listener's state files directly, import listener
+internals, add a second intake path into the agent, forward an action outside
+the four it is allowed, address a recipient the caller named, or name a media
+file outside its own media directory. It MUST NOT listen without a configured
+token.
+
 ## Ownership and invariants
 
 - TopsailAI owns agent lifecycle, session identity, process trees, runtime transport, and control semantics.
@@ -719,3 +784,4 @@ enqueue result, and the adaptor's send outcome is the adaptor's own state.
 - No im_web channel that owns the bot token, polls WeChat, reads the listener's state files or context-token store directly, imports listener internals, or adds a second intake path into the agent.
 - No WeChat login from a listener whose connect marker is present: the marker gate is checked before any login, and a marker-closed listener MUST NOT attempt a second QR login that would evict the session held by the primary host.
 - No outbound delivery that bypasses the target adaptor's cache queue: the bridge MUST NOT call a transport directly, and no adaptor may share another target's queue.
+- No TCP adapter channel that listens without a configured bearer token, forwards an action outside the four it is allowed, addresses a recipient the caller named, or names a media file outside its own media directory.

@@ -89,6 +89,29 @@ the gateway file wins over the default here.
 The bridge socket and timeout follow the listener's own settings:
 `TOPSAILAI_WEIXIN_BRIDGE_SOCKET` and `TOPSAILAI_WEIXIN_TIMEOUT_MS`.
 
+## TCP adapter channel settings
+
+The TCP adapter channel is a sibling channel beside im_web and WeChat: a separate
+process that is a client of the bridge socket and offers an HTTP endpoint on a
+TCP port. It is off by default, so a deployment that sets nothing keeps the Unix
+socket path and every existing behaviour unchanged. It has no user identity and
+no login, so the network transport is guarded by a bearer token: an enabled
+channel with an empty token refuses to start rather than listening open.
+
+| Variable | Type | Default | Meaning |
+|---|---|---|---|
+| `TOPSAILAI_WEIXIN_TCP_CHANNEL_ENABLED` | bool | `0` | Whether the TCP adapter channel serves at all. Off by default; `0`, `false`, `no`, `off` and an empty value keep it off, any other value enables it |
+| `TOPSAILAI_WEIXIN_TCP_CHANNEL_HOST` | string | `127.0.0.1` | Address the channel binds; loopback by default, and a non-loopback bind also needs its host name in the allowed-host list |
+| `TOPSAILAI_WEIXIN_TCP_CHANNEL_PORT` | int | `8788` | TCP port the channel listens on; an invalid value falls back to the default |
+| `TOPSAILAI_WEIXIN_TCP_CHANNEL_TOKEN` | string | empty | Bearer token every request must present as `Authorization: Bearer <token>`, compared in constant time. Required when the channel is enabled: an empty value refuses to start instead of listening open |
+| `TOPSAILAI_WEIXIN_TCP_CHANNEL_ALLOWED_HOSTS` | csv | `localhost,127.0.0.1,::1` | Host names the channel answers to; a request with any other Host header is refused, so a foreign page cannot reach the port through DNS rebinding. An empty value falls back to the loopback names rather than disabling the check |
+| `TOPSAILAI_WEIXIN_TCP_CHANNEL_MEDIA_DIR` | path | empty | The only directory a network caller may name a media file inside; a path outside it, or a symlink escaping it, is refused. An empty value refuses every media send rather than defaulting to a broad root |
+
+The bridge socket and timeout follow the listener's own settings:
+`TOPSAILAI_WEIXIN_BRIDGE_SOCKET` and `TOPSAILAI_WEIXIN_TIMEOUT_MS`. The single
+recipient a write addresses is the configured operator, resolved from the first
+entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS`, so no separate recipient key exists.
+
 ## Agent settings
 
 | Variable | Type | Default | Meaning |
