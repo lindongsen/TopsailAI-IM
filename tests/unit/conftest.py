@@ -17,6 +17,7 @@ for relative in (
     "endpoints/weixin",
     "endpoints/agent",
     "endpoints/im_web",
+    "endpoints/tcp_channel",
 ):
     absolute = os.path.join(PROJECT_DIR, relative)
     if absolute not in sys.path:

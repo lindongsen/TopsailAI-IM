@@ -487,6 +487,33 @@ The page markup, script, and style are four modules:
 `endpoints/im_web/im_web_page_parser.py`), and
 `endpoints/im_web/im_web_page_style.py`.
 
+### The TCP adapter channel
+
+`endpoints/tcp_channel/` — a sibling channel beside im_web and WeChat: a
+**bridge-socket client in its own process** that offers an HTTP endpoint on a TCP
+port, so a network client reaches the same four bridge actions the local page
+uses. It is off by default (`TOPSAILAI_WEIXIN_TCP_CHANNEL_ENABLED`), so a
+deployment that sets nothing keeps the Unix socket path unchanged.
+
+`class TcpChannel` (`endpoints/tcp_channel/tcp_channel_server.py:71`), HTTP
+handler (`endpoints/tcp_channel/tcp_channel_server.py:268`), entry point
+(`endpoints/tcp_channel/tcp_channel_server.py:427`). One route,
+`POST /api/action`, carries a JSON object whose `action` names one of the four
+existing actions: `status`, `recent`, `inject_inbound` and `send_media`
+(`endpoints/tcp_channel/tcp_channel_bridge.py:53`). The adapter adds no bridge
+action, so the dispatch table stays at eleven.
+
+The socket's `0600` same-host trust model does not carry over to TCP, so the
+network transport is guarded by a bearer token read from
+`TOPSAILAI_WEIXIN_TCP_CHANNEL_TOKEN`: an enabled channel with an empty token
+refuses to start, every request must carry `Authorization: Bearer <token>`
+compared in constant time, the bind stays loopback by default, a request whose
+Host header is not an allowed host name is refused, the content type must be
+`application/json`, and the body is bounded at 64 KiB. A write addresses the
+configured operator from the first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS`,
+never a caller-supplied recipient, and a media send is accepted only for a path
+inside `TOPSAILAI_WEIXIN_TCP_CHANNEL_MEDIA_DIR`.
+
 ### The cluster state watcher
 
 `listener/cluster_state_watcher.py` — the resident watcher that polls the Agent

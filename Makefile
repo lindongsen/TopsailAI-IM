@@ -129,6 +129,14 @@ PAYLOAD_IM_WEB := \
 	endpoints/im_web/im_web_page_style.py \
 	endpoints/im_web/im_web_server.py
 
+# The TCP adapter channel modules. The channel is off by default and has no
+# package of its own yet, so the list exists to keep the build compiling every
+# module and to fail when a module is added to the folder and forgotten here.
+PAYLOAD_TCP_CHANNEL := \
+	endpoints/tcp_channel/tcp_channel_config.py \
+	endpoints/tcp_channel/tcp_channel_bridge.py \
+	endpoints/tcp_channel/tcp_channel_server.py
+
 PAYLOAD_SCRIPTS := \
 	scripts/attach.sh \
 	scripts/install-service.sh \
@@ -210,9 +218,19 @@ help:
 build:
 	@echo "[build] syncing dependencies"
 	@uv sync --quiet
+	@echo "[build] checking the TCP channel allowlist covers every module"
+	@missing="$$(comm -23 \
+		<(ls endpoints/tcp_channel/*.py | sort) \
+		<(printf '%s\n' $(PAYLOAD_TCP_CHANNEL) | sort))"; \
+	if [ -n "$$missing" ]; then \
+		echo "[build] FAIL: these modules are not in PAYLOAD_TCP_CHANNEL:" >&2; \
+		printf '  %s\n' $$missing >&2; \
+		exit 1; \
+	fi; \
+	echo "[build] ok: every TCP channel module is listed"
 	@echo "[build] checking modules compile"
 	@PYTHONPYCACHEPREFIX=$(TMP_DIR)/pycache uv run --quiet python -m compileall -q \
-		$(PAYLOAD_LISTENER) $(PAYLOAD_HOOKS) $(PAYLOAD_TOOLS) $(PAYLOAD_IM_WEB)
+		$(PAYLOAD_LISTENER) $(PAYLOAD_HOOKS) $(PAYLOAD_TOOLS) $(PAYLOAD_IM_WEB) $(PAYLOAD_TCP_CHANNEL)
 	@echo "[build] ok"
 
 test:
