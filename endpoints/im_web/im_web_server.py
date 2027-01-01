@@ -16,7 +16,7 @@ polls WeChat, or reads listener state files.
 
 There is no user identity: no login, no account, no user id in the page or in
 its API. The single recipient is the configured operator, resolved by the
-server from the first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS`. An empty
+server from the first entry of `TOPSAILAI_IM_ALLOWED_USERS`. An empty
 allowlist leaves no operator, and the channel then refuses to send instead of
 guessing a recipient.
 
@@ -65,7 +65,7 @@ UPLOAD_CONTENT_TYPE = "application/octet-stream"
 # cannot set a custom header without a preflight, and this server answers no
 # preflight.
 SEND_HEADER = "X-Requested-With"
-SEND_HEADER_VALUE = "topsailai-weixin-im-web"
+SEND_HEADER_VALUE = "topsailai-im-web"
 # The fields the page is allowed to see. `user_id` is deliberately absent: the
 # channel has no user concept and must not disclose the transport identity.
 # Source, destination and kind are the page's primary labels. The persisted id,
@@ -282,7 +282,7 @@ class ImWebChannel:
                 "ok": False,
                 "error": (
                     "no operator is configured; set the first entry of "
-                    "TOPSAILAI_WEIXIN_ALLOWED_USERS so the channel has intake context"
+                    "TOPSAILAI_IM_ALLOWED_USERS so the channel has intake context"
                 ),
             }
 
@@ -324,7 +324,7 @@ class ImWebChannel:
         if not self._config.operator_user:
             return (
                 "no operator is configured; set the first entry of "
-                "TOPSAILAI_WEIXIN_ALLOWED_USERS so the channel has a recipient"
+                "TOPSAILAI_IM_ALLOWED_USERS so the channel has a recipient"
             )
         if not self._config.upload_dir:
             return "no upload directory is configured"

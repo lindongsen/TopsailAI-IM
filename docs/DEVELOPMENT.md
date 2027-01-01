@@ -4,7 +4,7 @@ author: DawsonLin
 workspace: .
 ProjectFolder: .
 ProjectRootFolder: .
-ProjectCode: topsailai-weixin
+ProjectCode: topsailai-im
 programming_language: python
 ---
 
@@ -28,10 +28,10 @@ Install the dependencies into a local virtual environment:
 uv sync
 ```
 
-`config/weixin.env` is the operator configuration template. It documents every
+`config/im.env` is the operator configuration template. It documents every
 variable, and the authoritative reference for the variables themselves is
 `Environment_Variables.md`. The installed service does not read this file: it
-sources the gateway copy at `{TOPSAILAI_HOME}/gateway/topsailai-weixin/weixin.env`,
+sources the gateway copy at `{TOPSAILAI_HOME}/gateway/im/im.env`,
 which `scripts/install-service.sh` seeds from this template when it is absent.
 
 ## Build and test
@@ -67,7 +67,7 @@ or directory can be selected. Tests run without colour by default.
 listener/          The long-running bridge process and the shared runtime.
 im_bridge/         The message bus core and its ORM message store.
 endpoints/         One folder per endpoint: weixin/, im_web/, agent/, scheduler/.
-plugin_weixin/     The tool the agent calls to send a message back.
+plugin_im/     The tool the agent calls to send a message back.
 hooks/             Event hooks the bridge installs into the agent.
 config/            Operator configuration templates.
 deploy/            Service unit and packaging resources.
@@ -121,11 +121,11 @@ The interactive `agent-cluster-cli watch -t` command cannot run unattended: any 
 
 The watcher is enabled by default and reports only transitions whose target state is configured, because a generation change is a replacement, not a state transition. A session first observed in the target state of a configured transition is reported once, because a session that finishes its first turn inside one poll interval is never seen in its previous state; the persisted state file is the restart baseline, so a restart does not turn a known session into a first observation. The state file is bounded and the oldest entries are dropped beyond the bound.
 
-A `waiting_input` transition is confirmed once before delivery: the watcher waits `TOPSAILAI_WEIXIN_WATCHER_RECHECK_DELAY_S` seconds (default 30) as a background task, re-reads that one session through `agent-cluster-cli info <session-id> --json` rather than the whole listing, and delivers the report only when the session is still `waiting_input` with the same generation. A session that moved on, changed generation, or that the cluster no longer reports is not reported. A failed read is not evidence that the session left `waiting_input`, so the report is delivered and the reason is logged. The wait runs off the poll loop, so the watcher never stalls, and `stop()` cancels a pending confirmation.
+A `waiting_input` transition is confirmed once before delivery: the watcher waits `TOPSAILAI_IM_WATCHER_RECHECK_DELAY_S` seconds (default 30) as a background task, re-reads that one session through `agent-cluster-cli info <session-id> --json` rather than the whole listing, and delivers the report only when the session is still `waiting_input` with the same generation. A session that moved on, changed generation, or that the cluster no longer reports is not reported. A failed read is not evidence that the session left `waiting_input`, so the report is delivered and the reason is logged. The wait runs off the poll loop, so the watcher never stalls, and `stop()` cancels a pending confirmation.
 
-A reported transition also runs the reaction scripts bound to it: every file under `<hooks_dir>/<previous>_to_<state>/`, so adding a reaction is a new script and never a code change. The runner is `listener/state_hooks.py`; the default root is `<state>/state_hooks`, beside the other listener state rather than inside the installed package, because a deb install replaces the package tree. A script runs in its own process group with a bounded timeout, receives the transition as `TOPSAILAI_WEIXIN_HOOK_*` environment variables, and receives a whitelisted environment that excludes the bot credential. A failing script is logged and never stops the next one, and never changes the report outcome. The layout, the payload variables and the bounds are in `State_Hooks.md`.
+A reported transition also runs the reaction scripts bound to it: every file under `<hooks_dir>/<previous>_to_<state>/`, so adding a reaction is a new script and never a code change. The runner is `listener/state_hooks.py`; the default root is `<state>/state_hooks`, beside the other listener state rather than inside the installed package, because a deb install replaces the package tree. A script runs in its own process group with a bounded timeout, receives the transition as `TOPSAILAI_IM_HOOK_*` environment variables, and receives a whitelisted environment that excludes the bot credential. A failing script is logged and never stops the next one, and never changes the report outcome. The layout, the payload variables and the bounds are in `State_Hooks.md`.
 
-The watcher is implemented in `listener/cluster_state_watcher.py` and is wired into the listener lifecycle in `listener/weixin_listener.py`. It is configured through the `TOPSAILAI_WEIXIN_WATCHER_*` environment variables documented in `Environment_Variables.md`.
+The watcher is implemented in `listener/cluster_state_watcher.py` and is wired into the listener lifecycle in `listener/weixin_listener.py`. It is configured through the `TOPSAILAI_IM_WATCHER_*` environment variables documented in `Environment_Variables.md`.
 
 ### Accidental messages are refused before they cost a turn
 
@@ -198,7 +198,7 @@ agent.
 
 Every probe reads a portable Linux interface — `/proc/loadavg`, `/proc/uptime`,
 `/proc/meminfo`, `/proc/pressure/memory`, `os.cpu_count`, `os.statvfs("/")` —
-and all of them share one deadline, `TOPSAILAI_WEIXIN_LOAD_TIMEOUT_S`. A probe
+and all of them share one deadline, `TOPSAILAI_IM_LOAD_TIMEOUT_S`. A probe
 that does not finish in time is reported as unfinished, never as a zero
 reading, and a value the kernel did not report is named `not reported`. Memory
 pressure is optional: a kernel without `/proc/pressure/memory` simply omits
@@ -244,15 +244,15 @@ the source as a message source (`endpoints/im_web/im_web_bridge.py:41`).
 
 ### The im_web channel is a bridge client, not a second listener
 
-The im_web channel lives in `endpoints/im_web/` and runs as its own process beside the listener. It speaks the same JSON-line protocol over the bridge socket through the shared client in `plugin_weixin/weixin_bridge.py`, so there is one implementation of the socket call and its failure wording. It never owns the bot token, never polls WeChat, and never reads the listener's state files.
+The im_web channel lives in `endpoints/im_web/` and runs as its own process beside the listener. It speaks the same JSON-line protocol over the bridge socket through the shared client in `plugin_im/weixin_bridge.py`, so there is one implementation of the socket call and its failure wording. It never owns the bot token, never polls WeChat, and never reads the listener's state files.
 
-It adds no bridge action: it uses the existing `recent`, `status`, `inject_inbound` and `send_media` actions. The page reads `recent` with `include_outbound` and `include_meta`, so it receives one arrival-ordered view carrying `source`, `destination`, `kind`, `direction`, `delivery`, and — when the bridge reported one — the persisted message `id`. The server removes `user_id` before returning the page API. The page puts a message whose source belongs to the user (`user_wechat` or `im_web`) on the right and every other source on the left, and colours the bubble background by source with a prominent tint that the small source, destination and kind labels sit directly on, painting no chip of their own; direction and delivery remain secondary metadata, and a persisted id is shown as a compact `#<id>` label at the start of the meta line. Those provenance labels are one display switch, `TOPSAILAI_WEIXIN_IM_WEB_SHOW_META`, off by default: the server injects it into the page script as `SHOW_META`, and with the switch off the meta line keeps only the time and the quote action. A new message scrolls the view only when the reader is already at the bottom; otherwise the scroll position is preserved and a hint offers to jump to the newest message. A text typed on the page enters the listener's normal inbound intake through `inject_inbound` with source `im_web`; the bridge's default destination routes it to `agent`. The channel does not call `send`, so it does not copy that text to external WeChat. Enter submits, while Shift+Enter inserts a newline.
+It adds no bridge action: it uses the existing `recent`, `status`, `inject_inbound` and `send_media` actions. The page reads `recent` with `include_outbound` and `include_meta`, so it receives one arrival-ordered view carrying `source`, `destination`, `kind`, `direction`, `delivery`, and — when the bridge reported one — the persisted message `id`. The server removes `user_id` before returning the page API. The page puts a message whose source belongs to the user (`user_wechat` or `im_web`) on the right and every other source on the left, and colours the bubble background by source with a prominent tint that the small source, destination and kind labels sit directly on, painting no chip of their own; direction and delivery remain secondary metadata, and a persisted id is shown as a compact `#<id>` label at the start of the meta line. Those provenance labels are one display switch, `TOPSAILAI_IM_IM_WEB_SHOW_META`, off by default: the server injects it into the page script as `SHOW_META`, and with the switch off the meta line keeps only the time and the quote action. A new message scrolls the view only when the reader is already at the bottom; otherwise the scroll position is preserved and a hint offers to jump to the newest message. A text typed on the page enters the listener's normal inbound intake through `inject_inbound` with source `im_web`; the bridge's default destination routes it to `agent`. The channel does not call `send`, so it does not copy that text to external WeChat. Enter submits, while Shift+Enter inserts a newline.
 
 The page posts an explicitly selected image, video, or file to `POST /api/media` as an octet-stream body. The channel writes it into its upload directory and asks `send_media` to deliver it to external WeChat, then deletes the file whether delivery succeeded or failed. This explicit media operation is separate from text input. Markdown is rendered through DOM nodes built with `textContent`; message content is never written as markup.
 
-There is no user identity: no login, account, or user id appears in the page or API. The first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS` supplies the intake context needed by `inject_inbound`; an empty value is refused instead of guessed. Access control is structural: loopback bind by default, an allowed Host check, a required content type and custom header on writes, and bounded request bodies.
+There is no user identity: no login, account, or user id appears in the page or API. The first entry of `TOPSAILAI_IM_ALLOWED_USERS` supplies the intake context needed by `inject_inbound`; an empty value is refused instead of guessed. Access control is structural: loopback bind by default, an allowed Host check, a required content type and custom header on writes, and bounded request bodies.
 
-The channel ships as its own Debian package, `topsailai-weixin-im-web`, with its own unit `topsailai-weixin-im-web.service` and configuration template `config/im-web.env`. The listener package does not carry `endpoints/im_web/`, so the channel has one owner. The unit runs `/usr/bin/python3` directly because the channel is stdlib-only Python. `make deb-im-web` builds the package and `make verify-im-web-package` proves its layout and that no secret ships.
+The channel ships as its own Debian package, `topsailai-im-web`, with its own unit `topsailai-im-web.service` and configuration template `config/im-web.env`. The listener package does not carry `endpoints/im_web/`, so the channel has one owner. The unit runs `/usr/bin/python3` directly because the channel is stdlib-only Python. `make deb-im-web` builds the package and `make verify-im-web-package` proves its layout and that no secret ships.
 
 ## Related documents
 

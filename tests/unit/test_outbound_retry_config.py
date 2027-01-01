@@ -6,7 +6,7 @@ Purpose: Pin the configurable outbound flush retry and its no-retry default.
 
 A body reply the platform provably refuses used to stay queued and be retried
 every two seconds forever, which only repeated the same refusal in the log. The
-retry is now driven by `TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S`: zero, the default,
+retry is now driven by `TOPSAILAI_IM_OUTBOUND_RETRY_S`: zero, the default,
 drops the refused entry, and a positive integer retries at that interval.
 '''
 
@@ -51,37 +51,37 @@ def _shared():
 
 def test_the_outbound_retry_defaults_to_zero(monkeypatch):
     """An unset deployment keeps the no-retry default."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_OUTBOUND_RETRY_S", raising=False)
     assert listener_config.DEFAULT_OUTBOUND_RETRY_S == 0
     assert listener_config.load_config().outbound_retry_s == 0
 
 
 def test_the_outbound_retry_reads_a_positive_integer(monkeypatch):
     """A positive integer is the retry interval in seconds."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S", "5")
+    monkeypatch.setenv("TOPSAILAI_IM_OUTBOUND_RETRY_S", "5")
     assert listener_config.load_config().outbound_retry_s == 5
 
 
 def test_the_outbound_retry_accepts_zero_and_rejects_a_bad_value(monkeypatch):
     """Zero is a real setting, and an invalid value falls back to the default."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_OUTBOUND_RETRY_S", "0")
     assert listener_config.load_config().outbound_retry_s == 0
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S", "-3")
+    monkeypatch.setenv("TOPSAILAI_IM_OUTBOUND_RETRY_S", "-3")
     assert listener_config.load_config().outbound_retry_s == 0
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S", "not-a-number")
+    monkeypatch.setenv("TOPSAILAI_IM_OUTBOUND_RETRY_S", "not-a-number")
     assert listener_config.load_config().outbound_retry_s == 0
 
 
 def test_weixin_env_template_declares_the_outbound_retry():
     """The template carries the key with its default, so operators can find it."""
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    env_path = os.path.join(project_dir, "config", "weixin.env")
+    env_path = os.path.join(project_dir, "config", "im.env")
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
     assert (
-        'TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S="${TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S:-0}"'
+        'TOPSAILAI_IM_OUTBOUND_RETRY_S="${TOPSAILAI_IM_OUTBOUND_RETRY_S:-0}"'
     ) in env_file
 
 

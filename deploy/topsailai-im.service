@@ -14,7 +14,7 @@
 
 [Unit]
 Description=TopsailAI WeChat bridge (iLink bot to a topsailai agent)
-Documentation=file:/opt/topsailai-weixin/README.md
+Documentation=file:/opt/topsailai-im/README.md
 After=network-online.target
 Wants=network-online.target
 
@@ -34,8 +34,8 @@ Environment=HOME=__HOME__
 # this explicit Environment=PATH would override it anyway.
 Environment=PATH=__TOPSAILAI_BIN_DIR__:/usr/local/bin:/usr/bin:/bin:/opt/go/bin:/opt/gopath/bin
 # Agent-side TopsailAI settings (workspace, state paths, input pipe, multi-line
-# input, hook bindings, plugin tools) live in the gateway weixin.env, seeded from
-# config/weixin.env and sourced by ExecStart. The unit keeps only the host
+# input, hook bindings, plugin tools) live in the gateway im.env, seeded from
+# config/im.env and sourced by ExecStart. The unit keeps only the host
 # plumbing below: HOME, PATH, the dbus guard and the exec_cmd whitelist escape
 # hatch.
 
@@ -47,7 +47,7 @@ Environment=PATH=__TOPSAILAI_BIN_DIR__:/usr/local/bin:/usr/bin:/bin:/opt/go/bin:
 # fast, so glab proceeds without a keyring; its output is byte-identical either
 # way. Verified: five glab runs added 7 daemons without this line and 0 with it.
 #
-# This is set here rather than in config/weixin.env because ExecStart sources
+# This is set here rather than in config/im.env because ExecStart sources
 # that file with `set -a`, so a value there would override this one.
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent-bus-socket
 
@@ -60,9 +60,9 @@ Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent-bus-socket
 # for the same `set -a` reason as the line above.
 Environment=TOPSAILAI_CMD_ENV_KEYS=DBUS_SESSION_BUS_ADDRESS
 
-# config/weixin.env uses ${VAR:-default} so an operator export wins over the
+# config/im.env uses ${VAR:-default} so an operator export wins over the
 # file. systemd's EnvironmentFile does NOT expand that shell syntax: it would
-# pass the literal text "${TOPSAILAI_WEIXIN_BASE_URL:-}" as the value, which
+# pass the literal text "${TOPSAILAI_IM_BASE_URL:-}" as the value, which
 # produced a garbage base URL and crashed the listener on startup. The file is
 # therefore sourced by bash, which is what it was written for.
 # Every start path, including boot and failover-driven `systemctl start`, runs
@@ -70,16 +70,16 @@ Environment=TOPSAILAI_CMD_ENV_KEYS=DBUS_SESSION_BUS_ADDRESS
 # precise error instead of submitting sessions whose agents immediately exit.
 # The preflight receives the gateway env file so it validates the same workspace
 # the listener will use, not the template default.
-ExecStartPre=__PROJECT_DIR__/scripts/service-preflight.sh __PROJECT_DIR__ __TOPSAILAI_BIN_DIR__ __UV__ __GATEWAY_DIR__/weixin.env
+ExecStartPre=__PROJECT_DIR__/scripts/service-preflight.sh __PROJECT_DIR__ __TOPSAILAI_BIN_DIR__ __UV__ __GATEWAY_DIR__/im.env
 # PROJECT_DIR and GATEWAY_DIR are shell variables, not exported ones: the sourced
 # file uses them to derive its defaults, and `set -a` only exports assignments
 # made after it, so neither leaks into the listener's environment.
-ExecStart=/bin/bash -c 'PROJECT_DIR=__PROJECT_DIR__ GATEWAY_DIR=__GATEWAY_DIR__; set -a; . __GATEWAY_DIR__/weixin.env; set +a; exec __UV__ run --quiet python listener/weixin_listener.py'
+ExecStart=/bin/bash -c 'PROJECT_DIR=__PROJECT_DIR__ GATEWAY_DIR=__GATEWAY_DIR__; set -a; . __GATEWAY_DIR__/im.env; set +a; exec __UV__ run --quiet python listener/weixin_listener.py'
 
 # KillMode=process, NOT control-group. systemd sends SIGTERM to every process in
 # the service cgroup for both `restart` and `stop`, so control-group killed the
 # agent on every restart. Measured on 2026-11-25: the agent's supervisor and the
-# agent itself both sat in /system.slice/topsailai-weixin.service, and the restart
+# agent itself both sat in /system.slice/topsailai-im.service, and the restart
 # at 18:40:27 killed the agent before the listener's shutdown hook could run; the
 # hook then logged `target_not_alive`. PPID 1 does not mean cgroup escape: the CLI
 # supervisor is reparented to init but stays in this cgroup.
@@ -112,7 +112,7 @@ PrivateTmp=no
 
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=topsailai-weixin
+SyslogIdentifier=topsailai-im
 
 [Install]
 WantedBy=multi-user.target

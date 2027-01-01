@@ -118,7 +118,7 @@ def _row(**overrides) -> dict:
         "session_id": SESSION,
         "pid": 4242,
         "status": "input",
-        "project_workspace": "/srv/projects/topsailai-weixin",
+        "project_workspace": "/srv/projects/topsailai-im",
         "last_stats": {"current_time": "2026-11-25T13:00:00+08:00"},
         "total_usage_tokens": 128_000,
     }

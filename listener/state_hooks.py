@@ -59,26 +59,26 @@ PASSTHROUGH_ENV = (
     "LC_ALL",
     "TZ",
     "TMPDIR",
-    "TOPSAILAI_WEIXIN_STATE_DIR",
-    "TOPSAILAI_WEIXIN_BRIDGE_SOCKET",
-    "TOPSAILAI_WEIXIN_WORKSPACE",
-    "TOPSAILAI_WEIXIN_ALLOWED_USERS",
-    "TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT",
-    "TOPSAILAI_WEIXIN_LOG_PATH",
-    "TOPSAILAI_WEIXIN_AGENT_TARGET_PATH",
+    "TOPSAILAI_IM_STATE_DIR",
+    "TOPSAILAI_IM_BRIDGE_SOCKET",
+    "TOPSAILAI_IM_WORKSPACE",
+    "TOPSAILAI_IM_ALLOWED_USERS",
+    "TOPSAILAI_IM_NOTIFY_RECIPIENT",
+    "TOPSAILAI_IM_LOG_PATH",
+    "TOPSAILAI_IM_AGENT_TARGET_PATH",
 )
 
 # The transition payload, one environment variable per field. The names carry
 # the project prefix so a script can tell them from its own configuration.
 PAYLOAD_ENV = {
-    "previous_state": "TOPSAILAI_WEIXIN_HOOK_PREVIOUS_STATE",
-    "state": "TOPSAILAI_WEIXIN_HOOK_STATE",
-    "session_id": "TOPSAILAI_WEIXIN_HOOK_SESSION_ID",
-    "session_name": "TOPSAILAI_WEIXIN_HOOK_SESSION_NAME",
-    "endpoint": "TOPSAILAI_WEIXIN_HOOK_ENDPOINT",
-    "workspace": "TOPSAILAI_WEIXIN_HOOK_WORKSPACE",
-    "observed_at_ms": "TOPSAILAI_WEIXIN_HOOK_OBSERVED_AT_MS",
-    "report": "TOPSAILAI_WEIXIN_HOOK_REPORT",
+    "previous_state": "TOPSAILAI_IM_HOOK_PREVIOUS_STATE",
+    "state": "TOPSAILAI_IM_HOOK_STATE",
+    "session_id": "TOPSAILAI_IM_HOOK_SESSION_ID",
+    "session_name": "TOPSAILAI_IM_HOOK_SESSION_NAME",
+    "endpoint": "TOPSAILAI_IM_HOOK_ENDPOINT",
+    "workspace": "TOPSAILAI_IM_HOOK_WORKSPACE",
+    "observed_at_ms": "TOPSAILAI_IM_HOOK_OBSERVED_AT_MS",
+    "report": "TOPSAILAI_IM_HOOK_REPORT",
 }
 
 LogWrite = Callable[[str], None]

@@ -11,7 +11,7 @@ import sys
 PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 for relative in (
-    "plugin_weixin",
+    "plugin_im",
     "listener",
     "im_bridge",
     "endpoints/weixin",

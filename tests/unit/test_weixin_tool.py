@@ -74,8 +74,8 @@ def bridge_factory(socket_dir, monkeypatch):
     def make(reply):
         bridge = FakeBridge(reply)
         created.append(bridge)
-        monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", bridge.socket_path)
-        monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "3000")
+        monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", bridge.socket_path)
+        monkeypatch.setenv("TOPSAILAI_IM_TIMEOUT_MS", "3000")
         return bridge
 
     yield make
@@ -136,7 +136,7 @@ def test_send_rejects_empty_arguments(bridge_factory):
 def test_send_missing_bridge_is_actionable(monkeypatch, socket_dir):
     """A missing listener must produce a hint that names the next step."""
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
+        "TOPSAILAI_IM_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
     )
     result = im_tool.send("user@im.wechat", "hello")
     assert result.startswith("error:")
@@ -186,9 +186,9 @@ def test_status_reports_fields(bridge_factory):
 def test_config_defaults(monkeypatch):
     """Configuration must fall back to documented defaults."""
     for name in (
-        "TOPSAILAI_WEIXIN_STATE_DIR",
-        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET",
-        "TOPSAILAI_WEIXIN_TIMEOUT_MS",
+        "TOPSAILAI_IM_STATE_DIR",
+        "TOPSAILAI_IM_BRIDGE_SOCKET",
+        "TOPSAILAI_IM_TIMEOUT_MS",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -199,10 +199,10 @@ def test_config_defaults(monkeypatch):
 
 def test_config_rejects_bad_timeout(monkeypatch):
     """A malformed timeout must fall back instead of crashing."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "not-a-number")
+    monkeypatch.setenv("TOPSAILAI_IM_TIMEOUT_MS", "not-a-number")
     assert im_tool._load_config().timeout_s == pytest.approx(15.0)
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "-5")
+    monkeypatch.setenv("TOPSAILAI_IM_TIMEOUT_MS", "-5")
     assert im_tool._load_config().timeout_s == pytest.approx(15.0)
 
 

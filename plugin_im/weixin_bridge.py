@@ -32,7 +32,7 @@ try:
 except ImportError:  # Loaded as a top-level module, as the unit tests do.
     import weixin_direct_store
 
-DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".topsailai-weixin")
+DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".topsailai-im")
 DEFAULT_TIMEOUT_MS = 15000
 
 
@@ -62,13 +62,13 @@ def load_config() -> BridgeConfig:
     Returns:
         BridgeConfig: The resolved socket path, timeout and store URL.
     """
-    state_dir = os.environ.get("TOPSAILAI_WEIXIN_STATE_DIR") or DEFAULT_STATE_DIR
+    state_dir = os.environ.get("TOPSAILAI_IM_STATE_DIR") or DEFAULT_STATE_DIR
     socket_path = (
-        os.environ.get("TOPSAILAI_WEIXIN_BRIDGE_SOCKET")
+        os.environ.get("TOPSAILAI_IM_BRIDGE_SOCKET")
         or os.path.join(state_dir, "bridge.sock")
     )
 
-    raw_timeout = os.environ.get("TOPSAILAI_WEIXIN_TIMEOUT_MS") or ""
+    raw_timeout = os.environ.get("TOPSAILAI_IM_TIMEOUT_MS") or ""
     try:
         timeout_ms = int(raw_timeout) if raw_timeout else DEFAULT_TIMEOUT_MS
     except ValueError:

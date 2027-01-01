@@ -247,10 +247,10 @@ def test_restore_ignores_an_empty_entry(tmp_path):
 def test_the_config_defaults_are_usable(monkeypatch):
     """Persistence is on by default, so a restart is invisible without setup."""
     for name in (
-        "TOPSAILAI_WEIXIN_STATE_DIR",
-        "TOPSAILAI_WEIXIN_CONTEXT_TOKENS",
-        "TOPSAILAI_WEIXIN_CONTEXT_TOKENS_PATH",
-        "TOPSAILAI_WEIXIN_CONTEXT_TOKENS_MAX",
+        "TOPSAILAI_IM_STATE_DIR",
+        "TOPSAILAI_IM_CONTEXT_TOKENS",
+        "TOPSAILAI_IM_CONTEXT_TOKENS_PATH",
+        "TOPSAILAI_IM_CONTEXT_TOKENS_MAX",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -264,10 +264,10 @@ def test_the_config_defaults_are_usable(monkeypatch):
 def test_the_config_reads_the_operator_overrides(monkeypatch, tmp_path):
     """The operator can move the file, raise the bound, or turn it off."""
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_CONTEXT_TOKENS_PATH", str(tmp_path / "tokens.json")
+        "TOPSAILAI_IM_CONTEXT_TOKENS_PATH", str(tmp_path / "tokens.json")
     )
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_CONTEXT_TOKENS_MAX", "7")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_CONTEXT_TOKENS", "false")
+    monkeypatch.setenv("TOPSAILAI_IM_CONTEXT_TOKENS_MAX", "7")
+    monkeypatch.setenv("TOPSAILAI_IM_CONTEXT_TOKENS", "false")
 
     resolved = listener_config.load_config()
 

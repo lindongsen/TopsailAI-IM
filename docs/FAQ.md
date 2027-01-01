@@ -4,7 +4,7 @@ author: DawsonLin
 workspace: .
 ProjectFolder: .
 ProjectRootFolder: .
-ProjectCode: topsailai-weixin
+ProjectCode: topsailai-im
 programming_language: python
 ---
 
@@ -80,7 +80,7 @@ The watcher is enabled by default and reports only transitions from `running` to
 
 ### Usage notes
 
-- The watcher is configured through the `TOPSAILAI_WEIXIN_WATCHER_*` environment variables documented in `Environment_Variables.md`.
+- The watcher is configured through the `TOPSAILAI_IM_WATCHER_*` environment variables documented in `Environment_Variables.md`.
 - The watcher is implemented in `listener/cluster_state_watcher.py` and is wired into the listener lifecycle in `listener/weixin_listener.py`.
 - The watcher is part of the S-07 boundary documented in `Contract.md`.
 - The byte budget is a code constant (`MAX_TEXT_BYTES`). If the platform limit

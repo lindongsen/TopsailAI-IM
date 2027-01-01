@@ -26,7 +26,7 @@ import pytest
 PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 HOOK_PATH = os.path.join(PROJECT_DIR, "hooks", "weixin_summary_notify.py")
 MAKEFILE_PATH = os.path.join(PROJECT_DIR, "Makefile")
-ENV_PATH = os.path.join(PROJECT_DIR, "config", "weixin.env")
+ENV_PATH = os.path.join(PROJECT_DIR, "config", "im.env")
 
 
 def _load_hook():
@@ -51,11 +51,11 @@ def isolate_env(monkeypatch):
         "TOPSAILAI_SESSION_ID",
         "TOPSAILAI_AGENT_NAME",
         "TOPSAILAI_TASK_ID",
-        "TOPSAILAI_WEIXIN_ALLOWED_USERS",
-        "TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT",
-        "TOPSAILAI_WEIXIN_STATE_DIR",
-        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET",
-        "TOPSAILAI_WEIXIN_TIMEOUT_MS",
+        "TOPSAILAI_IM_ALLOWED_USERS",
+        "TOPSAILAI_IM_NOTIFY_RECIPIENT",
+        "TOPSAILAI_IM_STATE_DIR",
+        "TOPSAILAI_IM_BRIDGE_SOCKET",
+        "TOPSAILAI_IM_TIMEOUT_MS",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -257,13 +257,13 @@ def test_identity_falls_back_to_unknown(hook):
 
 
 def test_recipient_is_first_allowed_user(hook, monkeypatch):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a,user-b")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a,user-b")
     assert hook.resolve_recipient() == "user-a"
 
 
 def test_recipient_override_wins(hook, monkeypatch):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT", "user-z")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_NOTIFY_RECIPIENT", "user-z")
     assert hook.resolve_recipient() == "user-z"
 
 
@@ -272,7 +272,7 @@ def test_recipient_is_empty_without_configuration(hook):
 
 
 def test_timeout_is_capped_for_the_hook_deadline(hook, monkeypatch):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "15000")
+    monkeypatch.setenv("TOPSAILAI_IM_TIMEOUT_MS", "15000")
     assert hook.resolve_timeout_s() == hook.MAX_TIMEOUT_MS / 1000.0
 
 
@@ -289,8 +289,8 @@ def test_main_sends_one_send_request(hook, monkeypatch):
         return {"ok": True}
 
     monkeypatch.setattr(hook, "call_bridge", fake_call)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
     monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "wx-dev")
 
     result = hook.main(hook_context=_context(_before("user2agent")))
@@ -309,9 +309,9 @@ def test_main_skips_without_recipient(hook, monkeypatch, capsys):
 
 
 def test_main_survives_missing_socket(hook, monkeypatch, capsys):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/does-not-exist-summary.sock"
+        "TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/does-not-exist-summary.sock"
     )
     result = hook.main(hook_context=_context(_before("user2agent")))
     assert result["sent"] is False
@@ -326,8 +326,8 @@ def test_main_survives_a_hanging_bridge(hook, monkeypatch, capsys):
         raise socket_module.timeout("timed out")
 
     monkeypatch.setattr(hook, "call_bridge", fake_call)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
 
     result = hook.main(hook_context=_context(_before("user2agent")))
     assert result["sent"] is False
@@ -338,8 +338,8 @@ def test_main_survives_bridge_refusal(hook, monkeypatch, capsys):
     monkeypatch.setattr(
         hook, "call_bridge", lambda *a, **k: {"ok": False, "error": "no context token"}
     )
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
     result = hook.main(hook_context=_context(_after_apply("user2agent")))
     assert result["sent"] is False
     assert "not sent" in capsys.readouterr().err
@@ -379,8 +379,8 @@ def test_main_does_not_send_a_member_summary(hook, monkeypatch, capsys):
         return {"ok": True}
 
     monkeypatch.setattr(hook, "call_bridge", fake_call)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
     monkeypatch.setenv("TOPSAILAI_TASK_ID", "20261211195828-33")
 
     result = hook.main(hook_context=_context(_before("user2agent")))
@@ -398,8 +398,8 @@ def test_main_still_sends_a_manager_summary(hook, monkeypatch):
         return {"ok": True}
 
     monkeypatch.setattr(hook, "call_bridge", fake_call)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
     monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "TopsailAI")
 
     result = hook.main(hook_context=_context(_before("user2agent")))
@@ -416,7 +416,7 @@ def test_control_feature_is_wired_into_the_package_allowlist():
 
 
 def test_control_env_template_binds_the_eight_summary_points():
-    """Control test: fails when the summary points are dropped from weixin.env."""
+    """Control test: fails when the summary points are dropped from im.env."""
     with open(ENV_PATH, "r", encoding="utf-8") as handle:
         env_file = handle.read()
     for layer in ("user2agent", "agent2llm"):

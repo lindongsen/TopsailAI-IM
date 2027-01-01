@@ -12,7 +12,7 @@ listener package stays untouched:
 1. The package declares the listener as a dependency, installs under its own
    root, and declares its config template as a conffile.
 2. The unit loads the environment the same way the listener unit does: bash
-   sources the gateway weixin.env first and the im_web template second, so the
+   sources the gateway im.env first and the im_web template second, so the
    listen address and the port come from the file and are never hardcoded.
 3. postinst enables and starts the unit, and runs as the listener's account,
    because the bridge socket is mode 0600 and owned by that account.
@@ -39,13 +39,13 @@ CONTROL_PATH = os.path.join(PROJECT_DIR, "deploy", "deb-im-web", "control")
 CONFFILES_PATH = os.path.join(PROJECT_DIR, "deploy", "deb-im-web", "conffiles")
 POSTINST_PATH = os.path.join(PROJECT_DIR, "deploy", "deb-im-web", "postinst")
 PRERM_PATH = os.path.join(PROJECT_DIR, "deploy", "deb-im-web", "prerm")
-UNIT_PATH = os.path.join(PROJECT_DIR, "deploy", "topsailai-weixin-im-web.service")
+UNIT_PATH = os.path.join(PROJECT_DIR, "deploy", "topsailai-im-web.service")
 WEB_ENV_PATH = os.path.join(PROJECT_DIR, "config", "im-web.env")
-LISTENER_ENV_PATH = os.path.join(PROJECT_DIR, "config", "weixin.env")
+LISTENER_ENV_PATH = os.path.join(PROJECT_DIR, "config", "im.env")
 
-IM_WEB_PACKAGE = "topsailai-weixin-im-web"
-IM_WEB_INSTALL_DIR = "/opt/topsailai-weixin-im-web"
-UNIT_NAME = "topsailai-weixin-im-web.service"
+IM_WEB_PACKAGE = "topsailai-im-web"
+IM_WEB_INSTALL_DIR = "/opt/topsailai-im-web"
+UNIT_NAME = "topsailai-im-web.service"
 
 
 def _read(path: str) -> str:
@@ -101,7 +101,7 @@ def _render_exec_start(tmp_path, gateway_env: str, im_web_env: str) -> str:
 
     Args:
         tmp_path: The pytest temporary directory.
-        gateway_env (str): Content of the gateway weixin.env, or "" for none.
+        gateway_env (str): Content of the gateway im.env, or "" for none.
         im_web_env (str): Content of the im_web template.
 
     Returns:
@@ -115,7 +115,7 @@ def _render_exec_start(tmp_path, gateway_env: str, im_web_env: str) -> str:
     gateway_dir.mkdir()
     (im_web_dir / "config" / "im-web.env").write_text(im_web_env, encoding="utf-8")
     if gateway_env:
-        (gateway_dir / "weixin.env").write_text(gateway_env, encoding="utf-8")
+        (gateway_dir / "im.env").write_text(gateway_env, encoding="utf-8")
 
     command = _exec_start(_read(UNIT_PATH))
     command = command.replace("__IM_WEB_DIR__", str(im_web_dir))
@@ -132,7 +132,7 @@ def _run_env(tmp_path, gateway_env: str, im_web_env: str, extra_env=None) -> dic
 
     Args:
         tmp_path: The pytest temporary directory.
-        gateway_env (str): Content of the gateway weixin.env, or "" for none.
+        gateway_env (str): Content of the gateway im.env, or "" for none.
         im_web_env (str): Content of the im_web template.
         extra_env (dict | None): Variables exported before the command runs.
 
@@ -166,7 +166,7 @@ def test_package_control_declares_the_listener_dependency():
     depends = next(
         line for line in control.splitlines() if line.startswith("Depends:")
     )
-    for name in ("topsailai-weixin", "python3", "systemd", "bash"):
+    for name in ("topsailai-im", "python3", "systemd", "bash"):
         assert name in depends, f"{name} missing from Depends: {depends}"
     assert "Version: __VERSION__" in control
     assert "Architecture: __ARCH__" in control
@@ -244,7 +244,7 @@ def test_im_web_modules_import_under_python_38():
             "-c",
             script,
             os.path.join(PROJECT_DIR, "endpoints", "im_web"),
-            os.path.join(PROJECT_DIR, "plugin_weixin"),
+            os.path.join(PROJECT_DIR, "plugin_im"),
         ],
         capture_output=True,
         text=True,
@@ -272,10 +272,10 @@ def test_unit_runs_the_system_interpreter_without_uv():
     assert "Environment=HOME=__HOME__" in unit
     assert "Restart=always" in unit
     assert "WantedBy=multi-user.target" in unit
-    assert "SyslogIdentifier=topsailai-weixin-im-web" in unit
+    assert "SyslogIdentifier=topsailai-im-web" in unit
     assert "PrivateTmp=no" in unit
     assert "NoNewPrivileges=yes" in unit
-    assert "After=network-online.target topsailai-weixin.service" in unit
+    assert "After=network-online.target topsailai-im.service" in unit
 
 
 def test_unit_publishes_the_ledger_cli_directory_on_its_path():
@@ -316,7 +316,7 @@ def _run_cli_directory_resolution(tmp_path, path_dirs, dpkg_listing):
     """
     postinst = _read(POSTINST_PATH)
     start = postinst.index("# --- topsailai-data CLI directory")
-    end = postinst.index("# --- Legacy configuration migration")
+    end = postinst.index("# --- Unit")
     block = postinst[start:end]
 
     bin_dir = tmp_path / "fakebin"
@@ -333,7 +333,7 @@ def _run_cli_directory_resolution(tmp_path, path_dirs, dpkg_listing):
 
     script = (
         "set -euo pipefail\n"
-        'function log() { echo "[topsailai-weixin-im-web] $*"; }\n'
+        'function log() { echo "[topsailai-im-web] $*"; }\n'
         + block
         + '\nprintf "RESULT=%s\\n" "${TOPSAILAI_DATA_BIN_DIR}"\n'
     )
@@ -396,18 +396,18 @@ def test_unit_sources_the_gateway_env_before_the_im_web_template():
 
     assert "set -a" in command
     assert "set +a" in command
-    gateway_index = command.index("__GATEWAY_DIR__/weixin.env")
+    gateway_index = command.index("__GATEWAY_DIR__/im.env")
     im_web_index = command.index("__IM_WEB_DIR__/config/im-web.env")
     assert gateway_index < im_web_index, "the gateway env must be sourced first"
-    assert "if [ -f __GATEWAY_DIR__/weixin.env ]" in command
+    assert "if [ -f __GATEWAY_DIR__/im.env ]" in command
 
 
 def test_unit_hardcodes_neither_the_host_nor_the_port():
     """Both values come from the env file, so the unit names neither."""
     unit = _directives(_read(UNIT_PATH))
 
-    assert "TOPSAILAI_WEIXIN_IM_WEB_HOST" not in unit
-    assert "TOPSAILAI_WEIXIN_IM_WEB_PORT" not in unit
+    assert "TOPSAILAI_IM_IM_WEB_HOST" not in unit
+    assert "TOPSAILAI_IM_IM_WEB_PORT" not in unit
     assert "8787" not in unit
     assert "127.0.0.1" not in unit
 
@@ -417,10 +417,10 @@ def test_im_web_env_template_declares_the_channel_keys_with_code_defaults():
     template = _read(WEB_ENV_PATH)
 
     expected = {
-        "TOPSAILAI_WEIXIN_IM_WEB_HOST": im_web_config.DEFAULT_HOST,
-        "TOPSAILAI_WEIXIN_IM_WEB_PORT": str(im_web_config.DEFAULT_PORT),
-        "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES": str(im_web_config.DEFAULT_MAX_MESSAGES),
-        "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS": ",".join(
+        "TOPSAILAI_IM_IM_WEB_HOST": im_web_config.DEFAULT_HOST,
+        "TOPSAILAI_IM_IM_WEB_PORT": str(im_web_config.DEFAULT_PORT),
+        "TOPSAILAI_IM_IM_WEB_MAX_MESSAGES": str(im_web_config.DEFAULT_MAX_MESSAGES),
+        "TOPSAILAI_IM_IM_WEB_ALLOWED_HOSTS": ",".join(
             im_web_config.DEFAULT_ALLOWED_HOSTS
         ),
     }
@@ -430,7 +430,7 @@ def test_im_web_env_template_declares_the_channel_keys_with_code_defaults():
 
     # The upload directory has no constant default: the code derives it from the
     # listener's media directory, so the template declares it empty.
-    upload = "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR"
+    upload = "TOPSAILAI_IM_IM_WEB_UPLOAD_DIR"
     assert f'{upload}="${{{upload}:-}}"' in template, "missing upload dir declaration"
 
     # The metadata switch is a boolean: the code default is False, so the
@@ -467,13 +467,13 @@ def test_listener_env_no_longer_declares_the_im_web_keys():
     listener_env = _read(LISTENER_ENV_PATH)
 
     for name in (
-        "TOPSAILAI_WEIXIN_IM_WEB_HOST",
-        "TOPSAILAI_WEIXIN_IM_WEB_PORT",
-        "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES",
-        "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS",
+        "TOPSAILAI_IM_IM_WEB_HOST",
+        "TOPSAILAI_IM_IM_WEB_PORT",
+        "TOPSAILAI_IM_IM_WEB_MAX_MESSAGES",
+        "TOPSAILAI_IM_IM_WEB_ALLOWED_HOSTS",
     ):
         assert f'{name}="' not in listener_env, (
-            f"{name} must live in config/im-web.env, not config/weixin.env"
+            f"{name} must live in config/im-web.env, not config/im.env"
         )
 
 
@@ -481,23 +481,23 @@ def test_unit_environment_yields_the_code_defaults(tmp_path):
     """An empty gateway file still starts the channel on the code defaults."""
     env = _run_env(tmp_path, "", _read(WEB_ENV_PATH))
 
-    assert env["TOPSAILAI_WEIXIN_IM_WEB_HOST"] == im_web_config.DEFAULT_HOST
-    assert env["TOPSAILAI_WEIXIN_IM_WEB_PORT"] == str(im_web_config.DEFAULT_PORT)
-    assert env["TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES"] == str(
+    assert env["TOPSAILAI_IM_IM_WEB_HOST"] == im_web_config.DEFAULT_HOST
+    assert env["TOPSAILAI_IM_IM_WEB_PORT"] == str(im_web_config.DEFAULT_PORT)
+    assert env["TOPSAILAI_IM_IM_WEB_MAX_MESSAGES"] == str(
         im_web_config.DEFAULT_MAX_MESSAGES
     )
-    assert env["TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS"] == ",".join(
+    assert env["TOPSAILAI_IM_IM_WEB_ALLOWED_HOSTS"] == ",".join(
         im_web_config.DEFAULT_ALLOWED_HOSTS
     )
 
 
 def test_unit_environment_lets_the_gateway_file_override_the_port(tmp_path):
     """A port set in the gateway file wins over the im_web template's default."""
-    gateway_env = 'TOPSAILAI_WEIXIN_IM_WEB_PORT="${TOPSAILAI_WEIXIN_IM_WEB_PORT:-9999}"\n'
+    gateway_env = 'TOPSAILAI_IM_IM_WEB_PORT="${TOPSAILAI_IM_IM_WEB_PORT:-9999}"\n'
     env = _run_env(tmp_path, gateway_env, _read(WEB_ENV_PATH))
 
-    assert env["TOPSAILAI_WEIXIN_IM_WEB_PORT"] == "9999"
-    assert env["TOPSAILAI_WEIXIN_IM_WEB_HOST"] == im_web_config.DEFAULT_HOST
+    assert env["TOPSAILAI_IM_IM_WEB_PORT"] == "9999"
+    assert env["TOPSAILAI_IM_IM_WEB_HOST"] == im_web_config.DEFAULT_HOST
 
 
 def test_unit_environment_lets_an_exported_value_win(tmp_path):
@@ -506,10 +506,10 @@ def test_unit_environment_lets_an_exported_value_win(tmp_path):
         tmp_path,
         "",
         _read(WEB_ENV_PATH),
-        extra_env={"TOPSAILAI_WEIXIN_IM_WEB_PORT": "9123"},
+        extra_env={"TOPSAILAI_IM_IM_WEB_PORT": "9123"},
     )
 
-    assert env["TOPSAILAI_WEIXIN_IM_WEB_PORT"] == "9123"
+    assert env["TOPSAILAI_IM_IM_WEB_PORT"] == "9123"
 
 
 def test_unit_environment_does_not_leak_the_shell_helpers(tmp_path):
@@ -524,7 +524,7 @@ def test_postinst_enables_and_starts_the_unit():
     """Installing the package must leave the channel running."""
     postinst = _read(POSTINST_PATH)
 
-    assert 'UNIT_NAME="topsailai-weixin-im-web.service"' in postinst
+    assert 'UNIT_NAME="topsailai-im-web.service"' in postinst
     assert 'UNIT_TARGET="/etc/systemd/system/${UNIT_NAME}"' in postinst
     assert "systemctl daemon-reload" in postinst
     assert 'systemctl enable "${UNIT_NAME}"' in postinst
@@ -537,102 +537,23 @@ def test_postinst_runs_as_the_listener_account():
     """The bridge socket is mode 0600, so the channel needs the same account."""
     postinst = _read(POSTINST_PATH)
 
-    assert 'LISTENER_UNIT="/etc/systemd/system/topsailai-weixin.service"' in postinst
+    assert 'LISTENER_UNIT="/etc/systemd/system/topsailai-im.service"' in postinst
     assert "sed -n 's/^User=//p'" in postinst
     assert 'RUN_USER="root"' in postinst
     assert "getent passwd" in postinst
 
 
-def _run_legacy_migration(tmp_path, legacy_env: str):
-    """Run postinst's legacy-conffile migration against temporary directories.
+def test_postinst_carries_no_legacy_migration_or_unit_retirement():
+    """The project is unreleased, so a rename ships no compatibility layer.
 
-    The migration block is cut out of the real postinst, so the test exercises
-    the shipped code rather than a copy of it. Only the paths are redirected.
-
-    Args:
-        tmp_path: The pytest temporary directory.
-        legacy_env (str | None): Content of the old config/weixin-web.env, or
-            None when the old package was never installed.
-
-    Returns:
-        tuple: The new conffile content and the migration log output.
+    A legacy conffile migration or a legacy unit retirement would keep an older
+    spelling alive in the shipped package; neither belongs here.
     """
     postinst = _read(POSTINST_PATH)
-    start = postinst.index("function legacy_value()")
-    end = postinst.index("\nmigrate_legacy_env\n")
-    block = postinst[start:end]
 
-    legacy_dir = tmp_path / "legacy"
-    install_dir = tmp_path / "install"
-    (legacy_dir / "config").mkdir(parents=True)
-    (install_dir / "config").mkdir(parents=True)
-    if legacy_env is not None:
-        (legacy_dir / "config" / "weixin-web.env").write_text(legacy_env, encoding="utf-8")
-    env_file = install_dir / "config" / "im-web.env"
-    env_file.write_text(_read(WEB_ENV_PATH), encoding="utf-8")
-
-    script = (
-        "set -euo pipefail\n"
-        f'INSTALL_DIR="{install_dir}"\n'
-        f'LEGACY_DIR="{legacy_dir}"\n'
-        'LEGACY_ENV="${LEGACY_DIR}/config/weixin-web.env"\n'
-        'ENV_FILE="${INSTALL_DIR}/config/im-web.env"\n'
-        'function log() { echo "[topsailai-weixin-im-web] $*"; }\n'
-        + block
-        + "\nmigrate_legacy_env\n"
-    )
-    result = subprocess.run(
-        ["/bin/bash", "-c", script],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    return env_file.read_text(encoding="utf-8"), result.stdout
-
-
-def test_postinst_migrates_the_operator_values_from_the_old_conffile(tmp_path):
-    """An operator's edited values must survive the rename of the conffile."""
-    legacy = (
-        'TOPSAILAI_WEIXIN_WEB_HOST="${TOPSAILAI_WEIXIN_WEB_HOST:-192.0.2.10}"\n'
-        'TOPSAILAI_WEIXIN_WEB_PORT="${TOPSAILAI_WEIXIN_WEB_PORT:-8791}"\n'
-        'TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES="${TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES:-50}"\n'
-        'TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS="${TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS:-192.0.2.10,localhost}"\n'
-        'TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR="${TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR:-}"\n'
-    )
-
-    migrated, output = _run_legacy_migration(tmp_path, legacy)
-
-    assert 'TOPSAILAI_WEIXIN_IM_WEB_HOST="192.0.2.10"' in migrated
-    assert 'TOPSAILAI_WEIXIN_IM_WEB_PORT="8791"' in migrated
-    assert 'TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS="192.0.2.10,localhost"' in migrated
-    # A value equal to the template default keeps its default line.
-    assert 'TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES="${TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES:-50}"' in migrated
-    assert 'TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR="${TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR:-}"' in migrated
-    # Only key names are logged, never the operator's values.
-    assert "TOPSAILAI_WEIXIN_IM_WEB_HOST" in output
-    assert "192.0.2.10" not in output
-
-
-def test_postinst_migration_is_a_no_op_without_the_old_conffile(tmp_path):
-    """A fresh install has no old conffile, so the template stays untouched."""
-    migrated, output = _run_legacy_migration(tmp_path, None)
-
-    assert migrated == _read(WEB_ENV_PATH)
-    assert "migrating" not in output
-
-
-def test_postinst_retires_the_legacy_unit_before_starting_the_new_one():
-    """A legacy unit left active would hold the port the new unit binds."""
-    postinst = _read(POSTINST_PATH)
-
-    assert 'LEGACY_UNIT_NAME="topsailai-weixin-web.service"' in postinst
-    assert 'systemctl stop "${LEGACY_UNIT_NAME}"' in postinst
-    assert 'systemctl disable "${LEGACY_UNIT_NAME}"' in postinst
-    assert 'rm -f "${LEGACY_UNIT_TARGET}"' in postinst
-    assert postinst.index("retire_legacy_unit") < postinst.index(
-        'systemctl start "${UNIT_NAME}"'
-    )
+    assert "LEGACY" not in postinst
+    assert "migrate_legacy_env" not in postinst
+    assert "retire_legacy_unit" not in postinst
 
 
 def test_postinst_renders_every_placeholder():
@@ -697,9 +618,9 @@ def test_makefile_im_web_payload_carries_the_channel_and_its_bridge_client():
         assert path in channel_payload, f"{path} missing from PAYLOAD_IM_WEB"
     assert "$(PAYLOAD_IM_WEB)" in web_payload
     for path in (
-        "plugin_weixin/weixin_bridge.py",
+        "plugin_im/weixin_bridge.py",
         "config/im-web.env",
-        "deploy/topsailai-weixin-im-web.service",
+        "deploy/topsailai-im-web.service",
     ):
         assert path in web_payload, f"{path} missing from IM_WEB_PAYLOAD"
 
@@ -723,8 +644,8 @@ def test_rendered_unit_passes_systemd_analyze(tmp_path):
     rendered = _read(UNIT_PATH)
     for placeholder, value in (
         ("__IM_WEB_DIR__", IM_WEB_INSTALL_DIR),
-        ("__LISTENER_DIR__", "/opt/topsailai-weixin"),
-        ("__GATEWAY_DIR__", "/var/lib/topsailai/gateway/topsailai-weixin"),
+        ("__LISTENER_DIR__", "/opt/topsailai-im"),
+        ("__GATEWAY_DIR__", "/var/lib/topsailai/gateway/im"),
         ("__USER__", "root"),
         ("__HOME__", "/var/lib/topsailai"),
         ("__TOPSAILAI_BIN_DIR__", "/topsailai/bin"),

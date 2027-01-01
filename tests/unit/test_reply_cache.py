@@ -238,18 +238,18 @@ def test_a_refused_entry_stays_queued_after_another_reply():
     assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 0
 
 def test_config_reads_the_bound_and_defaults_to_100(monkeypatch):
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_FAILED_REPLY_MAX", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_FAILED_REPLY_MAX", raising=False)
     assert config.load_config().failed_reply_max == 100
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_FAILED_REPLY_MAX", "7")
+    monkeypatch.setenv("TOPSAILAI_IM_FAILED_REPLY_MAX", "7")
     assert config.load_config().failed_reply_max == 7
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_FAILED_REPLY_MAX", "not-a-number")
+    monkeypatch.setenv("TOPSAILAI_IM_FAILED_REPLY_MAX", "not-a-number")
     assert config.load_config().failed_reply_max == 100
 
 
 def test_the_listener_state_uses_the_configured_bound(monkeypatch):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_FAILED_REPLY_MAX", "2")
+    monkeypatch.setenv("TOPSAILAI_IM_FAILED_REPLY_MAX", "2")
     resolved = config.load_config()
     cache = reply_cache.ReplyCache(max_entries=resolved.failed_reply_max)
     for index in range(4):
@@ -529,13 +529,13 @@ def test_the_flushed_record_is_bounded():
 
 
 def test_config_reads_the_dedupe_window_and_defaults_to_300(monkeypatch):
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_REPLY_DEDUPE_WINDOW_S", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_REPLY_DEDUPE_WINDOW_S", raising=False)
     assert config.load_config().reply_dedupe_window_s == 300.0
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_REPLY_DEDUPE_WINDOW_S", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_REPLY_DEDUPE_WINDOW_S", "0")
     assert config.load_config().reply_dedupe_window_s == 0.0
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_REPLY_DEDUPE_WINDOW_S", "not-a-number")
+    monkeypatch.setenv("TOPSAILAI_IM_REPLY_DEDUPE_WINDOW_S", "not-a-number")
     assert config.load_config().reply_dedupe_window_s == 300.0
 
 
@@ -619,13 +619,13 @@ def test_non_positive_ttl_falls_back_to_the_default():
 
 
 def test_config_reads_the_ttl_and_defaults_to_86400(monkeypatch):
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_FAILED_REPLY_TTL_S", raising=False)
     assert config.load_config().failed_reply_ttl_s == 86400.0
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S", "60")
+    monkeypatch.setenv("TOPSAILAI_IM_FAILED_REPLY_TTL_S", "60")
     assert config.load_config().failed_reply_ttl_s == 60.0
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S", "not-a-number")
+    monkeypatch.setenv("TOPSAILAI_IM_FAILED_REPLY_TTL_S", "not-a-number")
     assert config.load_config().failed_reply_ttl_s == 86400.0
 
 
@@ -634,11 +634,11 @@ def test_weixin_env_template_declares_the_ttl():
     import os
 
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    env_path = os.path.join(project_dir, "config", "weixin.env")
+    env_path = os.path.join(project_dir, "config", "im.env")
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
     assert (
-        'TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S="${TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S:-86400}"'
+        'TOPSAILAI_IM_FAILED_REPLY_TTL_S="${TOPSAILAI_IM_FAILED_REPLY_TTL_S:-86400}"'
     ) in env_file
 
 
@@ -779,13 +779,13 @@ def test_an_unknown_direction_is_refused():
 
 
 def test_config_reads_the_web_bound_and_defaults_to_100(monkeypatch):
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_WEB_FAILED_REPLY_MAX", raising=False)
     assert config.load_config().web_failed_reply_max == 100
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX", "7")
+    monkeypatch.setenv("TOPSAILAI_IM_WEB_FAILED_REPLY_MAX", "7")
     assert config.load_config().web_failed_reply_max == 7
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX", "not-a-number")
+    monkeypatch.setenv("TOPSAILAI_IM_WEB_FAILED_REPLY_MAX", "not-a-number")
     assert config.load_config().web_failed_reply_max == 100
 
 
@@ -794,11 +794,11 @@ def test_weixin_env_template_declares_the_web_bound():
     import os
 
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    env_path = os.path.join(project_dir, "config", "weixin.env")
+    env_path = os.path.join(project_dir, "config", "im.env")
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
     assert (
-        'TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX="${TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX:-100}"'
+        'TOPSAILAI_IM_WEB_FAILED_REPLY_MAX="${TOPSAILAI_IM_WEB_FAILED_REPLY_MAX:-100}"'
     ) in env_file
 
 

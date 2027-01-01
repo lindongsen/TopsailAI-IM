@@ -259,7 +259,7 @@ def channel(tmp_path):
 
 SEND_HEADERS = {
     "Content-Type": "application/json",
-    "X-Requested-With": "topsailai-weixin-im-web",
+    "X-Requested-With": "topsailai-im-web",
 }
 
 
@@ -607,7 +607,7 @@ def test_send_requires_the_json_content_type(channel):
     status, body = channel.post(
         "/api/send",
         {"text": "hello"},
-        {"Content-Type": "text/plain", "X-Requested-With": "topsailai-weixin-im-web"},
+        {"Content-Type": "text/plain", "X-Requested-With": "topsailai-im-web"},
     )
 
     assert status == 415
@@ -652,19 +652,19 @@ def test_oversized_body_is_refused(channel):
 def test_config_defaults_are_loopback(monkeypatch):
     """The channel must bind loopback and read the operator from the allowlist."""
     for name in (
-        "TOPSAILAI_WEIXIN_IM_WEB_HOST",
-        "TOPSAILAI_WEIXIN_IM_WEB_PORT",
-        "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES",
-        "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS",
-        "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR",
-        "TOPSAILAI_WEIXIN_IM_WEB_SHOW_META",
-        "TOPSAILAI_WEIXIN_LEDGER_OBJECT",
-        "TOPSAILAI_WEIXIN_MEDIA_DIR",
-        "TOPSAILAI_WEIXIN_STATE_DIR",
-        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET",
+        "TOPSAILAI_IM_IM_WEB_HOST",
+        "TOPSAILAI_IM_IM_WEB_PORT",
+        "TOPSAILAI_IM_IM_WEB_MAX_MESSAGES",
+        "TOPSAILAI_IM_IM_WEB_ALLOWED_HOSTS",
+        "TOPSAILAI_IM_IM_WEB_UPLOAD_DIR",
+        "TOPSAILAI_IM_IM_WEB_SHOW_META",
+        "TOPSAILAI_IM_LEDGER_OBJECT",
+        "TOPSAILAI_IM_MEDIA_DIR",
+        "TOPSAILAI_IM_STATE_DIR",
+        "TOPSAILAI_IM_BRIDGE_SOCKET",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", " user-a , user-b ")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", " user-a , user-b ")
 
     resolved = im_web_config.load_config()
 
@@ -679,14 +679,14 @@ def test_config_defaults_are_loopback(monkeypatch):
 
 def test_config_show_meta_is_off_by_default(monkeypatch):
     """The metadata line is hidden unless the operator turns it on."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_IM_WEB_SHOW_META", raising=False)
 
     assert im_web_config.load_config().show_meta is False
 
 
 def test_config_show_meta_is_on_when_the_flag_is_set(monkeypatch):
     """A truthy flag turns the metadata line on."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", "1")
+    monkeypatch.setenv("TOPSAILAI_IM_IM_WEB_SHOW_META", "1")
 
     assert im_web_config.load_config().show_meta is True
 
@@ -694,49 +694,49 @@ def test_config_show_meta_is_on_when_the_flag_is_set(monkeypatch):
 def test_config_show_meta_accepts_the_other_true_spellings(monkeypatch):
     """The flag reads the same spellings the listener's boolean flags use."""
     for value in ("true", "yes", "on", "TRUE"):
-        monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", value)
+        monkeypatch.setenv("TOPSAILAI_IM_IM_WEB_SHOW_META", value)
 
         assert im_web_config.load_config().show_meta is True
 
 
 def test_config_time_format_defaults_to_local(monkeypatch):
     """The timestamp shows the message's own local time unless configured."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_IM_WEB_TIME_FORMAT", raising=False)
 
     assert im_web_config.load_config().time_format == "local"
 
 
 def test_config_time_format_accepts_relative(monkeypatch):
     """The relative mode is selected by its exact spelling."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT", "relative")
+    monkeypatch.setenv("TOPSAILAI_IM_IM_WEB_TIME_FORMAT", "relative")
 
     assert im_web_config.load_config().time_format == "relative"
 
 
 def test_config_time_format_is_case_insensitive(monkeypatch):
     """The mode reads regardless of the operator's capitalisation."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT", "RELATIVE")
+    monkeypatch.setenv("TOPSAILAI_IM_IM_WEB_TIME_FORMAT", "RELATIVE")
 
     assert im_web_config.load_config().time_format == "relative"
 
 
 def test_config_time_format_falls_back_on_an_unknown_value(monkeypatch):
     """An unknown mode falls back to local instead of reaching the page."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT", "epoch")
+    monkeypatch.setenv("TOPSAILAI_IM_IM_WEB_TIME_FORMAT", "epoch")
 
     assert im_web_config.load_config().time_format == "local"
 
 
 def test_config_time_format_falls_back_on_an_empty_value(monkeypatch):
     """An empty value means unset, so the default decides."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT", "   ")
+    monkeypatch.setenv("TOPSAILAI_IM_IM_WEB_TIME_FORMAT", "   ")
 
     assert im_web_config.load_config().time_format == "local"
 
 
 def test_config_ledger_cli_defaults_to_the_bare_name(monkeypatch):
     """The bare CLI name is the default, resolved through the unit's PATH."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_LEDGER_CLI", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_LEDGER_CLI", raising=False)
 
     assert im_web_config.load_config().ledger_cli == im_web_config.DEFAULT_LEDGER_CLI
     assert im_web_config.DEFAULT_LEDGER_CLI == "topsailai-data"
@@ -744,14 +744,14 @@ def test_config_ledger_cli_defaults_to_the_bare_name(monkeypatch):
 
 def test_config_ledger_cli_accepts_an_absolute_path(monkeypatch):
     """An operator whose CLI lives off the unit's PATH names it explicitly."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_LEDGER_CLI", "/opt/custom/bin/topsailai-data")
+    monkeypatch.setenv("TOPSAILAI_IM_LEDGER_CLI", "/opt/custom/bin/topsailai-data")
 
     assert im_web_config.load_config().ledger_cli == "/opt/custom/bin/topsailai-data"
 
 
 def test_config_ledger_cli_falls_back_on_an_empty_value(monkeypatch):
     """An empty value means unset, so the bare name decides."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_LEDGER_CLI", "   ")
+    monkeypatch.setenv("TOPSAILAI_IM_LEDGER_CLI", "   ")
 
     assert im_web_config.load_config().ledger_cli == im_web_config.DEFAULT_LEDGER_CLI
 
@@ -759,22 +759,22 @@ def test_config_ledger_cli_falls_back_on_an_empty_value(monkeypatch):
 def test_config_show_meta_is_off_for_every_false_spelling(monkeypatch):
     """An explicit false spelling keeps the metadata line hidden."""
     for value in ("0", "false", "no", "off", "FALSE"):
-        monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", value)
+        monkeypatch.setenv("TOPSAILAI_IM_IM_WEB_SHOW_META", value)
 
         assert im_web_config.load_config().show_meta is False
 
 
 def test_config_show_meta_falls_back_on_an_empty_value(monkeypatch):
     """An empty value means unset, so the default decides."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_SHOW_META", "   ")
+    monkeypatch.setenv("TOPSAILAI_IM_IM_WEB_SHOW_META", "   ")
 
     assert im_web_config.load_config().show_meta is False
 
 
 def test_config_upload_dir_follows_the_media_dir(monkeypatch, tmp_path):
     """An operator who moved the media root moves the upload directory with it."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR", raising=False)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_MEDIA_DIR", str(tmp_path / "media"))
+    monkeypatch.delenv("TOPSAILAI_IM_IM_WEB_UPLOAD_DIR", raising=False)
+    monkeypatch.setenv("TOPSAILAI_IM_MEDIA_DIR", str(tmp_path / "media"))
 
     resolved = im_web_config.load_config()
 
@@ -783,56 +783,48 @@ def test_config_upload_dir_follows_the_media_dir(monkeypatch, tmp_path):
 
 def test_config_upload_dir_explicit_value_wins(monkeypatch, tmp_path):
     """An explicit upload directory is used as given."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR", str(tmp_path / "up"))
+    monkeypatch.setenv("TOPSAILAI_IM_IM_WEB_UPLOAD_DIR", str(tmp_path / "up"))
 
     assert im_web_config.load_config().upload_dir == str(tmp_path / "up")
 
 
 def test_config_clamps_the_message_bound(monkeypatch):
     """A bound above the bridge limit must be clamped, not rejected by it."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES", "999")
+    monkeypatch.setenv("TOPSAILAI_IM_IM_WEB_MAX_MESSAGES", "999")
 
     assert im_web_config.load_config().max_messages == 50
 
 
-def test_config_reads_the_legacy_env_names(monkeypatch, tmp_path):
-    """An operator conffile written before the rename still configures the channel."""
+def test_config_ignores_an_older_env_spelling(monkeypatch, tmp_path):
+    """No compatibility layer: an older spelling configures nothing."""
     for name in (
-        "TOPSAILAI_WEIXIN_IM_WEB_HOST",
-        "TOPSAILAI_WEIXIN_IM_WEB_PORT",
-        "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES",
-        "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS",
-        "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR",
-        "TOPSAILAI_WEIXIN_LEDGER_OBJECT",
+        "TOPSAILAI_IM_IM_WEB_HOST",
+        "TOPSAILAI_IM_IM_WEB_PORT",
+        "TOPSAILAI_IM_IM_WEB_MAX_MESSAGES",
+        "TOPSAILAI_IM_IM_WEB_ALLOWED_HOSTS",
+        "TOPSAILAI_IM_IM_WEB_UPLOAD_DIR",
+        "TOPSAILAI_IM_LEDGER_OBJECT",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_HOST", "192.0.2.10")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_PORT", "8791")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES", "20")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS", "192.0.2.10,localhost")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR", str(tmp_path / "legacy-up"))
+    monkeypatch.setenv("TOPSAILAI_IM_WEB_HOST", "192.0.2.10")
+    monkeypatch.setenv("TOPSAILAI_IM_WEB_PORT", "8791")
+    monkeypatch.setenv("TOPSAILAI_IM_WEB_MAX_MESSAGES", "20")
+    monkeypatch.setenv("TOPSAILAI_IM_WEB_ALLOWED_HOSTS", "192.0.2.10,localhost")
+    monkeypatch.setenv("TOPSAILAI_IM_WEB_UPLOAD_DIR", str(tmp_path / "legacy-up"))
 
     resolved = im_web_config.load_config()
 
-    assert resolved.host == "192.0.2.10"
-    assert resolved.port == 8791
-    assert resolved.max_messages == 20
-    assert resolved.allowed_hosts == ("192.0.2.10", "localhost")
-    assert resolved.upload_dir == str(tmp_path / "legacy-up")
-
-
-def test_config_prefers_the_new_env_name_over_the_legacy_one(monkeypatch):
-    """The new spelling wins when both are set, so a migrated conffile is authoritative."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_PORT", "9001")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WEB_PORT", "8791")
-
-    assert im_web_config.load_config().port == 9001
+    assert resolved.host == im_web_config.DEFAULT_HOST
+    assert resolved.port == im_web_config.DEFAULT_PORT
+    assert resolved.max_messages == im_web_config.DEFAULT_MAX_MESSAGES
+    assert resolved.allowed_hosts == im_web_config.DEFAULT_ALLOWED_HOSTS
+    assert resolved.upload_dir != str(tmp_path / "legacy-up")
 
 
 def test_config_falls_back_on_invalid_values(monkeypatch):
     """An invalid port or timeout must not become zero."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_IM_WEB_PORT", "not-a-port")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "-5")
+    monkeypatch.setenv("TOPSAILAI_IM_IM_WEB_PORT", "not-a-port")
+    monkeypatch.setenv("TOPSAILAI_IM_TIMEOUT_MS", "-5")
 
     resolved = im_web_config.load_config()
 
@@ -842,7 +834,7 @@ def test_config_falls_back_on_invalid_values(monkeypatch):
 
 MEDIA_HEADERS = {
     "Content-Type": "application/octet-stream",
-    "X-Requested-With": "topsailai-weixin-im-web",
+    "X-Requested-With": "topsailai-im-web",
 }
 
 
@@ -904,7 +896,7 @@ def test_upload_requires_the_octet_stream_content_type(channel):
     status, body = channel.post(
         "/api/media?name=shot.png",
         b"png-bytes",
-        {"Content-Type": "multipart/form-data", "X-Requested-With": "topsailai-weixin-im-web"},
+        {"Content-Type": "multipart/form-data", "X-Requested-With": "topsailai-im-web"},
     )
 
     assert status == 415

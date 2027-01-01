@@ -48,22 +48,22 @@ def _env_file(tmp_path, body: str):
 
 def test_read_role_returns_primary(tmp_path):
     """A primary role in the failover configuration is reported as primary."""
-    path = _env_file(tmp_path, 'TOPSAILAI_WEIXIN_FAILOVER_ROLE="primary"\n')
+    path = _env_file(tmp_path, 'TOPSAILAI_IM_FAILOVER_ROLE="primary"\n')
     assert host_identity.read_role(path) == "primary"
 
 
 def test_read_role_returns_secondary(tmp_path):
     """A secondary role is reported as secondary."""
-    path = _env_file(tmp_path, "TOPSAILAI_WEIXIN_FAILOVER_ROLE=secondary\n")
+    path = _env_file(tmp_path, "TOPSAILAI_IM_FAILOVER_ROLE=secondary\n")
     assert host_identity.read_role(path) == "secondary"
 
 
 def test_read_role_ignores_comments_and_other_keys(tmp_path):
     """Only the role key is read; comments and other keys are skipped."""
     body = (
-        "# TOPSAILAI_WEIXIN_FAILOVER_ROLE=secondary\n"
-        f"TOPSAILAI_WEIXIN_FAILOVER_SECRET={SECRET_VALUE}\n"
-        'TOPSAILAI_WEIXIN_FAILOVER_ROLE="primary"\n'
+        "# TOPSAILAI_IM_FAILOVER_ROLE=secondary\n"
+        f"TOPSAILAI_IM_FAILOVER_SECRET={SECRET_VALUE}\n"
+        'TOPSAILAI_IM_FAILOVER_ROLE="primary"\n'
     )
     path = _env_file(tmp_path, body)
     assert host_identity.read_role(path) == "primary"
@@ -76,15 +76,15 @@ def test_read_role_missing_file_is_not_reported(tmp_path):
 
 def test_read_role_unknown_value_is_not_reported(tmp_path):
     """An unknown role value is not echoed as if it were an answer."""
-    path = _env_file(tmp_path, "TOPSAILAI_WEIXIN_FAILOVER_ROLE=standby\n")
+    path = _env_file(tmp_path, "TOPSAILAI_IM_FAILOVER_ROLE=standby\n")
     assert host_identity.read_role(path) == ""
 
 
 def test_read_role_never_returns_the_secret(tmp_path):
     """The shared secret in the same file must never be returned."""
     body = (
-        f"TOPSAILAI_WEIXIN_FAILOVER_SECRET={SECRET_VALUE}\n"
-        'TOPSAILAI_WEIXIN_FAILOVER_ROLE="primary"\n'
+        f"TOPSAILAI_IM_FAILOVER_SECRET={SECRET_VALUE}\n"
+        'TOPSAILAI_IM_FAILOVER_ROLE="primary"\n'
     )
     path = _env_file(tmp_path, body)
     role = host_identity.read_role(path)
@@ -136,7 +136,7 @@ def test_primary_address_reports_nothing_without_a_route(monkeypatch):
 
 def test_host_facts_names_the_four_fields(tmp_path):
     """The facts mapping carries hostname, address, os and role."""
-    path = _env_file(tmp_path, 'TOPSAILAI_WEIXIN_FAILOVER_ROLE="secondary"\n')
+    path = _env_file(tmp_path, 'TOPSAILAI_IM_FAILOVER_ROLE="secondary"\n')
     facts = host_identity.host_facts(path)
     assert set(facts) == {"hostname", "address", "os", "role"}
     assert facts["role"] == "secondary"

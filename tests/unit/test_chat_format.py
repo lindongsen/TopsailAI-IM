@@ -63,7 +63,7 @@ def test_one_line_collapses_whitespace_so_a_field_cannot_forge_a_block():
 
 
 def test_short_workspace_keeps_the_last_two_components():
-    assert short_workspace("/srv/projects/topsailai-weixin") == ".../projects/topsailai-weixin"
+    assert short_workspace("/srv/projects/topsailai-im") == ".../projects/topsailai-im"
 
 
 def test_short_workspace_leaves_a_short_path_alone():

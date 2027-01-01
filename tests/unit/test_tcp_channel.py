@@ -271,7 +271,7 @@ def test_config_reads_the_switch_and_the_token(monkeypatch):
     monkeypatch.setenv(tcp_channel_config.ENV_ENABLED, "1")
     monkeypatch.setenv(tcp_channel_config.ENV_TOKEN, "secret-token")
     monkeypatch.setenv(tcp_channel_config.ENV_MEDIA_DIR, "/tmp/tcp-media")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "operator@im.wechat,other")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "operator@im.wechat,other")
 
     config = tcp_channel_config.load_config()
 

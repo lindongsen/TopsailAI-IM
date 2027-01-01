@@ -14,7 +14,7 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UNIT_NAME="topsailai-weixin.service"
+UNIT_NAME="topsailai-im.service"
 UNIT_SOURCE="${PROJECT_DIR}/deploy/${UNIT_NAME}"
 UNIT_TARGET="/etc/systemd/system/${UNIT_NAME}"
 
@@ -62,12 +62,12 @@ RUN_HOME="$(getent passwd "${RUN_USER}" | cut -d: -f6)"
 # on this host.
 TOPSAILAI_HOME="${TOPSAILAI_HOME:-${RUN_HOME}/.topsailai}"
 [ -d "${TOPSAILAI_HOME}" ] || TOPSAILAI_HOME="/topsailai"
-GATEWAY_DIR="$(readlink -f "${TOPSAILAI_HOME}")/gateway/topsailai-weixin"
-ENV_FILE="${GATEWAY_DIR}/weixin.env"
+GATEWAY_DIR="$(readlink -f "${TOPSAILAI_HOME}")/gateway/im"
+ENV_FILE="${GATEWAY_DIR}/im.env"
 # The workspace the gateway link points at. The env file defaults its own
 # workspace to that link, so the link target must come from the operator or the
 # project default, never from the env file, or the link would point at itself.
-WORKSPACE_DIR="${TOPSAILAI_WEIXIN_WORKSPACE:-${PROJECT_DIR}/workspace}"
+WORKSPACE_DIR="${TOPSAILAI_IM_WORKSPACE:-${PROJECT_DIR}/workspace}"
 STATE_DIR="${GATEWAY_DIR}/workspace/.state"
 
 log "gateway directory: ${GATEWAY_DIR}"
@@ -79,7 +79,7 @@ chmod 0700 "${GATEWAY_DIR}"
 # operator fills them in here, outside the repository.
 if [ ! -f "${ENV_FILE}" ]; then
     log "seeding ${ENV_FILE} from the template"
-    cp "${PROJECT_DIR}/config/weixin.env" "${ENV_FILE}"
+    cp "${PROJECT_DIR}/config/im.env" "${ENV_FILE}"
 fi
 chmod 0600 "${ENV_FILE}"
 
@@ -145,7 +145,7 @@ systemctl daemon-reload || error_quit "systemctl daemon-reload failed"
 # design exists to prevent. The failover installer disables this unit for the
 # same reason; this check keeps the rule true when the bridge is reinstalled.
 FAILOVER_UNIT=""
-for candidate in weixin-failover-primary.service weixin-failover-secondary.service; do
+for candidate in im-failover-primary.service im-failover-secondary.service; do
     if [ -f "/etc/systemd/system/${candidate}" ]; then
         FAILOVER_UNIT="${candidate}"
         break
@@ -170,7 +170,7 @@ fi
 
 # --- Readiness --------------------------------------------------------------
 
-SOCKET="${TOPSAILAI_WEIXIN_BRIDGE_SOCKET:-${STATE_DIR}/bridge.sock}"
+SOCKET="${TOPSAILAI_IM_BRIDGE_SOCKET:-${STATE_DIR}/bridge.sock}"
 for _ in $(seq 1 100); do
     if [ -S "${SOCKET}" ]; then
         log "service ready on ${SOCKET}"

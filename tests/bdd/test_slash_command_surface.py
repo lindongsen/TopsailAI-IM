@@ -213,7 +213,7 @@ def recorded_live_session(harness):
             "session_id": "wa-1",
             "pid": 4242,
             "status": "input",
-            "project_workspace": "/srv/projects/topsailai-weixin",
+            "project_workspace": "/srv/projects/topsailai-im",
             "last_stats": {"current_time": "2026-11-28T13:00:00+08:00"},
             "total_prompt_tokens": 120_000,
             "total_completion_tokens": 8_000,
@@ -259,7 +259,7 @@ def recorded_stopped_session(harness):
     harness.agent.status_document = {
         "session_id": "wa-1",
         "session_name": "worker-1",
-        "project_workspace": "/srv/projects/topsailai-weixin",
+        "project_workspace": "/srv/projects/topsailai-im",
         "total_prompt_tokens": 120_000,
         "total_completion_tokens": 8_000,
         "total_usage_tokens": 128_000,
@@ -390,8 +390,8 @@ def failover_env_names_role(harness, role):
     """
     path = harness.tmp / "failover.env"
     path.write_text(
-        f'TOPSAILAI_WEIXIN_FAILOVER_ROLE="{role}"\n'
-        "TOPSAILAI_WEIXIN_FAILOVER_SECRET=bdd-failover-secret\n",
+        f'TOPSAILAI_IM_FAILOVER_ROLE="{role}"\n'
+        "TOPSAILAI_IM_FAILOVER_SECRET=bdd-failover-secret\n",
         encoding="utf-8",
     )
 

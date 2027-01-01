@@ -20,7 +20,7 @@ command -v uv >/dev/null 2>&1 || error_quit "uv is not installed"
 
 set -a
 # shellcheck source=/dev/null
-. "${PROJECT_DIR}/config/weixin.env"
+. "${PROJECT_DIR}/config/im.env"
 set +a
 
 echo "[weixin-login] syncing dependencies with uv"

@@ -1,17 +1,15 @@
-Source: topsailai-weixin-im-web
+Source: topsailai-im-web
 Section: net
 Priority: optional
 Maintainer: DawsonLin <lin_dongsen@126.com>
-Package: topsailai-weixin-im-web
+Package: topsailai-im-web
 Version: __VERSION__
 Architecture: __ARCH__
-Depends: topsailai-weixin, python3, systemd, bash
-Conflicts: topsailai-weixin-web
-Replaces: topsailai-weixin-web
-Description: Local im_web channel for the TopsailAI WeChat bridge
- Serves a local page that mirrors the WeChat conversation and lets the
+Depends: topsailai-im, python3, systemd, bash
+Description: Local im_web channel for the TopsailAI IM bridge
+ Serves a local page that mirrors the IM conversation and lets the
  operator type one message. It is a client of the bridge socket, not a second
- listener: it never owns the bot token, never polls WeChat, and never reads
+ listener: it never owns the bot token, never polls the platform, and never reads
  the listener's state files.
  .
  The package installs the channel, the shared bridge client it imports, the
@@ -19,7 +17,3 @@ Description: Local im_web channel for the TopsailAI WeChat bridge
  postinst enables and starts the unit, so the channel is managed by systemd
  from the moment the package is installed. It deliberately contains no
  credentials: the bot token stays with the listener package.
- .
- This package was renamed from topsailai-weixin-web. postinst copies the
- operator's values from the old conffile into the new one before the unit
- starts.
