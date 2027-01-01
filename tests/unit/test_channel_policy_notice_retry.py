@@ -18,6 +18,7 @@ import weixin_channel_state
 
 
 NOTICE = "[manager] [Tool call] Dispatched a task to wx-dev: do the thing"
+HASH_NOTICE = "# 2027/40 self-proof 6/6 holds · ledger 2027/44 dev deb built"
 BODY = "the real answer"
 
 
@@ -94,6 +95,36 @@ def test_a_body_reply_stays_retryable():
     policy = weixin_channel_policy.WeixinChannelPolicy(shared)
 
     _run(policy.deliver(UnusedSend(), "user-a", BODY, "agent"))
+
+    assert _queued_retryable(shared) is True
+
+
+def test_a_hook_notice_is_enqueued_non_retryable_by_its_source():
+    """A hook notice is a notice whatever its text looks like, so it is never replayed."""
+    shared = _state()
+    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
+
+    _run(policy.deliver(UnusedSend(), "user-a", HASH_NOTICE, "agent_hook"))
+
+    assert _queued_retryable(shared) is False
+
+
+def test_a_hook_notice_without_a_hint_tag_is_still_non_retryable():
+    """The `#`-prefixed hook notice the tag classifier does not know is the flood case."""
+    shared = _state()
+    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
+
+    _run(policy.deliver(UnusedSend(), "user-a", "plain hook text", "agent_hook"))
+
+    assert _queued_retryable(shared) is False
+
+
+def test_a_body_reply_from_another_source_stays_retryable():
+    """Only the hook source loses the retry, so a transient refusal is still retried."""
+    shared = _state()
+    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
+
+    _run(policy.deliver(UnusedSend(), "user-a", BODY, "system"))
 
     assert _queued_retryable(shared) is True
 

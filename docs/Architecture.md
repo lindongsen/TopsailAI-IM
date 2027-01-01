@@ -319,7 +319,12 @@ recovery would re-deliver stale noise (`listener/hint_messages.py:84`,
 same rule, because a path that left it retryable would replay a refused notice
 forever: the listener dispatches with `retryable=not is_hint_message(text)`
 (`listener/weixin_listener.py:225`) and the channel policy does the same for the
-bridge `action=send` path (`endpoints/weixin/weixin_channel_policy.py:160`).
+bridge `action=send` path (`endpoints/weixin/weixin_channel_policy.py:160`). The
+channel policy also keys the decision on the source: a message whose source is
+`agent_hook` is non-retryable whatever its text shape, because a hook notice is
+not always tagged (`#`-prefixed notices are ordinary prose to the text
+classifier) and a refused one would otherwise be replayed on every inbound wake
+(`endpoints/weixin/weixin_channel_policy.py:172`).
 
 ### The listener state
 

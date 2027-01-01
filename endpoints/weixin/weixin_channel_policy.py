@@ -12,7 +12,7 @@ ChannelPolicy seam and never imports this module.
 
 from channel_policy import SendText
 from hint_messages import is_hint_message
-from im_bridge import SOURCE_USER_WECHAT
+from im_bridge import SOURCE_AGENT_HOOK, SOURCE_USER_WECHAT
 from reply_cache import DIRECTION_WECHAT, deliver_or_cache
 
 REPLY_PREFIX = "💬 [Reply] "
@@ -142,6 +142,12 @@ class WeixinChannelPolicy:
         queue only through here and only this module knows the WeChat notice
         convention.
 
+        A hook notice is non-retryable by its source, not by its text shape.
+        The hook path already states that its text is a notice, so keying the
+        decision on `SOURCE_AGENT_HOOK` covers every hook notice, including the
+        `#`-prefixed ones the tag classifier does not recognise, without reading
+        a human body message that happens to start with `#` as a notice.
+
         The marker is carried into the send and never changes the delivery
         decision, because the bridge does not interpret it.
 
@@ -152,7 +158,8 @@ class WeixinChannelPolicy:
             text (str): The reply text.
             source (str): The provenance the bridge dispatched the text with.
                 It rides with the queued entry so the drain records the same
-                source instead of the queue's default.
+                source instead of the queue's default, and it decides whether a
+                provable refusal keeps the entry for replay.
             marker (str): The business side's own label on the message, carried
                 verbatim and never interpreted; empty means no marker.
         """
@@ -162,6 +169,6 @@ class WeixinChannelPolicy:
             text,
             self.direction_label,
             source or "agent",
-            retryable=not is_hint_message(text),
+            retryable=not (is_hint_message(text) or source == SOURCE_AGENT_HOOK),
             marker=marker,
         )
