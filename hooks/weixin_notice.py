@@ -63,6 +63,11 @@ DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".topsailai-im")
 DEFAULT_TIMEOUT_MS = 15000
 MAX_TEXT_CHARS = 8000
 TRUNCATION_MARKER = "\n[prompt truncated for WeChat]"
+# The sub-kind this hook declares on every message it sends: a notice is
+# delivered once and dropped on a provable refusal instead of being replayed.
+# The bridge owns the vocabulary; this script is stdlib-only and cannot import
+# it, so the value is repeated here as the wire contract.
+SUBKIND_NOTICE = "notice"
 ACTION_EMOJI = "❓"
 ACTION_TAG = "[Input needed]"
 ACTION_PREFIX = f"{ACTION_EMOJI} {ACTION_TAG} "
@@ -333,7 +338,7 @@ def main() -> int:
     )
     socket_path = resolve_socket_path()
     timeout_s = resolve_timeout_s()
-    payload = {"action": "notify_pending", "text": text}
+    payload = {"action": "notify_pending", "text": text, "subkind": SUBKIND_NOTICE}
     session_id = resolve_session_id()
     if session_id:
         payload["session_id"] = session_id

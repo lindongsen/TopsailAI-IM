@@ -77,7 +77,14 @@ class CustomChannelPolicy:
         return f"custom: {text}"
 
     async def deliver(
-        self, send, recipient: str, text: str, source: str = "", *, marker: str = ""
+        self,
+        send,
+        recipient: str,
+        text: str,
+        source: str = "",
+        *,
+        marker: str = "",
+        subkind: str = "",
     ) -> None:
         """Record policy use and invoke the supplied transport."""
         self.deliveries.append((recipient, text))

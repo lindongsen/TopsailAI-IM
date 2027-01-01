@@ -32,9 +32,9 @@ class UserWechatEndpoint:
         The message's own source is passed to the send callback, so a reply
         that came from the agent, a command, or the system keeps its
         provenance on the outbound record instead of being flattened to one
-        default. The message's marker is forwarded the same way, and only when
-        it is set, so a send callback that takes the older signature keeps
-        working.
+        default. The message's marker and sub-kind are forwarded the same way,
+        and only when they are set, so a send callback that takes the older
+        signature keeps working.
 
         Args:
             message (BridgeMessage): The message to deliver.
@@ -42,4 +42,6 @@ class UserWechatEndpoint:
         extra: dict = {"source": message.source, "row_id": message.row_id}
         if message.marker:
             extra["marker"] = message.marker
+        if message.subkind:
+            extra["subkind"] = message.subkind
         await self._send(message.user_id, message.text, **extra)

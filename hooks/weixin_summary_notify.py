@@ -62,6 +62,11 @@ DEFAULT_TIMEOUT_MS = 15000
 MAX_TIMEOUT_MS = 3000
 MAX_TEXT_CHARS = 8000
 TRUNCATION_MARKER = "\n[summary notice truncated for WeChat]"
+# The sub-kind this hook declares on every message it sends: a summary notice
+# is delivered once and dropped on a provable refusal instead of being
+# replayed. The bridge owns the vocabulary; this script is stdlib-only and
+# cannot import it, so the value is repeated here as the wire contract.
+SUBKIND_NOTICE = "notice"
 
 SUMMARY_TAG = "[Summary]"
 START_EMOJI = "🔄"
@@ -466,7 +471,12 @@ def main(*, hook_context) -> dict:
         timeout_s = resolve_timeout_s()
         try:
             reply = call_bridge(
-                {"action": "send", "to": recipient, "text": clamp_text(text)},
+                {
+                    "action": "send",
+                    "to": recipient,
+                    "text": clamp_text(text),
+                    "subkind": SUBKIND_NOTICE,
+                },
                 socket_path,
                 timeout_s,
             )

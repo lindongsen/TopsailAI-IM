@@ -310,21 +310,23 @@ own queue (`wechat` and `web`, `listener/reply_cache.py:57-58`), with a bound of
 100 entries (`listener/reply_cache.py:40`), a TTL of 86400 s
 (`listener/reply_cache.py:45`), a dedupe window of 300 s
 (`listener/reply_cache.py:48`), and a bounded record of flushed texts of 200
-(`listener/reply_cache.py:51`). A hint or notification message is enqueued like
-any other entry so it is delivered once, but it is marked non-retryable: a
-provable refusal drops it instead of keeping it queued for replay, because a
-notice reports a stage rather than an answer and replaying it after channel
-recovery would re-deliver stale noise (`listener/hint_messages.py:84`,
-`listener/reply_cache.py:619`). Both enqueue paths classify the text with the
-same rule, because a path that left it retryable would replay a refused notice
-forever: the listener dispatches with `retryable=not is_hint_message(text)`
+(`listener/reply_cache.py:51`). A message whose sender declared the sub-kind
+`notice` is enqueued like any other entry so it is delivered once, but it is
+marked non-retryable: a provable refusal drops it instead of keeping it queued
+for replay, because a notice reports a stage rather than an answer and replaying
+it after channel recovery would re-deliver stale noise
+(`listener/reply_cache.py:619`). The decision reads the declared field, never the
+text: `retryable_for_subkind` (`im_bridge/im_bridge.py:128`) is the one rule, and
+both enqueue paths call it, so no path can leave a notice retryable — the
+listener dispatches with `retryable=retryable_for_subkind(subkind)`
 (`listener/weixin_listener.py:225`) and the channel policy does the same for the
-bridge `action=send` path (`endpoints/weixin/weixin_channel_policy.py:160`). The
-channel policy also keys the decision on the source: a message whose source is
-`agent_hook` is non-retryable whatever its text shape, because a hook notice is
-not always tagged (`#`-prefixed notices are ordinary prose to the text
-classifier) and a refused one would otherwise be replayed on every inbound wake
-(`endpoints/weixin/weixin_channel_policy.py:172`).
+bridge `action=send` path (`endpoints/weixin/weixin_channel_policy.py:176`). The
+sub-kind is the sub-classification of `kind`, its vocabulary is closed
+(`body`, `notice`), and the bridge refuses a value outside it
+(`listener/bridge_server.py:421`), because a typo that turned a notice into body
+content would bring back the replay flood the field exists to stop. The four
+automatic hooks declare `notice`; a mid-turn reply, a listener command reply, and
+a rejection reply declare nothing, which reads as body content.
 
 ### The listener state
 

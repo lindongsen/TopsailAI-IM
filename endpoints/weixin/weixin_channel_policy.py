@@ -11,8 +11,7 @@ ChannelPolicy seam and never imports this module.
 '''
 
 from channel_policy import SendText
-from hint_messages import is_hint_message
-from im_bridge import SOURCE_AGENT_HOOK, SOURCE_USER_WECHAT
+from im_bridge import SOURCE_USER_WECHAT, retryable_for_subkind
 from reply_cache import DIRECTION_WECHAT, deliver_or_cache
 
 REPLY_PREFIX = "💬 [Reply] "
@@ -124,7 +123,14 @@ class WeixinChannelPolicy:
         return f"{REPLY_PREFIX}{text}"
 
     async def deliver(
-        self, send: SendText, recipient: str, text: str, source: str = "", *, marker: str = ""
+        self,
+        send: SendText,
+        recipient: str,
+        text: str,
+        source: str = "",
+        *,
+        marker: str = "",
+        subkind: str = "",
     ) -> None:
         """Enqueue into the WeChat direction's outbound queue.
 
@@ -135,18 +141,14 @@ class WeixinChannelPolicy:
         its reachability test; the queue module never has to know the WeChat
         rule, so the policy does not pass it here.
 
-        A stage notice is delivered once and dropped on a provable refusal
-        instead of being kept queued for replay, because replaying a stale
-        notice after channel recovery would re-deliver noise. The policy owns
-        that classification, because the bridge `action=send` path reaches the
-        queue only through here and only this module knows the WeChat notice
-        convention.
-
-        A hook notice is non-retryable by its source, not by its text shape.
-        The hook path already states that its text is a notice, so keying the
-        decision on `SOURCE_AGENT_HOOK` covers every hook notice, including the
-        `#`-prefixed ones the tag classifier does not recognise, without reading
-        a human body message that happens to start with `#` as a notice.
+        Retryability comes from the `subkind` the sender declared, never from
+        the text shape and never from the source: a notice is delivered once
+        and dropped on a provable refusal instead of being kept queued for
+        replay, because replaying a stale notice after channel recovery would
+        re-deliver noise. The sender is the only party that knows whether its
+        message is a notice, so the receiver reads the field instead of
+        guessing from the text, which cannot tell a notice from a human's
+        prose that happens to look like one.
 
         The marker is carried into the send and never changes the delivery
         decision, because the bridge does not interpret it.
@@ -158,10 +160,12 @@ class WeixinChannelPolicy:
             text (str): The reply text.
             source (str): The provenance the bridge dispatched the text with.
                 It rides with the queued entry so the drain records the same
-                source instead of the queue's default, and it decides whether a
-                provable refusal keeps the entry for replay.
+                source instead of the queue's default.
             marker (str): The business side's own label on the message, carried
                 verbatim and never interpreted; empty means no marker.
+            subkind (str): The sender's sub-classification of `kind`; `notice`
+                is delivered once, and an empty value or `body` stays
+                retryable.
         """
         await deliver_or_cache(
             self._state,
@@ -169,6 +173,6 @@ class WeixinChannelPolicy:
             text,
             self.direction_label,
             source or "agent",
-            retryable=not (is_hint_message(text) or source == SOURCE_AGENT_HOOK),
+            retryable=retryable_for_subkind(subkind),
             marker=marker,
         )
