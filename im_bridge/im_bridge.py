@@ -85,6 +85,64 @@ SOURCE_KIND_BY_SOURCE = {
     SOURCE_COMMAND: SOURCE_KIND_SYSTEM,
 }
 
+# The sub-classification of `kind`. `kind` says what a message is made of
+# (`text`, `image`, `voice`, `file`, `video`, `unknown`); `subkind` says what
+# sort of message it is within that kind, and the sender declares it. The
+# receiver decides retryability from this field instead of guessing from the
+# text shape, because a text classifier cannot tell a notice from a human's
+# prose that happens to look like one.
+SUBKIND_BODY = "body"
+SUBKIND_NOTICE = "notice"
+SUBKINDS = frozenset({SUBKIND_BODY, SUBKIND_NOTICE})
+
+
+def normalize_subkind(value: Any) -> str:
+    """Return a usable sub-kind, or an empty string when the caller named none.
+
+    The vocabulary is closed: a value outside it is refused rather than
+    silently replaced, because a typo that turned a notice into body content
+    would bring back the replay flood the field exists to stop.
+
+    Args:
+        value: The candidate sub-kind, as received from a caller.
+
+    Returns:
+        str: One of `SUBKINDS`, or an empty string when the caller named none.
+
+    Raises:
+        ValueError: When the value is present but outside the vocabulary.
+    """
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"subkind must be a string, got {type(value).__name__}")
+    candidate = value.strip()
+    if not candidate:
+        return ""
+    if candidate not in SUBKINDS:
+        known = ", ".join(sorted(SUBKINDS))
+        raise ValueError(f"unknown subkind {candidate!r}; expected one of: {known}")
+    return candidate
+
+
+def retryable_for_subkind(subkind: Any) -> bool:
+    """Return whether a message with this sub-kind may be retried.
+
+    A notice is delivered once: a provable refusal drops it instead of keeping
+    it queued for replay, because replaying a stale notice after channel
+    recovery would re-deliver noise. Body content, and a message whose sender
+    declared no sub-kind, stays retryable so a transient refusal is retried.
+
+    Args:
+        subkind: The declared sub-kind, as received from a caller or a record.
+
+    Returns:
+        bool: True when the message may be retried.
+    """
+    if not isinstance(subkind, str):
+        return True
+    return subkind.strip() != SUBKIND_NOTICE
+
 # The destination that means "the agent". A message that names no destination
 # goes here, which keeps every existing caller working unchanged.
 DESTINATION_AGENT = "agent"
@@ -248,6 +306,10 @@ class BridgeMessage:
     # interprets the value, never whitelists it, and never derives behaviour
     # from it. Empty means no marker, which is what every existing caller has.
     marker: str = ""
+    # The sub-classification of `kind`, declared by the sender. The receiver
+    # decides retryability from this field instead of guessing from the text
+    # shape. Empty means the sender declared nothing, which is body content.
+    subkind: str = ""
 
     def __post_init__(self) -> None:
         """Fill the derived family when the caller named none.

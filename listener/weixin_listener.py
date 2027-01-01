@@ -74,10 +74,10 @@ from im_bridge import (
     BridgeMessage,
     ImBridge,
     is_ambiguous_delivery,
+    retryable_for_subkind,
     source_kind_for,
 )
 from message_index import MessageIndex
-from hint_messages import is_hint_message
 from message_store import MessageStore, default_store_url
 from progress import ProgressReporter, format_stage
 from reply_cache import (
@@ -214,7 +214,7 @@ class Listener:
         self._bridge_bus.register(AgentEndpoint(self._enqueue_agent_message))
         self._bridge_bus.register(
             UserWechatEndpoint(
-                lambda user_id, text, source=SOURCE_AGENT, row_id=None, marker="": (
+                lambda user_id, text, source=SOURCE_AGENT, row_id=None, marker="", subkind="": (
                     deliver_or_cache(
                         self._state,
                         user_id,
@@ -222,7 +222,7 @@ class Listener:
                         DIRECTION_WECHAT,
                         source,
                         row_id=row_id,
-                        retryable=not is_hint_message(text),
+                        retryable=retryable_for_subkind(subkind),
                         marker=marker,
                     )
                 )

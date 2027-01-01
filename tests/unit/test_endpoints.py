@@ -214,11 +214,11 @@ def test_listener_bus_dispatch_reaches_a_newly_registered_endpoint(tmp_path):
     assert received == [message]
 
 
-def test_a_tool_call_notice_dispatched_to_wechat_is_enqueued_non_retryable(tmp_path):
-    """A stage notice reaches the WeChat queue, marked non-retryable.
+def test_a_declared_notice_dispatched_to_wechat_is_enqueued_non_retryable(tmp_path):
+    """A message the sender declared a notice reaches the WeChat queue once.
 
-    The listener's WeChat endpoint classifies the text, so a hook notice is
-    enqueued for one delivery instead of being dropped by the hint filter, and a
+    The listener's WeChat endpoint reads the declared `subkind` instead of
+    inspecting the text, so a notice is enqueued for one delivery and a
     provable refusal drops it rather than replaying it later.
     """
     import reply_cache
@@ -230,6 +230,7 @@ def test_a_tool_call_notice_dispatched_to_wechat_is_enqueued_non_retryable(tmp_p
         text="[manager] [Tool call] Dispatched a task to wx-dev: do the thing",
         user_id=SENDER,
         destination=SOURCE_USER_WECHAT,
+        subkind="notice",
     )
 
     result = asyncio.run(listener._bridge_bus.dispatch(message))
@@ -243,6 +244,35 @@ def test_a_tool_call_notice_dispatched_to_wechat_is_enqueued_non_retryable(tmp_p
             "agent_hook",
             result.row_id,
             False,
+            "",
+        )
+    ]
+
+
+def test_a_body_message_that_looks_like_a_notice_tag_stays_retryable(tmp_path):
+    """The text shape decides nothing: a declared body keeps its retry."""
+    import reply_cache
+
+    listener = _listener(tmp_path)
+    listener._state.remember_context(SENDER, "ctx-1")
+    message = BridgeMessage(
+        source="agent_hook",
+        text="[manager] [Tool call] Dispatched a task to wx-dev: do the thing",
+        user_id=SENDER,
+        destination=SOURCE_USER_WECHAT,
+        subkind="body",
+    )
+
+    result = asyncio.run(listener._bridge_bus.dispatch(message))
+
+    cache = listener._state.reply_cache(reply_cache.DIRECTION_WECHAT)
+    assert cache.entries_with_retryable() == [
+        (
+            SENDER,
+            "[manager] [Tool call] Dispatched a task to wx-dev: do the thing",
+            "agent_hook",
+            result.row_id,
+            True,
             "",
         )
     ]

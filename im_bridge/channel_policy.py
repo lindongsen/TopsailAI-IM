@@ -61,6 +61,7 @@ class ChannelPolicy(Protocol):
         source: str = "",
         *,
         marker: str = "",
+        subkind: str = "",
     ) -> None:
         """Deliver text using this channel's retry and cache policy.
 
@@ -73,6 +74,11 @@ class ChannelPolicy(Protocol):
         A policy that carries it forwards it to the transport; a policy that
         ignores it still delivers the text, because the marker never changes
         delivery behaviour.
+
+        The optional `subkind` is the sender's sub-classification of `kind`. A
+        policy decides retryability from it instead of inspecting the text, so
+        a notice the sender declared is never replayed and body content is
+        always retried. An empty value means the sender declared nothing.
         """
 
 
@@ -129,13 +135,16 @@ class NoOpChannelPolicy:
         source: str = "",
         *,
         marker: str = "",
+        subkind: str = "",
     ) -> None:
         """Call the supplied transport directly.
 
         The no-op policy owns no outbound record, so it has nowhere to attribute
         the source and passes only the recipient and the text. The marker is
         forwarded only when it is set, so a transport that takes the plain
-        two-argument call keeps working.
+        two-argument call keeps working. The sub-kind is ignored: this policy
+        owns no queue and therefore makes no retry decision, so the field has
+        nothing to change here.
         """
         if marker:
             await send(recipient, text, marker=marker)

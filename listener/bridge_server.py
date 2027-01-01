@@ -38,6 +38,7 @@ from im_bridge import (
     BridgeMessage,
     ImBridge,
     normalize_source,
+    normalize_subkind,
 )
 
 MAX_REQUEST_BYTES = 64 * 1024
@@ -417,6 +418,32 @@ class BridgeServer:
             }
         return marker, None
 
+    def _request_subkind(
+        self, request: dict[str, Any]
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Read the optional sub-kind the sender declares for a message.
+
+        The sub-kind is the sender's own sub-classification of `kind`, and the
+        receiver decides retryability from it instead of inspecting the text.
+        The vocabulary is closed, so a value outside it is refused here rather
+        than silently treated as body content: a typo that turned a notice into
+        body content would bring back the replay flood the field exists to
+        stop. An absent or empty value means the sender declared nothing, which
+        is body content and keeps every existing caller working.
+
+        Args:
+            request (dict[str, Any]): The decoded request.
+
+        Returns:
+            tuple: The sub-kind (empty when absent) and a refusal reply, or None
+                when the value is usable.
+        """
+        try:
+            subkind = normalize_subkind(request.get("subkind", ""))
+        except ValueError as error:
+            return "", {"ok": False, "error": f"parameter 'subkind': {error}"}
+        return subkind, None
+
     async def _action_send(self, request: dict[str, Any]) -> dict[str, Any]:
         """Send text to one explicit recipient.
 
@@ -429,6 +456,9 @@ class BridgeServer:
         user_id = request.get("to")
         text = request.get("text")
         marker, refusal = self._request_marker(request)
+        if refusal:
+            return refusal
+        subkind, refusal = self._request_subkind(request)
         if refusal:
             return refusal
 
@@ -448,7 +478,9 @@ class BridgeServer:
             return {"ok": False, "error": refusal}
 
         try:
-            await self._channel.deliver(self._send_text, user_id, text, marker=marker)
+            await self._channel.deliver(
+                self._send_text, user_id, text, marker=marker, subkind=subkind
+            )
         except Exception as error:
             self._state.set_error(f"send failed: {type(error).__name__}: {error}")
             return {"ok": False, "error": f"send failed: {error}"}
@@ -697,6 +729,9 @@ class BridgeServer:
         marker, refusal = self._request_marker(request)
         if refusal:
             return refusal
+        subkind, refusal = self._request_subkind(request)
+        if refusal:
+            return refusal
 
         user_id = self._channel.pending_target(consume=True, session_id=session_id)
         if not user_id:
@@ -711,7 +746,9 @@ class BridgeServer:
             return {"ok": True, "sent": False, "reason": refusal}
 
         try:
-            await self._channel.deliver(self._send_text, user_id, text, marker=marker)
+            await self._channel.deliver(
+                self._send_text, user_id, text, marker=marker, subkind=subkind
+            )
         except Exception as error:
             self._state.set_error(f"reply failed: {type(error).__name__}: {error}")
             return {"ok": False, "error": f"reply failed: {error}", "to": user_id}
@@ -770,6 +807,9 @@ class BridgeServer:
         marker, refusal = self._request_marker(request)
         if refusal:
             return refusal
+        subkind, refusal = self._request_subkind(request)
+        if refusal:
+            return refusal
 
         user_id = self._channel.pending_target(
             allow_fallback=True, session_id=session_id
@@ -802,7 +842,12 @@ class BridgeServer:
             self._remember_agent_digest(agent_id, digest)
             try:
                 await self._channel.deliver(
-                    self._send_text, user_id, text, source=SOURCE_AGENT_HOOK, marker=marker
+                    self._send_text,
+                    user_id,
+                    text,
+                    source=SOURCE_AGENT_HOOK,
+                    marker=marker,
+                    subkind=subkind,
                 )
             except Exception as error:
                 # The marker was never consumed, so a failed send needs no
@@ -820,7 +865,7 @@ class BridgeServer:
         # inbound carries no context token), and refusing it would lose the
         # answer.
         return self._record_im_web_only(
-            text, user_id, agent_id, digest, session_id, marker
+            text, user_id, agent_id, digest, session_id, marker, subkind
         )
 
     def _wechat_takes(self, user_id: str) -> bool:
@@ -849,6 +894,7 @@ class BridgeServer:
         digest: str,
         session_id: str = "",
         marker: str = "",
+        subkind: str = "",
     ) -> dict[str, Any]:
         """Persist one agent answer for the im_web sibling channel.
 
@@ -868,6 +914,8 @@ class BridgeServer:
             session_id (str): The session that produced the answer, so the
                 im_web session filter can select it.
             marker (str): The business side's own label, stored verbatim.
+            subkind (str): The sender's sub-classification of `kind`, stored on
+                the record so a reader sees the declared nature of the message.
 
         Returns:
             dict[str, Any]: Acceptance and the im_web destination, or the
@@ -895,6 +943,7 @@ class BridgeServer:
             delivery=DELIVERY_SENT,
             session_id=session_id,
             marker=marker,
+            subkind=subkind,
         )
         row_id = self._im_web.record(self._message_bus, message)
         if row_id is None:
@@ -980,6 +1029,9 @@ class BridgeServer:
         marker, refusal = self._request_marker(request)
         if refusal:
             return refusal
+        subkind, refusal = self._request_subkind(request)
+        if refusal:
+            return refusal
         user_id = self._channel.pending_target(
             allow_fallback=True, session_id=session_id
         )
@@ -1009,6 +1061,7 @@ class BridgeServer:
             delivery=DELIVERY_PENDING,
             session_id=session_id,
             marker=marker,
+            subkind=subkind,
         )
         if not self._channel.available():
             # The WeChat sibling is not available, so it does not take this
@@ -1112,6 +1165,9 @@ class BridgeServer:
         marker, refusal = self._request_marker(request)
         if refusal:
             return refusal
+        subkind, refusal = self._request_subkind(request)
+        if refusal:
+            return refusal
         user_id = self._channel.pending_target(
             allow_fallback=allow_operator_fallback, session_id=session_id
         )
@@ -1135,7 +1191,12 @@ class BridgeServer:
         delivered_text = self._channel.decorate_reply(text) if decorate else text
         try:
             await self._channel.deliver(
-                self._send_text, user_id, delivered_text, source=source, marker=marker
+                self._send_text,
+                user_id,
+                delivered_text,
+                source=source,
+                marker=marker,
+                subkind=subkind,
             )
         except Exception as error:
             self._state.set_error(f"{label} failed: {type(error).__name__}: {error}")

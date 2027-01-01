@@ -354,3 +354,57 @@ def test_dispatch_leaves_the_row_id_unset_without_a_store():
     asyncio.run(bus.dispatch(message))
 
     assert message.row_id is None
+
+
+def test_subkind_vocabulary_is_closed():
+    """The sub-kind vocabulary is a closed set, so a typo cannot pass silently."""
+    assert im_bridge.SUBKINDS == frozenset({"body", "notice"})
+
+
+def test_normalize_subkind_accepts_a_known_value():
+    """A declared sub-kind is returned unchanged."""
+    assert im_bridge.normalize_subkind("notice") == "notice"
+    assert im_bridge.normalize_subkind("body") == "body"
+
+
+def test_normalize_subkind_reads_an_absent_value_as_empty():
+    """An absent or blank value means the sender declared nothing."""
+    assert im_bridge.normalize_subkind(None) == ""
+    assert im_bridge.normalize_subkind("") == ""
+    assert im_bridge.normalize_subkind("   ") == ""
+
+
+def test_normalize_subkind_refuses_an_unknown_value():
+    """A value outside the vocabulary is refused instead of silently replaced."""
+    with pytest.raises(ValueError) as error:
+        im_bridge.normalize_subkind("notce")
+    assert "notce" in str(error.value)
+    assert "notice" in str(error.value)
+
+
+def test_normalize_subkind_refuses_a_non_string_value():
+    """Only a string can be a sub-kind; a number is refused, not coerced."""
+    with pytest.raises(ValueError):
+        im_bridge.normalize_subkind(42)
+
+
+def test_retryable_for_subkind_reads_the_declared_field_only():
+    """A notice is not retried; body content and an absent field are."""
+    assert im_bridge.retryable_for_subkind("notice") is False
+    assert im_bridge.retryable_for_subkind("body") is True
+    assert im_bridge.retryable_for_subkind("") is True
+    assert im_bridge.retryable_for_subkind(None) is True
+
+
+def test_bridge_message_carries_the_declared_subkind():
+    """The message object keeps the sub-kind the sender declared."""
+    message = im_bridge.BridgeMessage(
+        source="agent_hook", text="hello", subkind="notice"
+    )
+    assert message.subkind == "notice"
+
+
+def test_bridge_message_defaults_to_no_subkind():
+    """An existing caller that names no sub-kind keeps an empty field."""
+    message = im_bridge.BridgeMessage(source="agent", text="hello")
+    assert message.subkind == ""

@@ -5,10 +5,13 @@ Created: 2026-12-30
 Purpose: Pin the retryability the WeChat policy gives an enqueued outbound text.
 
 The bridge `action=send` path reaches the outbound queue only through
-`WeixinChannelPolicy.deliver`, so the policy owns the hint-versus-body
-classification. A stage notice must be enqueued non-retryable, because a
-provable refusal has to drop it instead of keeping it queued for replay; a
-body message stays retryable so a transient refusal is retried.
+`WeixinChannelPolicy.deliver`, so the policy owns the retry decision. That
+decision reads the `subkind` the sender declared and never inspects the text:
+a notice is enqueued non-retryable, because a provable refusal has to drop it
+instead of keeping it queued for replay, and body content stays retryable so a
+transient refusal is retried. The text shape and the source decide nothing, so
+a notice whose text reads like prose is still a notice and a body message whose
+text carries a notice tag is still body content.
 '''
 
 import asyncio
@@ -55,38 +58,66 @@ def _queued_retryable(shared):
     return entries[0][4]
 
 
-def test_a_tool_call_notice_is_enqueued_non_retryable():
-    """A hook notice enqueued through the policy is delivered once, not replayed."""
-    shared = _state()
-    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
-
-    _run(policy.deliver(UnusedSend(), "user-a", NOTICE, "agent_tool"))
-
-    assert _queued_retryable(shared) is False
-
-
-def test_a_summary_notice_is_enqueued_non_retryable():
-    """A context summary notice is a stage notice like a tool call."""
-    shared = _state()
-    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
-
-    _run(policy.deliver(UnusedSend(), "user-a", "[manager] [Summary] foo", "agent_tool"))
-
-    assert _queued_retryable(shared) is False
-
-
-def test_an_input_needed_notice_is_enqueued_non_retryable():
-    """A request for input is a stage notice and must not be replayed."""
+def test_a_declared_notice_is_enqueued_non_retryable():
+    """A message the sender declared a notice is delivered once, not replayed."""
     shared = _state()
     policy = weixin_channel_policy.WeixinChannelPolicy(shared)
 
     _run(
         policy.deliver(
-            UnusedSend(), "user-a", "❓ [manager] [Input needed] pick one", "agent_tool"
+            UnusedSend(), "user-a", NOTICE, "agent_tool", subkind="notice"
         )
     )
 
     assert _queued_retryable(shared) is False
+
+
+def test_a_declared_notice_whose_text_reads_like_prose_is_non_retryable():
+    """The flood case: a `#`-prefixed notice is a notice because it says so."""
+    shared = _state()
+    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
+
+    _run(
+        policy.deliver(
+            UnusedSend(), "user-a", HASH_NOTICE, "agent_hook", subkind="notice"
+        )
+    )
+
+    assert _queued_retryable(shared) is False
+
+
+def test_a_body_message_that_looks_like_a_notice_tag_stays_retryable():
+    """The text shape decides nothing: a declared body keeps its retry."""
+    shared = _state()
+    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
+
+    _run(
+        policy.deliver(
+            UnusedSend(), "user-a", NOTICE, "agent_tool", subkind="body"
+        )
+    )
+
+    assert _queued_retryable(shared) is True
+
+
+def test_a_message_with_no_declared_subkind_stays_retryable():
+    """An absent field means body content, so every existing caller is unchanged."""
+    shared = _state()
+    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
+
+    _run(policy.deliver(UnusedSend(), "user-a", NOTICE, "agent_tool"))
+
+    assert _queued_retryable(shared) is True
+
+
+def test_a_hook_source_without_a_declared_subkind_stays_retryable():
+    """The source decides nothing either: only the declared field does."""
+    shared = _state()
+    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
+
+    _run(policy.deliver(UnusedSend(), "user-a", BODY, "agent_hook"))
+
+    assert _queued_retryable(shared) is True
 
 
 def test_a_body_reply_stays_retryable():
@@ -99,42 +130,12 @@ def test_a_body_reply_stays_retryable():
     assert _queued_retryable(shared) is True
 
 
-def test_a_hook_notice_is_enqueued_non_retryable_by_its_source():
-    """A hook notice is a notice whatever its text looks like, so it is never replayed."""
-    shared = _state()
-    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
-
-    _run(policy.deliver(UnusedSend(), "user-a", HASH_NOTICE, "agent_hook"))
-
-    assert _queued_retryable(shared) is False
-
-
-def test_a_hook_notice_without_a_hint_tag_is_still_non_retryable():
-    """The `#`-prefixed hook notice the tag classifier does not know is the flood case."""
-    shared = _state()
-    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
-
-    _run(policy.deliver(UnusedSend(), "user-a", "plain hook text", "agent_hook"))
-
-    assert _queued_retryable(shared) is False
-
-
-def test_a_body_reply_from_another_source_stays_retryable():
-    """Only the hook source loses the retry, so a transient refusal is still retried."""
-    shared = _state()
-    policy = weixin_channel_policy.WeixinChannelPolicy(shared)
-
-    _run(policy.deliver(UnusedSend(), "user-a", BODY, "system"))
-
-    assert _queued_retryable(shared) is True
-
-
 def test_the_policy_never_calls_the_transport_itself():
     """Enqueueing is the delivery success; the drain worker owns the send."""
     shared = _state()
     policy = weixin_channel_policy.WeixinChannelPolicy(shared)
     send = UnusedSend()
 
-    _run(policy.deliver(send, "user-a", NOTICE, "agent_tool"))
+    _run(policy.deliver(send, "user-a", NOTICE, "agent_tool", subkind="notice"))
 
     assert send.calls == []

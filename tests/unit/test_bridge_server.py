@@ -651,7 +651,12 @@ def test_notify_pending_reports_transport_failure(tmp_path):
         await server.start()
         try:
             return await _request(
-                socket_path, {"action": "notify_pending", "text": "waiting"}
+                socket_path,
+                {
+                    "action": "notify_pending",
+                    "text": "waiting",
+                    "subkind": "notice",
+                },
             )
         finally:
             await server.stop()
@@ -2023,7 +2028,12 @@ def test_reply_agent_reports_a_transport_failure_without_losing_the_marker(tmp_p
         try:
             return await _request(
                 socket_path,
-                {"action": "reply_agent", "text": "the answer", "agent_id": "manager"},
+                {
+                    "action": "reply_agent",
+                    "text": "the answer",
+                    "agent_id": "manager",
+                    "subkind": "notice",
+                },
             )
         finally:
             await server.stop()
@@ -2066,11 +2076,21 @@ def test_reply_agent_does_not_retry_a_failed_delivery(tmp_path):
         try:
             first = await _request(
                 socket_path,
-                {"action": "reply_agent", "text": "the answer", "agent_id": "manager"},
+                {
+                    "action": "reply_agent",
+                    "text": "the answer",
+                    "agent_id": "manager",
+                    "subkind": "notice",
+                },
             )
             second = await _request(
                 socket_path,
-                {"action": "reply_agent", "text": "the answer", "agent_id": "manager"},
+                {
+                    "action": "reply_agent",
+                    "text": "the answer",
+                    "agent_id": "manager",
+                    "subkind": "notice",
+                },
             )
             return first, second
         finally:
@@ -3727,3 +3747,179 @@ def test_send_media_now_reports_a_recorded_message_whose_wechat_leg_failed(tmp_p
     assert reply["message_id"] == 52
     assert reply["reason"] == "ApiError: prepare failed"
     assert shared.peek_pending_reply() == "user-a"
+
+
+def test_send_refuses_an_unknown_subkind(tmp_path):
+    """A sub-kind outside the vocabulary is refused, not silently replaced."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    recorder = Recorder()
+    server = bridge_server.BridgeServer(
+        socket_path, shared, recorder, channel_policy=_weixin_policy(shared)
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "send",
+                    "to": "user-a",
+                    "text": "hi",
+                    "subkind": "notce",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is False
+    assert "subkind" in reply["error"]
+    assert "notice" in reply["error"]
+    assert recorder.calls == []
+
+
+def test_send_refuses_a_non_string_subkind(tmp_path):
+    """Only a string can be a sub-kind; a number is refused, not coerced."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "send",
+                    "to": "user-a",
+                    "text": "hi",
+                    "subkind": 42,
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is False
+    assert "subkind" in reply["error"]
+
+
+def test_send_carries_the_declared_subkind_to_the_queue(tmp_path):
+    """The declared notice reaches the queue as a non-retryable entry."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "send",
+                    "to": "user-a",
+                    "text": "hi",
+                    "subkind": "notice",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is True
+    entries = shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries_with_retryable()
+    assert entries[0][4] is False
+
+
+def test_send_without_a_subkind_keeps_the_entry_retryable(tmp_path):
+    """An absent field means body content, so every existing caller is unchanged."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path, {"action": "send", "to": "user-a", "text": "hi"}
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is True
+    entries = shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries_with_retryable()
+    assert entries[0][4] is True
+
+
+def test_reply_agent_carries_the_declared_subkind_to_the_queue(tmp_path):
+    """The final-answer hook declares a notice, so the entry is not replayed."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    shared.mark_pending_reply("user-a")
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "reply_agent",
+                    "text": "the answer",
+                    "agent_id": "manager",
+                    "subkind": "notice",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is True
+    entries = shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries_with_retryable()
+    assert entries[0][4] is False
+
+
+def test_notify_pending_carries_the_declared_subkind_to_the_queue(tmp_path):
+    """The input-needed hook declares a notice, so the entry is not replayed."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = weixin_channel_state.WeixinChannelState()
+    shared.remember_context("user-a", "ctx-1")
+    shared.mark_pending_reply("user-a")
+    server = bridge_server.BridgeServer(
+        socket_path, shared, Recorder(), channel_policy=_weixin_policy(shared)
+    )
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "notify_pending",
+                    "text": "waiting",
+                    "subkind": "notice",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is True
+    entries = shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries_with_retryable()
+    assert entries[0][4] is False

@@ -54,6 +54,11 @@ DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".topsailai-weixin")
 DEFAULT_TIMEOUT_MS = 15000
 MAX_TEXT_CHARS = 8000
 TRUNCATION_MARKER = "\n[answer truncated for WeChat]"
+# The sub-kind this hook declares on every message it sends: a final answer is
+# a one-shot report, so a provable refusal drops it instead of replaying it.
+# The bridge owns the vocabulary; this script is stdlib-only and cannot import
+# it, so the value is repeated here as the wire contract.
+SUBKIND_NOTICE = "notice"
 
 # The shared stdlib store module lives beside this hook in the project tree. The
 # hook process has a restricted environment, so the path is derived from this
@@ -393,6 +398,7 @@ def main() -> int:
         "action": "reply_agent",
         "text": clamp_text(text),
         "agent_id": resolve_agent_id(),
+        "subkind": SUBKIND_NOTICE,
     }
     session_id = resolve_session_id()
     if session_id:
