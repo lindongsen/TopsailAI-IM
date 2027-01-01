@@ -5,7 +5,7 @@
 #
 # The package is assembled from an explicit allowlist, never from a copy of the
 # working tree. The bot token lives outside the project, in
-# {TOPSAILAI_HOME}/gateway/topsailai-weixin/credentials.json, so a tree copy
+# {TOPSAILAI_HOME}/gateway/im/credentials.json, so a tree copy
 # would not carry it either; the allowlist keeps that true by construction.
 # Every file that ships is named below, and `verify-package` proves the result.
 
@@ -13,7 +13,7 @@ SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
 PROJECT_DIR := $(CURDIR)
-PACKAGE := topsailai-weixin
+PACKAGE := topsailai-im
 
 # Single source of truth: the VERSION file at the project root.
 # pyproject.toml carries a duplicate for uv's schema requirement; the
@@ -46,7 +46,7 @@ DEB_FILE := $(DIST_DIR)/$(PACKAGE)_$(PKG_VERSION)_$(ARCH).deb
 # own unit, its own config template and its own lifecycle, so it is installed
 # and removed on its own. It depends on the listener package, because the
 # bridge socket it talks to belongs to the listener.
-IM_WEB_PACKAGE := topsailai-weixin-im-web
+IM_WEB_PACKAGE := topsailai-im-web
 IM_WEB_INSTALL_DIR := /opt/$(IM_WEB_PACKAGE)
 IM_WEB_STAGE_DIR := $(TMP_DIR)/deb-im-web
 IM_WEB_STAGE_ROOT := $(IM_WEB_STAGE_DIR)/$(IM_WEB_PACKAGE)
@@ -108,11 +108,11 @@ PAYLOAD_HOOKS := \
 	hooks/weixin_tool_notify.py
 
 PAYLOAD_TOOLS := \
-	plugin_weixin/im_tool.py \
-	plugin_weixin/weixin_bridge.py \
-	plugin_weixin/weixin_direct_store.py \
-	plugin_weixin/im_chat.py \
-	plugin_weixin/im_media_tool.py
+	plugin_im/im_tool.py \
+	plugin_im/weixin_bridge.py \
+	plugin_im/weixin_direct_store.py \
+	plugin_im/im_chat.py \
+	plugin_im/im_media_tool.py
 
 # The im_web channel modules belong to the im_web package, not to the listener
 # package: the channel has one owner, and installing the listener must not
@@ -156,15 +156,15 @@ PAYLOAD_DOCS := \
 	docs/State_Hooks.md
 
 PAYLOAD_SKILLS := \
-	skills/topsailai-weixin/SKILL.md
+	skills/topsailai-im/SKILL.md
 
 PAYLOAD_DATA := \
 	README.md \
 	README.zh-TW.md \
 	pyproject.toml \
 	uv.lock \
-	config/weixin.env \
-	deploy/topsailai-weixin.service
+	config/im.env \
+	deploy/topsailai-im.service
 
 PAYLOAD := $(PAYLOAD_LISTENER) $(PAYLOAD_HOOKS) $(PAYLOAD_TOOLS) $(PAYLOAD_SCRIPTS) $(PAYLOAD_DOCS) $(PAYLOAD_SKILLS) $(PAYLOAD_DATA)
 
@@ -182,12 +182,12 @@ FORBIDDEN := \
 # Payload of the im_web package. It carries the channel modules, the shared bridge
 # client they import, its own config template and its own unit template. The
 # listener package is a dependency, so the listener's own files are not copied
-# here: the channel reads the gateway weixin.env the listener owns.
+# here: the channel reads the gateway im.env the listener owns.
 IM_WEB_PAYLOAD := $(PAYLOAD_IM_WEB) \
-	plugin_weixin/weixin_bridge.py \
-	plugin_weixin/weixin_direct_store.py \
+	plugin_im/weixin_bridge.py \
+	plugin_im/weixin_direct_store.py \
 	config/im-web.env \
-	deploy/topsailai-weixin-im-web.service \
+	deploy/topsailai-im-web.service \
 	README.md \
 	README.zh-TW.md \
 	docs/Deployment.md \
@@ -242,13 +242,13 @@ test:
 # rebuilt from scratch so a stale file can never survive into a package.
 #
 # The allowlist is checked against the source tree first: a module added to
-# listener/, hooks/, plugin_weixin/, im_bridge/ or an endpoint folder but
+# listener/, hooks/, plugin_im/, im_bridge/ or an endpoint folder but
 # forgotten here would ship an incomplete runtime, and the failure would appear
 # only after systemd starts the service.
 package:
 	@echo "[package] checking the allowlist covers every module"
 	@missing="$$(comm -23 \
-		<(ls listener/*.py hooks/*.py plugin_weixin/*.py im_bridge/*.py \
+		<(ls listener/*.py hooks/*.py plugin_im/*.py im_bridge/*.py \
 			endpoints/agent/*.py endpoints/weixin/*.py | sort) \
 		<(printf '%s\n' $(PAYLOAD_LISTENER) $(PAYLOAD_HOOKS) $(PAYLOAD_TOOLS) | sort))"; \
 	if [ -n "$$missing" ]; then \
@@ -347,7 +347,7 @@ verify-package: deb
 		"$(TMP_DIR)/verify$(INSTALL_DIR)" \
 		"$$(dirname "$$(readlink -f "$$(command -v topsailai)")")" \
 		"$$(command -v uv)"
-	@TOKEN_FILE="$${TOPSAILAI_WEIXIN_TOKEN_PATH:-$$(readlink -f "$${TOPSAILAI_HOME:-$$HOME/.topsailai}")/gateway/$(PACKAGE)/credentials.json}"; \
+	@TOKEN_FILE="$${TOPSAILAI_IM_TOKEN_PATH:-$$(readlink -f "$${TOPSAILAI_HOME:-$$HOME/.topsailai}")/gateway/im/credentials.json}"; \
 	if [ ! -f "$$TOKEN_FILE" ]; then \
 		echo "[verify] SKIP: no credential at $$TOKEN_FILE, so the token-absence check cannot run" >&2; \
 		touch "$(TMP_DIR)/verify/.token"; \
@@ -384,11 +384,11 @@ verify-im-web-package: deb-im-web
 	@/usr/bin/python3 -S -c "import sys; \
 		root = sys.argv[1]; \
 		sys.path.insert(0, root + '/endpoints/im_web'); \
-		sys.path.insert(0, root + '/plugin_weixin'); \
+		sys.path.insert(0, root + '/plugin_im'); \
 		import im_web_config, im_web_bridge, im_web_ledger, im_web_page, im_web_page_parser, im_web_page_script, im_web_page_style, im_web_server; \
 		print('[verify-im-web] ok: the channel imports with the system interpreter')" \
 		"$(TMP_DIR)/verify-im-web$(IM_WEB_INSTALL_DIR)"
-	@TOKEN_FILE="$${TOPSAILAI_WEIXIN_TOKEN_PATH:-$$(readlink -f "$${TOPSAILAI_HOME:-$$HOME/.topsailai}")/gateway/$(PACKAGE)/credentials.json}"; \
+	@TOKEN_FILE="$${TOPSAILAI_IM_TOKEN_PATH:-$$(readlink -f "$${TOPSAILAI_HOME:-$$HOME/.topsailai}")/gateway/im/credentials.json}"; \
 	if [ ! -f "$$TOKEN_FILE" ]; then \
 		echo "[verify-im-web] SKIP: no credential at $$TOKEN_FILE, so the token-absence check cannot run" >&2; \
 		touch "$(TMP_DIR)/verify-im-web/.token"; \

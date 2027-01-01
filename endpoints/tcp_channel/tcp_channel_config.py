@@ -15,7 +15,7 @@ channel with an empty token refuses to start instead of listening unguarded.
 
 The channel never names a recipient: the single recipient it may address is the
 configured operator, resolved from the first entry of
-`TOPSAILAI_WEIXIN_ALLOWED_USERS`, the same convention the listener and the
+`TOPSAILAI_IM_ALLOWED_USERS`, the same convention the listener and the
 im_web channel already use.
 '''
 
@@ -35,12 +35,12 @@ DEFAULT_TIMEOUT_MS = 15000
 # port through DNS rebinding.
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "::1")
 
-ENV_ENABLED = "TOPSAILAI_WEIXIN_TCP_CHANNEL_ENABLED"
-ENV_HOST = "TOPSAILAI_WEIXIN_TCP_CHANNEL_HOST"
-ENV_PORT = "TOPSAILAI_WEIXIN_TCP_CHANNEL_PORT"
-ENV_TOKEN = "TOPSAILAI_WEIXIN_TCP_CHANNEL_TOKEN"
-ENV_ALLOWED_HOSTS = "TOPSAILAI_WEIXIN_TCP_CHANNEL_ALLOWED_HOSTS"
-ENV_MEDIA_DIR = "TOPSAILAI_WEIXIN_TCP_CHANNEL_MEDIA_DIR"
+ENV_ENABLED = "TOPSAILAI_IM_TCP_CHANNEL_ENABLED"
+ENV_HOST = "TOPSAILAI_IM_TCP_CHANNEL_HOST"
+ENV_PORT = "TOPSAILAI_IM_TCP_CHANNEL_PORT"
+ENV_TOKEN = "TOPSAILAI_IM_TCP_CHANNEL_TOKEN"
+ENV_ALLOWED_HOSTS = "TOPSAILAI_IM_TCP_CHANNEL_ALLOWED_HOSTS"
+ENV_MEDIA_DIR = "TOPSAILAI_IM_TCP_CHANNEL_MEDIA_DIR"
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,7 @@ class TcpChannelConfig:
     # channel refuses to start when it is enabled, never that it listens open.
     token: str = ""
     # The single recipient the channel may address, resolved from the first
-    # entry of TOPSAILAI_WEIXIN_ALLOWED_USERS. Empty leaves no recipient, so a
+    # entry of TOPSAILAI_IM_ALLOWED_USERS. Empty leaves no recipient, so a
     # write is refused instead of guessing one.
     operator_user: str = ""
     # The only directory a network caller may name a media file inside. Empty
@@ -157,7 +157,7 @@ def _read_operator_user() -> str:
     Returns:
         str: The operator user id, or an empty string when none is configured.
     """
-    raw = os.environ.get("TOPSAILAI_WEIXIN_ALLOWED_USERS", "")
+    raw = os.environ.get("TOPSAILAI_IM_ALLOWED_USERS", "")
     for part in raw.replace(";", ",").split(","):
         if part.strip():
             return part.strip()
@@ -186,11 +186,11 @@ def load_config() -> TcpChannelConfig:
     Returns:
         TcpChannelConfig: The resolved configuration.
     """
-    state_dir = os.environ.get("TOPSAILAI_WEIXIN_STATE_DIR") or os.path.join(
-        os.path.expanduser("~"), ".topsailai-weixin"
+    state_dir = os.environ.get("TOPSAILAI_IM_STATE_DIR") or os.path.join(
+        os.path.expanduser("~"), ".topsailai-im"
     )
     socket_path = (
-        os.environ.get("TOPSAILAI_WEIXIN_BRIDGE_SOCKET")
+        os.environ.get("TOPSAILAI_IM_BRIDGE_SOCKET")
         or os.path.join(state_dir, "bridge.sock")
     )
     host = (os.environ.get(ENV_HOST) or "").strip() or DEFAULT_HOST
@@ -201,7 +201,7 @@ def load_config() -> TcpChannelConfig:
         port=_read_port(ENV_PORT, DEFAULT_PORT),
         bridge_socket=socket_path,
         bridge_timeout_s=_read_timeout_s(
-            "TOPSAILAI_WEIXIN_TIMEOUT_MS", DEFAULT_TIMEOUT_MS
+            "TOPSAILAI_IM_TIMEOUT_MS", DEFAULT_TIMEOUT_MS
         ),
         allowed_hosts=_read_allowed_hosts(),
         token=(os.environ.get(ENV_TOKEN) or "").strip(),

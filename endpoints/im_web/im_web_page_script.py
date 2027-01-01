@@ -17,11 +17,11 @@ PAGE_SCRIPT = (
   var __imweb = {};
 
   // Whether the small message metadata line is shown. The server injects this
-  // from TOPSAILAI_WEIXIN_IM_WEB_SHOW_META, and it is off by default: the
+  // from TOPSAILAI_IM_IM_WEB_SHOW_META, and it is off by default: the
   // bubble colour already names the source.
   var SHOW_META = __SHOW_META__;
   // How a message timestamp is rendered. The server injects this from
-  // TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT: "local" (the default) shows the
+  // TOPSAILAI_IM_IM_WEB_TIME_FORMAT: "local" (the default) shows the
   // message's own local time, "relative" shows "1 min ago".
   var TIME_FORMAT = __TIME_FORMAT__;
   var messagesBox = document.getElementById("messages");
@@ -266,7 +266,7 @@ PAGE_SCRIPT = (
   }
 
   // A timestamp is rendered in one of two modes, chosen by the server from
-  // TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT. "local" (the default) shows the
+  // TOPSAILAI_IM_IM_WEB_TIME_FORMAT. "local" (the default) shows the
   // message's own local time, which is what the page showed before the relative
   // form was introduced. "relative" shows a relative form for the recent past so
   // a chat reads naturally, and falls back to the local form for older messages.
@@ -591,7 +591,7 @@ PAGE_SCRIPT = (
   function sendFile(file) {
     return fetch("api/media?name=" + encodeURIComponent(file.name), {
       method: "POST",
-      headers: { "Content-Type": "application/octet-stream", "X-Requested-With": "topsailai-weixin-im-web" },
+      headers: { "Content-Type": "application/octet-stream", "X-Requested-With": "topsailai-im-web" },
       body: file
     }).then(function (response) { return response.json(); }).then(function (payload) {
       if (!payload.ok) { throw new Error(payload.error || "send failed"); }
@@ -602,7 +602,7 @@ PAGE_SCRIPT = (
     if (!text.trim()) { return Promise.resolve(); }
     return fetch("api/send", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Requested-With": "topsailai-weixin-im-web" },
+      headers: { "Content-Type": "application/json", "X-Requested-With": "topsailai-im-web" },
       body: JSON.stringify({ text: text })
     }).then(function (response) { return response.json(); }).then(function (payload) {
       if (!payload.ok) {
@@ -778,10 +778,10 @@ PAGE_SCRIPT = (
   }
 
   try {
-    var savedHeight = localStorage.getItem("topsailai-weixin-im-web-composer-height");
+    var savedHeight = localStorage.getItem("topsailai-im-web-composer-height");
     if (savedHeight && textBox.style) { textBox.style.height = savedHeight; }
     textBox.addEventListener("mouseup", function () {
-      if (textBox.style && textBox.style.height) { localStorage.setItem("topsailai-weixin-im-web-composer-height", textBox.style.height); }
+      if (textBox.style && textBox.style.height) { localStorage.setItem("topsailai-im-web-composer-height", textBox.style.height); }
     });
   } catch (ignored) {}
   // Changing the session filter starts a fresh list: the cursor belongs to the

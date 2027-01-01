@@ -6,7 +6,7 @@ Purpose: Serve the TCP adapter channel over HTTP on a TCP port.
 
 The adapter is a sibling channel beside im_web and WeChat: a separate process
 that connects to the bridge socket and offers a network-facing transport. It is
-off by default (`TOPSAILAI_WEIXIN_TCP_CHANNEL_ENABLED`), so a deployment that
+off by default (`TOPSAILAI_IM_TCP_CHANNEL_ENABLED`), so a deployment that
 sets nothing keeps the Unix socket path and every existing behaviour unchanged.
 
 The channel has no user identity and no login of its own, so the network
@@ -172,7 +172,7 @@ class TcpChannel:
                 "ok": False,
                 "error": (
                     "no operator is configured; set the first entry of "
-                    "TOPSAILAI_WEIXIN_ALLOWED_USERS so the channel has intake context"
+                    "TOPSAILAI_IM_ALLOWED_USERS so the channel has intake context"
                 ),
             }
         try:
@@ -221,7 +221,7 @@ class TcpChannel:
                 "ok": False,
                 "error": (
                     "no operator is configured; set the first entry of "
-                    "TOPSAILAI_WEIXIN_ALLOWED_USERS so the channel has a recipient"
+                    "TOPSAILAI_IM_ALLOWED_USERS so the channel has a recipient"
                 ),
             }
         try:
@@ -434,14 +434,14 @@ def main() -> int:
     if not config.enabled:
         sys.stderr.write(
             "[weixin-tcp-channel] disabled; set "
-            "TOPSAILAI_WEIXIN_TCP_CHANNEL_ENABLED=1 to serve\n"
+            "TOPSAILAI_IM_TCP_CHANNEL_ENABLED=1 to serve\n"
         )
         sys.stderr.flush()
         return 0
     if not config.token:
         sys.stderr.write(
             "[weixin-tcp-channel] refusing to start: "
-            "TOPSAILAI_WEIXIN_TCP_CHANNEL_TOKEN is empty\n"
+            "TOPSAILAI_IM_TCP_CHANNEL_TOKEN is empty\n"
         )
         sys.stderr.flush()
         return 1

@@ -4,7 +4,7 @@ author: DawsonLin
 workspace: .
 ProjectFolder: .
 ProjectRootFolder: .
-ProjectCode: TOPSAILAI_WEIXIN
+ProjectCode: TOPSAILAI_IM
 programming_language: python
 ---
 
@@ -21,13 +21,13 @@ change.
 <hooks_dir>/<previous>_to_<state>/<script>
 ```
 
-`<hooks_dir>` is `TOPSAILAI_WEIXIN_WATCHER_HOOKS_DIR`, defaulting to
+`<hooks_dir>` is `TOPSAILAI_IM_WATCHER_HOOKS_DIR`, defaulting to
 `<state>/state_hooks`. The default sits beside the other listener state rather
 than inside the installed package, because a deb install replaces the package
 tree and a reaction must survive that.
 
 A transition name is `<previous>_to_<state>` with the same spelling the
-`TOPSAILAI_WEIXIN_WATCHER_TRANSITIONS` value uses, for example
+`TOPSAILAI_IM_WATCHER_TRANSITIONS` value uses, for example
 `running_to_waiting_input`. The separator is `_to_` rather than `->` because the
 same name is also a directory name.
 
@@ -54,23 +54,23 @@ reason to read it.
 
 | Variable | Meaning |
 | --- | --- |
-| `TOPSAILAI_WEIXIN_HOOK_PREVIOUS_STATE` | State observed before, or empty when the session was first observed in the target state |
-| `TOPSAILAI_WEIXIN_HOOK_STATE` | State observed now |
-| `TOPSAILAI_WEIXIN_HOOK_SESSION_ID` | Provider session id of the session that changed |
-| `TOPSAILAI_WEIXIN_HOOK_SESSION_NAME` | Display name of that session |
-| `TOPSAILAI_WEIXIN_HOOK_ENDPOINT` | Endpoint id the session belongs to |
-| `TOPSAILAI_WEIXIN_HOOK_WORKSPACE` | Workspace path of that session |
-| `TOPSAILAI_WEIXIN_HOOK_OBSERVED_AT_MS` | Observation time of the listing row, epoch milliseconds |
-| `TOPSAILAI_WEIXIN_HOOK_REPORT` | The report text the manager receives |
+| `TOPSAILAI_IM_HOOK_PREVIOUS_STATE` | State observed before, or empty when the session was first observed in the target state |
+| `TOPSAILAI_IM_HOOK_STATE` | State observed now |
+| `TOPSAILAI_IM_HOOK_SESSION_ID` | Provider session id of the session that changed |
+| `TOPSAILAI_IM_HOOK_SESSION_NAME` | Display name of that session |
+| `TOPSAILAI_IM_HOOK_ENDPOINT` | Endpoint id the session belongs to |
+| `TOPSAILAI_IM_HOOK_WORKSPACE` | Workspace path of that session |
+| `TOPSAILAI_IM_HOOK_OBSERVED_AT_MS` | Observation time of the listing row, epoch milliseconds |
+| `TOPSAILAI_IM_HOOK_REPORT` | The report text the manager receives |
 
 ## Bounds and failure isolation
 
 - Each script runs in its own process group with a timeout
-  (`TOPSAILAI_WEIXIN_WATCHER_HOOK_TIMEOUT_S`, default 10 s, clamped to 1–300).
+  (`TOPSAILAI_IM_WATCHER_HOOK_TIMEOUT_S`, default 10 s, clamped to 1–300).
   On timeout the whole group is killed, so a helper the script spawned cannot
   outlive the bound.
 - One dispatch draws from one budget
-  (`TOPSAILAI_WEIXIN_WATCHER_HOOK_BUDGET_S`, default 30 s). A script that spends
+  (`TOPSAILAI_IM_WATCHER_HOOK_BUDGET_S`, default 30 s). A script that spends
   the budget leaves nothing for the next one.
 - A script that exits non-zero, times out, or cannot start is logged and never
   stops the next script.
@@ -81,9 +81,9 @@ reason to read it.
 
 ## The switch
 
-`TOPSAILAI_WEIXIN_WATCHER_HOOKS_ENABLED` (default `1`) turns the reactions off
+`TOPSAILAI_IM_WATCHER_HOOKS_ENABLED` (default `1`) turns the reactions off
 without stopping the watcher: the manager report still arrives and no script
-runs. `TOPSAILAI_WEIXIN_WATCHER_ENABLED` (default `1`) turns the watcher itself
+runs. `TOPSAILAI_IM_WATCHER_ENABLED` (default `1`) turns the watcher itself
 off, so no poll happens and no report is delivered.
 
 ## Example
@@ -92,6 +92,6 @@ off, so no poll happens and no report is delivered.
 #!/bin/sh
 # <hooks_dir>/running_to_waiting_input/notify-operator.sh
 printf 'session %s is %s\n' \
-  "$TOPSAILAI_WEIXIN_HOOK_SESSION_ID" \
-  "$TOPSAILAI_WEIXIN_HOOK_STATE"
+  "$TOPSAILAI_IM_HOOK_SESSION_ID" \
+  "$TOPSAILAI_IM_HOOK_STATE"
 ```

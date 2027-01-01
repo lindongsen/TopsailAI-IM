@@ -4,7 +4,7 @@ author: DawsonLin
 workspace: .
 ProjectFolder: .
 ProjectRootFolder: .
-ProjectCode: TOPSAILAI_WEIXIN
+ProjectCode: TOPSAILAI_IM
 programming_language: python
 ---
 
@@ -21,7 +21,7 @@ rules themselves live in `Contract.md`; this document is the map of the code.
       │  iLink HTTPS long poll
       ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│ listener process  (systemd: topsailai-weixin.service)               │
+│ listener process  (systemd: topsailai-im.service)               │
 │                                                                     │
 │  WeixinAdapter ──poll──▶ _handle_inbound                            │
 │                              │                                      │
@@ -54,7 +54,7 @@ rules themselves live in `Contract.md`; this document is the map of the code.
 
 ┌──────────────────────────┐        ┌──────────────────────────┐
 │ im_web process           │        │ scheduler CLI            │
-│ topsailai-weixin-im-web  │        │ endpoints/scheduler/     │
+│ topsailai-im-web  │        │ endpoints/scheduler/     │
 │ HTTP page + JSON API     │        │ weixin_inject.py         │
 └────────────┬─────────────┘        └────────────┬─────────────┘
              │ bridge socket                     │ bridge socket
@@ -296,8 +296,8 @@ success the caller sees. The listener's drain worker
 (`_drain_outbound_forever`, `listener/weixin_listener.py:888`) consumes the
 queue oldest-first and owns the send. A send the platform provably refuses
 keeps its entry queued and stops the pass while the flush-on-inbound switch
-(`TOPSAILAI_WEIXIN_OUTBOUND_FLUSH_ON_INBOUND`, on by default) or the configured
-retry interval (`TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S`, zero by default) is on, so
+(`TOPSAILAI_IM_OUTBOUND_FLUSH_ON_INBOUND`, on by default) or the configured
+retry interval (`TOPSAILAI_IM_OUTBOUND_RETRY_S`, zero by default) is on, so
 the remaining entries keep their order. With the flush-on-inbound switch on, the
 operator's own inbound message wakes the drain worker (`_wake_outbound_flush`,
 `listener/weixin_listener.py:955`) and the worker waits for that wake instead of
@@ -361,7 +361,7 @@ The listener resolves a user's session before dispatch
 (`listener/weixin_listener.py:1210`), builds that user's agent client on first
 contact (`listener/weixin_listener.py:538`), and gives each session its own
 queue, event, and worker (`listener/weixin_listener.py:1287`). The registry and
-the client map are bounded by `TOPSAILAI_WEIXIN_USER_SESSIONS_MAX`
+the client map are bounded by `TOPSAILAI_IM_USER_SESSIONS_MAX`
 (`listener/config.py:153`).
 
 ### The hooks
@@ -383,7 +383,7 @@ run inside the agent process. A member agent's answer is suppressed by
 session id the CLI forwards (`hooks/weixin_reply.py:257`), and when the bridge
 socket does not exist it writes the answer directly to the message store as an
 `agent -> im_web` record (`hooks/weixin_reply.py:107`), so the page still shows
-it while the listener is down. `TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED`
+it while the listener is down. `TOPSAILAI_IM_TOOL_NOTIFY_ENABLED`
 (`hooks/weixin_tool_notify.py:185`) is checked in `main`
 (`hooks/weixin_tool_notify.py:1314`) before `build_notice`
 (`hooks/weixin_tool_notify.py:1259`), so one key silences the whole notice class.
@@ -398,24 +398,24 @@ session events file by `_recover_tool_args`.
 
 ### The plugin tools
 
-`plugin_weixin/` — the tools the agent calls. `plugin_weixin/weixin_bridge.py`
+`plugin_im/` — the tools the agent calls. `plugin_im/weixin_bridge.py`
 is the shared socket client (`class BridgeConfig` at
-`plugin_weixin/weixin_bridge.py:40`, `load_config` at
-`plugin_weixin/weixin_bridge.py:55`, `call_bridge` at
-`plugin_weixin/weixin_bridge.py:93`); it exports no `TOOLS`, so it is never
-registered as a tool itself. `plugin_weixin/weixin_direct_store.py` is the
+`plugin_im/weixin_bridge.py:40`, `load_config` at
+`plugin_im/weixin_bridge.py:55`, `call_bridge` at
+`plugin_im/weixin_bridge.py:93`); it exports no `TOOLS`, so it is never
+registered as a tool itself. `plugin_im/weixin_direct_store.py` is the
 shared stdlib store reader and writer used when the listener is not running
-(`resolve_store_url` at `plugin_weixin/weixin_direct_store.py:87`,
+(`resolve_store_url` at `plugin_im/weixin_direct_store.py:87`,
 `record_im_web_message` at `:182`, `read_recent` at `:249`).
 
 | Module | Tool | Action | Evidence |
 |---|---|---|---|
-| `plugin_weixin/im_chat.py` | `im-reply` | `reply_now` | `plugin_weixin/im_chat.py:70` |
-| `plugin_weixin/im_media_tool.py` | `im-media_tool-send_media` | `send_media_now` | `plugin_weixin/im_media_tool.py:68` |
-| `plugin_weixin/im_tool.py` | `im-tool-send`, `-send_media`, `-recent`, `-status` | `send`, `send_media`, `recent`, `status` | `plugin_weixin/im_tool.py:39`, `:76`, `:122`, `:160` |
+| `plugin_im/im_chat.py` | `im-reply` | `reply_now` | `plugin_im/im_chat.py:70` |
+| `plugin_im/im_media_tool.py` | `im-media_tool-send_media` | `send_media_now` | `plugin_im/im_media_tool.py:68` |
+| `plugin_im/im_tool.py` | `im-tool-send`, `-send_media`, `-recent`, `-status` | `send`, `send_media`, `recent`, `status` | `plugin_im/im_tool.py:39`, `:76`, `:122`, `:160` |
 
-`plugin_weixin/im_tool.py` is disabled by default
-(`plugin_weixin/im_tool.py:312`), because enabling it would also expose the
+`plugin_im/im_tool.py` is disabled by default
+(`plugin_im/im_tool.py:312`), because enabling it would also expose the
 tools that read and answer other people's conversations.
 
 ### The scheduler entry point
@@ -464,13 +464,13 @@ Both reads land in one list through `mergeMessages`
 (`endpoints/im_web/im_web_page_script.py:168`), which drops a message already
 held by id and, when a read carries no id, by a content key of timestamp,
 source, and text (`endpoints/im_web/im_web_page_script.py:164`). The durable
-reader selects the row id (`plugin_weixin/weixin_direct_store.py:283`), so a
+reader selects the row id (`plugin_im/weixin_direct_store.py:283`), so a
 socket read and a durable read of the same message agree on its identity. Each
 message's meta line shows that id first, then source, destination, kind,
 direction, delivery, the business marker when the message carries one, and time
 (`endpoints/im_web/im_web_page_script.py:248`). The provenance labels are
 gated by `SHOW_META`, which the server injects from
-`TOPSAILAI_WEIXIN_IM_WEB_SHOW_META` and which is off by default, so the
+`TOPSAILAI_IM_IM_WEB_SHOW_META` and which is off by default, so the
 default page keeps only the time and the quote action.
 
 It has **no cache of its own**: it never imports the message store, never reads
@@ -502,9 +502,9 @@ A sidebar browses one configured `topsailai-data` ledger object through
 `GET /api/ledger/tree` and `GET /api/ledger/file`
 (`endpoints/im_web/im_web_server.py:361`), served by
 `class LedgerReader` (`endpoints/im_web/im_web_ledger.py:72`). The object id is
-configuration (`TOPSAILAI_WEIXIN_LEDGER_OBJECT`,
+configuration (`TOPSAILAI_IM_LEDGER_OBJECT`,
 `endpoints/im_web/im_web_config.py:68`); an empty value disables the browser.
-The CLI it runs is configuration too (`TOPSAILAI_WEIXIN_LEDGER_CLI`,
+The CLI it runs is configuration too (`TOPSAILAI_IM_LEDGER_CLI`,
 `endpoints/im_web/im_web_config.py:69`, default `topsailai-data`), and the unit
 publishes the CLI's install directory on its own PATH because systemd gives a
 service a minimal PATH that never includes it. The reader is read-only, refuses
@@ -528,7 +528,7 @@ The page markup, script, and style are four modules:
 `endpoints/tcp_channel/` — a sibling channel beside im_web and WeChat: a
 **bridge-socket client in its own process** that offers an HTTP endpoint on a TCP
 port, so a network client reaches the same four bridge actions the local page
-uses. It is off by default (`TOPSAILAI_WEIXIN_TCP_CHANNEL_ENABLED`), so a
+uses. It is off by default (`TOPSAILAI_IM_TCP_CHANNEL_ENABLED`), so a
 deployment that sets nothing keeps the Unix socket path unchanged.
 
 `class TcpChannel` (`endpoints/tcp_channel/tcp_channel_server.py:71`), HTTP
@@ -541,14 +541,14 @@ action, so the dispatch table stays at eleven.
 
 The socket's `0600` same-host trust model does not carry over to TCP, so the
 network transport is guarded by a bearer token read from
-`TOPSAILAI_WEIXIN_TCP_CHANNEL_TOKEN`: an enabled channel with an empty token
+`TOPSAILAI_IM_TCP_CHANNEL_TOKEN`: an enabled channel with an empty token
 refuses to start, every request must carry `Authorization: Bearer <token>`
 compared in constant time, the bind stays loopback by default, a request whose
 Host header is not an allowed host name is refused, the content type must be
 `application/json`, and the body is bounded at 64 KiB. A write addresses the
-configured operator from the first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS`,
+configured operator from the first entry of `TOPSAILAI_IM_ALLOWED_USERS`,
 never a caller-supplied recipient, and a media send is accepted only for a path
-inside `TOPSAILAI_WEIXIN_TCP_CHANNEL_MEDIA_DIR`.
+inside `TOPSAILAI_IM_TCP_CHANNEL_MEDIA_DIR`.
 
 ### The cluster state watcher
 
@@ -709,8 +709,8 @@ outcome is counted as delivered and is never resent.
 
 On a provable refusal, the drain releases the claim, reports the cause through
 `on_error`, and stops the pass while the flush-on-inbound switch
-(`TOPSAILAI_WEIXIN_OUTBOUND_FLUSH_ON_INBOUND`) or the configured retry interval
-(`TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S`) is on (`listener/reply_cache.py:559`).
+(`TOPSAILAI_IM_OUTBOUND_FLUSH_ON_INBOUND`) or the configured retry interval
+(`TOPSAILAI_IM_OUTBOUND_RETRY_S`) is on (`listener/reply_cache.py:559`).
 The entry stays in the queue and is retried on the next wake (an inbound message)
 or after that interval, so the remaining entries keep their order. When both are
 off, the refused entry is dropped and the pass continues with the next entry.
@@ -726,12 +726,12 @@ stored row carries `source`, `source_kind`, `destination`, `user_id`, `text`,
 
 | Piece | Runs as | Evidence |
 |---|---|---|
-| `listener/weixin_listener.py` | resident systemd service `topsailai-weixin.service` | `docs/Deployment.md:27` |
+| `listener/weixin_listener.py` | resident systemd service `topsailai-im.service` | `docs/Deployment.md:27` |
 | `listener/bridge_server.py` | the same process as the listener | `listener/weixin_listener.py:220`, `:662` |
 | `im_bridge/im_bridge.py` | the same process as the listener | `listener/weixin_listener.py:202` |
 | `im_bridge/message_store.py` | the same process as the listener | `listener/weixin_listener.py:197` |
 | `endpoints/agent/agent_endpoint.py`, `endpoints/weixin/user_wechat_endpoint.py` | the same process as the listener | `listener/weixin_listener.py:204-205` |
-| `endpoints/im_web/im_web_server.py` | resident systemd service `topsailai-weixin-im-web.service` | `docs/Deployment.md:32` |
+| `endpoints/im_web/im_web_server.py` | resident systemd service `topsailai-im-web.service` | `docs/Deployment.md:32` |
 | TopsailAI agent | one headless agent session, launched through the CLI | `docs/Deployment.md:33` |
 | `hooks/weixin_reply.py`, `hooks/weixin_notice.py` | short-lived hook process per event | `docs/Deployment.md:28-29` |
 | `hooks/weixin_tool_notify.py`, `hooks/weixin_summary_notify.py` | Hook Point Module inside the agent process | `docs/Deployment.md:30-31` |
@@ -757,7 +757,7 @@ target record (`listener/weixin_listener.py:570`).
 | `TopsailAICliAgent.deliver` | the agent | `topsailai runtime send` / `runtime btw` | `endpoints/agent/topsailai_cli_agent.py:958`, `:998` |
 | `TopsailAICliAgent` | the agent | `topsailai workspace agent` | `endpoints/agent/topsailai_cli_agent.py:652` |
 | hooks | `BridgeServer` | Unix socket, JSON line | `hooks/weixin_reply.py:398` |
-| plugin tools | `BridgeServer` | Unix socket, JSON line | `plugin_weixin/weixin_bridge.py:93` |
+| plugin tools | `BridgeServer` | Unix socket, JSON line | `plugin_im/weixin_bridge.py:93` |
 | `BridgeServer` | `ChannelPolicy.deliver` | in-process | `listener/bridge_server.py:354` |
 | `ChannelPolicy.deliver` | `deliver_or_cache` | in-process | `endpoints/weixin/weixin_channel_policy.py:134` |
 | `deliver_or_cache` | `_send_text` | callback | `listener/reply_cache.py:560` |

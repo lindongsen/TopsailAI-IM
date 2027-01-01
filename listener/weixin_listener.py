@@ -104,7 +104,7 @@ RETRY_MAX_S = 30.0
 QUEUE_RETRY_S = 2.0
 # How long the outbound drain worker waits when the queue is empty before it
 # checks again. The retry interval after a provably refused send is
-# configuration (`TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S`), and zero, the default,
+# configuration (`TOPSAILAI_IM_OUTBOUND_RETRY_S`), and zero, the default,
 # disables the retry so a refused reply is dropped instead of kept queued.
 OUTBOUND_POLL_S = 1.0
 # Filesystem mtime granularity can be a whole second, so a marker written just

@@ -1,5 +1,5 @@
 # Runtime artifacts. Nothing runtime lives in this project any more: the
-# listener's state directory is {TOPSAILAI_HOME}/gateway/topsailai-weixin/workspace/.state
+# listener's state directory is {TOPSAILAI_HOME}/gateway/im/workspace/.state
 # and its credentials live beside the real config in that gateway directory.
 # `.state` here is only a compatibility symlink for a process that was already
 # running when the state directory moved, so it is ignored as a whole.

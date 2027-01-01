@@ -1,8 +1,8 @@
 ---
-name: topsailai-weixin
+name: topsailai-im
 author: DawsonLin
 description: |
-  Skill for the topsailai-weixin bridge: the local Unix-socket service that
+  Skill for the topsailai-im bridge: the local Unix-socket service that
   connects a WeChat iLink bot to one TopsailAI agent.
 
   Trigger this skill whenever the task is about moving a message between WeChat
@@ -27,13 +27,13 @@ description: |
   public listing confirms none is running.
 ---
 
-# topsailai-weixin
+# topsailai-im
 
 ## The bridge in one paragraph
 
 The listener owns a Unix socket. Every client — a tool module, a hook, an
 operator script — writes one JSON line and reads one JSON line back. The shared
-client is `plugin_weixin/weixin_bridge.py` (socket resolution, timeout, failure
+client is `plugin_im/weixin_bridge.py` (socket resolution, timeout, failure
 wording); the server is `listener/bridge_server.py`.
 
 A request is `{"action": "<name>", ...}`. A reply is `{"ok": true, ...}` or
@@ -79,7 +79,7 @@ whether an agent process may be started.
 | Target | the `to` user id, which must already have a cached context token |
 | Starts an agent | no; it never touches the agent |
 | Handler | `listener/bridge_server.py:271` `_action_send` |
-| Callers | `plugin_weixin/im_tool.py:62`, `scripts/weixin_send.py:295`, `hooks/weixin_summary_notify.py:319`, `hooks/weixin_tool_notify.py:1222` |
+| Callers | `plugin_im/im_tool.py:62`, `scripts/weixin_send.py:295`, `hooks/weixin_summary_notify.py:319`, `hooks/weixin_tool_notify.py:1222` |
 
 Semantics:
 
@@ -95,8 +95,8 @@ Semantics:
   delivery success the caller sees. The adaptor's drain worker sends the entry
   later, and a send the platform provably refuses stays queued and is retried
   when the operator's own inbound message wakes the drain
-  (`TOPSAILAI_WEIXIN_OUTBOUND_FLUSH_ON_INBOUND`, on by default, stopping the pass
-  at the first error) or while `TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S` is positive;
+  (`TOPSAILAI_IM_OUTBOUND_FLUSH_ON_INBOUND`, on by default, stopping the pass
+  at the first error) or while `TOPSAILAI_IM_OUTBOUND_RETRY_S` is positive;
   it is dropped when both are off.
   This is the WeChat instance of the general rule in `docs/Contract.md` S-13:
   delivery into an adaptor's cache queue counts as success for every adaptor,
@@ -123,7 +123,7 @@ Semantics:
 
 - `text` is required (`:842-849`). An optional `session_id` naming the
   producer's own session is refused when it is in
-  `TOPSAILAI_WEIXIN_BRIDGE_EXCLUDE_SESSION_IDS` (`:851-860`).
+  `TOPSAILAI_IM_BRIDGE_EXCLUDE_SESSION_IDS` (`:851-860`).
 - The bridge validates and forwards only; target resolution, the launch
   decision and the `runtime btw` call stay in the CLI-agent layer:
   `listener/weixin_listener.py:590` `_inject_btw` →
@@ -220,7 +220,7 @@ To the operator's WeChat (7):
 | `reply_pending` | `:491` | text to the waiting conversation, consuming the marker; called only by tests today |
 | `reply_agent` | `:541` | final answer without consuming the marker; `hooks/weixin_reply.py:284` |
 | `notify_pending` | `:631` | input notice without consuming the marker; `hooks/weixin_notice.py:322` |
-| `reply_now` | `:648` | mid-turn reply keeping the marker; `plugin_weixin/im_chat.py:72`, `scripts/weixin_send.py:298` |
+| `reply_now` | `:648` | mid-turn reply keeping the marker; `plugin_im/im_chat.py:72`, `scripts/weixin_send.py:298` |
 
 To the agent (2):
 
@@ -233,12 +233,12 @@ Query (2):
 
 | Action | Handler | Notes |
 |---|---|---|
-| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `source_kind`, `destination` and `delivery` labels and, when the message was persisted, its stable `id`, the `session_id` label when the record names a session, and the `marker` label when the business side set one; the optional `session_id` parameter narrows the reply to one session; `plugin_weixin/im_tool.py:146`, `scripts/weixin_send.py:235` |
-| `status` | `:900` | login state, account id, last error, pending-reply marker; `plugin_weixin/im_tool.py:172`, `scripts/weixin_send.py:197` |
+| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `source_kind`, `destination` and `delivery` labels and, when the message was persisted, its stable `id`, the `session_id` label when the record names a session, and the `marker` label when the business side set one; the optional `session_id` parameter narrows the reply to one session; `plugin_im/im_tool.py:146`, `scripts/weixin_send.py:235` |
+| `status` | `:900` | login state, account id, last error, pending-reply marker; `plugin_im/im_tool.py:172`, `scripts/weixin_send.py:197` |
 
 ## Multi-user mode
 
-`TOPSAILAI_WEIXIN_MULTI_USER` (default off) gives each WeChat user their own
+`TOPSAILAI_IM_MULTI_USER` (default off) gives each WeChat user their own
 agent session. Off, every user shares the one session and the one workspace, and
 nothing below applies.
 
@@ -250,7 +250,7 @@ first accepted message from a user launches that user's session with
 queue, worker, and pending-reply slot, so one user's backlog never blocks
 another's.
 
-`TOPSAILAI_WEIXIN_PER_USER_WORKSPACE` (default off) decides whether users share
+`TOPSAILAI_IM_PER_USER_WORKSPACE` (default off) decides whether users share
 the configured workspace or each user gets a folder under it named by the user
 id. The folder is created before the launch, because the public CLI refuses a
 folder that does not exist.
@@ -271,7 +271,7 @@ through `recent`'s optional `session_id` parameter.
 | `endpoints/agent/topsailai_cli_agent.py` | target resolution, launch decision, `runtime btw` and pipe delivery |
 | `listener/state.py` | context tokens, recent messages, pending-reply marker |
 | `listener/user_sessions.py` | the bounded `user_id -> session_id` registry and the per-user workspace folder |
-| `plugin_weixin/weixin_bridge.py` | shared socket client used by every tool and script |
+| `plugin_im/weixin_bridge.py` | shared socket client used by every tool and script |
 | `scripts/weixin_send.py` | operator CLI for `send`, `reply_now`, `recent`, `status` |
 | `endpoints/scheduler/weixin_inject.py` | operator CLI for `inject_inbound` |
 

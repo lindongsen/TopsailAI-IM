@@ -1,8 +1,8 @@
-Source: topsailai-weixin
+Source: topsailai-im
 Section: net
 Priority: optional
 Maintainer: DawsonLin <lin_dongsen@126.com>
-Package: topsailai-weixin
+Package: topsailai-im
 Version: __VERSION__
 Architecture: __ARCH__
 Depends: python3, systemd, bash

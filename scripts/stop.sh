@@ -13,14 +13,14 @@
 # Asking is not killing. An agent that is mid-task refuses the request and is
 # left running, so this script reports that outcome instead of claiming success.
 #
-# Use `systemctl restart topsailai-weixin` to restart and keep the agent. Use
+# Use `systemctl restart topsailai-im` to restart and keep the agent. Use
 # this script when the agent itself should go.
 
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UNIT_NAME="topsailai-weixin.service"
-STATE_DIR="${TOPSAILAI_WEIXIN_STATE_DIR:-${PROJECT_DIR}/.state}"
+UNIT_NAME="topsailai-im.service"
+STATE_DIR="${TOPSAILAI_IM_STATE_DIR:-${PROJECT_DIR}/.state}"
 STOP_MARKER="${STATE_DIR}/stop.requested"
 
 function log() {
@@ -64,7 +64,7 @@ fi
 # target record is the only honest evidence: the listener deletes it once the
 # agent is confirmed gone. A surviving record means the agent is still alive and
 # the operator must be told instead of being left with a false success.
-TARGET_FILE="${TOPSAILAI_WEIXIN_AGENT_TARGET_PATH:-${STATE_DIR}/agent.target.json}"
+TARGET_FILE="${TOPSAILAI_IM_AGENT_TARGET_PATH:-${STATE_DIR}/agent.target.json}"
 if [ -f "${TARGET_FILE}" ]; then
     log "the agent is still running; it was mid-task, so it was not signalled"
     log "the next listener start adopts it; check with: ${PROJECT_DIR}/scripts/attach.sh"

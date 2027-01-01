@@ -12,10 +12,10 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UNIT_NAME="topsailai-weixin.service"
-STATE_DIR="${TOPSAILAI_WEIXIN_STATE_DIR:-${PROJECT_DIR}/.state}"
-TARGET_FILE="${TOPSAILAI_WEIXIN_AGENT_TARGET_PATH:-${STATE_DIR}/agent.target.json}"
-CLI="${TOPSAILAI_WEIXIN_CLI:-topsailai}"
+UNIT_NAME="topsailai-im.service"
+STATE_DIR="${TOPSAILAI_IM_STATE_DIR:-${PROJECT_DIR}/.state}"
+TARGET_FILE="${TOPSAILAI_IM_AGENT_TARGET_PATH:-${STATE_DIR}/agent.target.json}"
+CLI="${TOPSAILAI_IM_CLI:-topsailai}"
 
 echo "service:   $(systemctl is-active "${UNIT_NAME}" 2>/dev/null || echo inactive)"
 echo "state dir: ${STATE_DIR}"

@@ -14,11 +14,11 @@
 
 set -euo pipefail
 
-UNIT_NAME="topsailai-weixin-im-web.service"
+UNIT_NAME="topsailai-im-web.service"
 UNIT_TARGET="/etc/systemd/system/${UNIT_NAME}"
 
 function log() {
-    echo "[topsailai-weixin-im-web] $*"
+    echo "[topsailai-im-web] $*"
 }
 
 case "${1:-}" in

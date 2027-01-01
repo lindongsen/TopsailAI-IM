@@ -14,30 +14,25 @@
 # because the bridge socket is mode 0600 and owned by the listener's account. A
 # channel running as another account could not reach the socket at all.
 #
-# The package was renamed from topsailai-weixin-web, so an operator's values in
-# the old conffile are copied into the new one before the unit starts. The old
-# package is removed before this one is installed (the control file declares a
-# conflict), and dpkg keeps a conffile on remove, so the old file is still there
-# to read.
+# The package is unreleased, so a rename carries no compatibility layer: no
+# older conffile is migrated and no older unit is retired here.
 
 set -euo pipefail
 
 INSTALL_DIR="__INSTALL_DIR__"
-LISTENER_DIR="/opt/topsailai-weixin"
-LEGACY_DIR="/opt/topsailai-weixin-web"
-LEGACY_ENV="${LEGACY_DIR}/config/weixin-web.env"
-UNIT_NAME="topsailai-weixin-im-web.service"
+LISTENER_DIR="/opt/topsailai-im"
+UNIT_NAME="topsailai-im-web.service"
 UNIT_TEMPLATE="${INSTALL_DIR}/deploy/${UNIT_NAME}"
 UNIT_TARGET="/etc/systemd/system/${UNIT_NAME}"
-LISTENER_UNIT="/etc/systemd/system/topsailai-weixin.service"
+LISTENER_UNIT="/etc/systemd/system/topsailai-im.service"
 ENV_FILE="${INSTALL_DIR}/config/im-web.env"
 
 function log() {
-    echo "[topsailai-weixin-im-web] $*"
+    echo "[topsailai-im-web] $*"
 }
 
 function error_quit() {
-    echo "[topsailai-weixin-im-web] ERROR: $*" >&2
+    echo "[topsailai-im-web] ERROR: $*" >&2
     exit 1
 }
 
@@ -61,7 +56,7 @@ RUN_HOME="$(getent passwd "${RUN_USER}" | cut -d: -f6)"
 # systemd resolves real inodes, and the home directory may be a symlink.
 TOPSAILAI_HOME="${TOPSAILAI_HOME:-${RUN_HOME}/.topsailai}"
 [ -d "${TOPSAILAI_HOME}" ] || TOPSAILAI_HOME="/topsailai"
-GATEWAY_DIR="$(readlink -f "${TOPSAILAI_HOME}")/gateway/topsailai-weixin"
+GATEWAY_DIR="$(readlink -f "${TOPSAILAI_HOME}")/gateway/im"
 
 # --- topsailai-data CLI directory -------------------------------------------
 #
@@ -104,94 +99,6 @@ if [ -n "${TOPSAILAI_DATA_BIN_DIR}" ]; then
 else
     log "WARN: the topsailai-data CLI was not found; the ledger sidebar will report the CLI as missing"
 fi
-
-# --- Legacy configuration migration -----------------------------------------
-#
-# The five channel keys were renamed from TOPSAILAI_WEIXIN_WEB_* to
-# TOPSAILAI_WEIXIN_IM_WEB_*. The old conffile is sourced in a subshell so its
-# ${VAR:-default} lines expand to the values the operator actually had, and a
-# value that differs from the new template's default is written into the new
-# conffile as a literal. A value equal to the default is left alone, so the new
-# file keeps its own default line. Only key names are logged, never values.
-
-function legacy_value() {
-    local name="$1"
-    ( set -a; . "${LEGACY_ENV}" >/dev/null 2>&1; printf '%s' "${!name:-}" )
-}
-
-function migrate_legacy_env() {
-    if [ ! -f "${LEGACY_ENV}" ]; then
-        return 0
-    fi
-    if [ ! -f "${ENV_FILE}" ]; then
-        log "WARN: ${ENV_FILE} is missing, so the legacy values cannot be migrated"
-        return 0
-    fi
-
-    local host port max_messages allowed_hosts upload_dir
-    host="$(legacy_value TOPSAILAI_WEIXIN_WEB_HOST)"
-    port="$(legacy_value TOPSAILAI_WEIXIN_WEB_PORT)"
-    max_messages="$(legacy_value TOPSAILAI_WEIXIN_WEB_MAX_MESSAGES)"
-    allowed_hosts="$(legacy_value TOPSAILAI_WEIXIN_WEB_ALLOWED_HOSTS)"
-    upload_dir="$(legacy_value TOPSAILAI_WEIXIN_WEB_UPLOAD_DIR)"
-
-    log "migrating operator values from ${LEGACY_ENV}"
-    python3 - "${ENV_FILE}" \
-        "TOPSAILAI_WEIXIN_IM_WEB_HOST=${host}" \
-        "TOPSAILAI_WEIXIN_IM_WEB_PORT=${port}" \
-        "TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES=${max_messages}" \
-        "TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS=${allowed_hosts}" \
-        "TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR=${upload_dir}" <<'PY'
-import re
-import sys
-
-path = sys.argv[1]
-values = dict(item.split("=", 1) for item in sys.argv[2:])
-with open(path, "r", encoding="utf-8") as handle:
-    lines = handle.read().splitlines()
-
-out = []
-for line in lines:
-    key = line.split("=", 1)[0]
-    if key in values:
-        default = re.search(r"\$\{" + re.escape(key) + r":-(.*)\}", line)
-        default_value = default.group(1) if default else ""
-        value = values[key]
-        if value and value != default_value:
-            out.append(f'{key}="{value}"')
-            print(f"migrated: {key}")
-            continue
-    out.append(line)
-
-with open(path, "w", encoding="utf-8") as handle:
-    handle.write("\n".join(out) + "\n")
-PY
-}
-
-migrate_legacy_env
-
-# --- Legacy unit ------------------------------------------------------------
-#
-# The old package's prerm stops and deletes its unit, but a host where the old
-# package was removed by hand can still carry the unit file. The new unit binds
-# the same port, so a legacy unit left active would make the new one fail to
-# bind. Stop it, disable it and delete its unit file before the new unit starts.
-
-LEGACY_UNIT_NAME="topsailai-weixin-web.service"
-LEGACY_UNIT_TARGET="/etc/systemd/system/${LEGACY_UNIT_NAME}"
-
-function retire_legacy_unit() {
-    if [ ! -f "${LEGACY_UNIT_TARGET}" ]; then
-        return 0
-    fi
-    log "retiring the legacy unit ${LEGACY_UNIT_NAME}"
-    systemctl stop "${LEGACY_UNIT_NAME}" >/dev/null 2>&1 || true
-    systemctl disable "${LEGACY_UNIT_NAME}" >/dev/null 2>&1 || true
-    rm -f "${LEGACY_UNIT_TARGET}"
-    systemctl daemon-reload || true
-}
-
-retire_legacy_unit
 
 # --- Unit -------------------------------------------------------------------
 

@@ -33,20 +33,20 @@ FROM ${BASE_IMAGE}
 COPY requirements.txt /tmp/requirements.txt
 RUN uv pip install --system -r /tmp/requirements.txt && rm -f /tmp/requirements.txt
 
-# Listener payload at /opt/topsailai-weixin: the layout the deb installs and the
+# Listener payload at /opt/topsailai-im: the layout the deb installs and the
 # one listener/weixin_listener.py derives its sys.path from.
-COPY listener-root/ /opt/topsailai-weixin/
+COPY listener-root/ /opt/topsailai-im/
 
-# im_web payload at /opt/topsailai-weixin-im-web: the layout the im_web deb
+# im_web payload at /opt/topsailai-im-web: the layout the im_web deb
 # installs and the one endpoints/im_web/im_web_bridge.py derives its project
 # root from.
-COPY im-web-root/ /opt/topsailai-weixin-im-web/
+COPY im-web-root/ /opt/topsailai-im-web/
 
 COPY entrypoint-listener.sh /usr/local/bin/entrypoint-listener.sh
 COPY entrypoint-im-web.sh /usr/local/bin/entrypoint-im-web.sh
 RUN chmod 0755 /usr/local/bin/entrypoint-listener.sh /usr/local/bin/entrypoint-im-web.sh
 
-WORKDIR /opt/topsailai-weixin
+WORKDIR /opt/topsailai-im
 
 # The core image's entrypoint is /pause; this image runs a real process.
 ENTRYPOINT ["/usr/local/bin/entrypoint-listener.sh"]

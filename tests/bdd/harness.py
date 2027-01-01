@@ -33,7 +33,7 @@ import time
 
 PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _relative in (
-    "plugin_weixin",
+    "plugin_im",
     "listener",
     "hooks",
     "im_bridge",

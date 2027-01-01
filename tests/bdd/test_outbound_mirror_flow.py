@@ -84,7 +84,7 @@ class RecordViewChannel:
             f"http://127.0.0.1:{self.port}{path}", data=body, method="POST"
         )
         request.add_header("Content-Type", "application/json")
-        request.add_header("X-Requested-With", "topsailai-weixin-im-web")
+        request.add_header("X-Requested-With", "topsailai-im-web")
         with urllib.request.urlopen(request, timeout=5) as response:
             return response.status, response.read().decode("utf-8")
 

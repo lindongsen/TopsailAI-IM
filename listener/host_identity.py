@@ -26,7 +26,7 @@ from chat_format import NOT_REPORTED
 
 # The role key the failover component reads from its own configuration. The
 # name is the failover project's, not a second spelling invented here.
-ROLE_KEY = "TOPSAILAI_WEIXIN_FAILOVER_ROLE"
+ROLE_KEY = "TOPSAILAI_IM_FAILOVER_ROLE"
 
 # The two roles the failover component defines. Any other value is treated as
 # not reported rather than echoed, because an unknown role is not an answer.

@@ -690,7 +690,7 @@ def test_who_command_is_listed_in_help():
 def test_listener_who_text_reads_the_configured_failover_env(tmp_path):
     """The listener's `/who` source reads the configured failover env file."""
     env_path = tmp_path / "failover.env"
-    env_path.write_text('TOPSAILAI_WEIXIN_FAILOVER_ROLE="secondary"\n', encoding="utf-8")
+    env_path.write_text('TOPSAILAI_IM_FAILOVER_ROLE="secondary"\n', encoding="utf-8")
     listener = _listener(tmp_path)
     listener._config.failover_env_path = str(env_path)
 

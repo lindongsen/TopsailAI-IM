@@ -33,9 +33,9 @@ Environment:
     TOPSAILAI_TASK_ID: Set for a member, absent for the manager; identifies the
         sender so two agents do not overwrite each other's delivery, and marks
         the answer as a member's, which is never sent to WeChat.
-    TOPSAILAI_WEIXIN_STATE_DIR: Optional state directory override.
-    TOPSAILAI_WEIXIN_BRIDGE_SOCKET: Optional socket path override.
-    TOPSAILAI_WEIXIN_TIMEOUT_MS: Optional bridge timeout override.
+    TOPSAILAI_IM_STATE_DIR: Optional state directory override.
+    TOPSAILAI_IM_BRIDGE_SOCKET: Optional socket path override.
+    TOPSAILAI_IM_TIMEOUT_MS: Optional bridge timeout override.
 
 The hook environment only forwards HOME, PYTHONPATH, PATH, HOSTNAME, SHELL and
 the keys named in env_keys, so an override must be listed in env_keys to arrive.
@@ -50,7 +50,7 @@ import os
 import socket
 import sys
 
-DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".topsailai-weixin")
+DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".topsailai-im")
 DEFAULT_TIMEOUT_MS = 15000
 MAX_TEXT_CHARS = 8000
 TRUNCATION_MARKER = "\n[answer truncated for WeChat]"
@@ -59,7 +59,7 @@ TRUNCATION_MARKER = "\n[answer truncated for WeChat]"
 # hook process has a restricted environment, so the path is derived from this
 # file rather than from PYTHONPATH.
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PLUGIN_DIR = os.path.join(PROJECT_DIR, "plugin_weixin")
+PLUGIN_DIR = os.path.join(PROJECT_DIR, "plugin_im")
 
 
 def resolve_state_dir() -> str:
@@ -68,7 +68,7 @@ def resolve_state_dir() -> str:
     Returns:
         str: Absolute path of the listener state directory.
     """
-    return os.environ.get("TOPSAILAI_WEIXIN_STATE_DIR") or DEFAULT_STATE_DIR
+    return os.environ.get("TOPSAILAI_IM_STATE_DIR") or DEFAULT_STATE_DIR
 
 
 def resolve_socket_path() -> str:
@@ -79,7 +79,7 @@ def resolve_socket_path() -> str:
     """
     state_dir = resolve_state_dir()
     return (
-        os.environ.get("TOPSAILAI_WEIXIN_BRIDGE_SOCKET")
+        os.environ.get("TOPSAILAI_IM_BRIDGE_SOCKET")
         or os.path.join(state_dir, "bridge.sock")
     )
 
@@ -136,7 +136,7 @@ def resolve_timeout_s() -> float:
     Returns:
         float: Positive timeout, falling back to the default when invalid.
     """
-    raw = os.environ.get("TOPSAILAI_WEIXIN_TIMEOUT_MS", "").strip()
+    raw = os.environ.get("TOPSAILAI_IM_TIMEOUT_MS", "").strip()
     if not raw:
         return DEFAULT_TIMEOUT_MS / 1000.0
     try:

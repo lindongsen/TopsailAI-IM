@@ -33,7 +33,7 @@ scenarios("im_web_channel.feature")
 
 SEND_HEADERS = {
     "Content-Type": "application/json",
-    "X-Requested-With": "topsailai-weixin-im-web",
+    "X-Requested-With": "topsailai-im-web",
 }
 
 
@@ -154,7 +154,7 @@ class ImWebChannel:
             method="POST",
         )
         request.add_header("Content-Type", "application/octet-stream")
-        request.add_header("X-Requested-With", "topsailai-weixin-im-web")
+        request.add_header("X-Requested-With", "topsailai-im-web")
         try:
             with urllib.request.urlopen(request, timeout=5) as response:
                 return response.status, response.read().decode("utf-8")

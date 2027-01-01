@@ -6,7 +6,7 @@ Purpose: Pin the flush-on-inbound switch and its stop-at-first-error drain.
 
 The operator's own message is the signal that the conversation is reachable
 again, so a reply the platform refused earlier is retried then instead of on a
-timer. The switch is independent of `TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S`, whose
+timer. The switch is independent of `TOPSAILAI_IM_OUTBOUND_RETRY_S`, whose
 default stays zero: with the switch on, a refused retryable reply stays queued
 and stops the pass, and the worker waits for the next wake instead of polling.
 '''
@@ -142,25 +142,25 @@ def _bare_listener(tmp_path, retry_s: int, flush_on_inbound: bool) -> Listener:
 
 def test_the_flush_on_inbound_defaults_to_on(monkeypatch):
     """An unset deployment gets the inbound-triggered flush."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_OUTBOUND_FLUSH_ON_INBOUND", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_OUTBOUND_FLUSH_ON_INBOUND", raising=False)
     assert listener_config.DEFAULT_OUTBOUND_FLUSH_ON_INBOUND is True
     assert listener_config.load_config().outbound_flush_on_inbound is True
 
 
 def test_the_flush_on_inbound_reads_a_false_spelling(monkeypatch):
     """An explicit false spelling turns the wake off."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_OUTBOUND_FLUSH_ON_INBOUND", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_OUTBOUND_FLUSH_ON_INBOUND", "0")
     assert listener_config.load_config().outbound_flush_on_inbound is False
 
 
 def test_weixin_env_template_declares_the_flush_on_inbound():
     """The template carries the key with its default, so operators can find it."""
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    env_path = os.path.join(project_dir, "config", "weixin.env")
+    env_path = os.path.join(project_dir, "config", "im.env")
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
     assert (
-        'TOPSAILAI_WEIXIN_OUTBOUND_FLUSH_ON_INBOUND="${TOPSAILAI_WEIXIN_OUTBOUND_FLUSH_ON_INBOUND:-1}"'
+        'TOPSAILAI_IM_OUTBOUND_FLUSH_ON_INBOUND="${TOPSAILAI_IM_OUTBOUND_FLUSH_ON_INBOUND:-1}"'
     ) in env_file
 
 

@@ -7,7 +7,7 @@ Purpose: Talk to the local weixin bridge socket from the TCP adapter channel.
 The TCP adapter is a bridge client, not a second listener: it never owns the
 bot token, never polls WeChat, and never reads the listener's state files. It
 speaks the same JSON-line protocol as every other client and reuses
-`plugin_weixin/weixin_bridge.py` for the socket call and the failure wording, so
+`plugin_im/weixin_bridge.py` for the socket call and the failure wording, so
 there is exactly one implementation of that logic in the project.
 
 The adapter forwards only the four actions the local web channel already uses:
@@ -29,7 +29,7 @@ import sys
 PROJECT_DIR = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
-TOOLS_DIR = os.path.join(PROJECT_DIR, "plugin_weixin")
+TOOLS_DIR = os.path.join(PROJECT_DIR, "plugin_im")
 
 if TOOLS_DIR not in sys.path:
     sys.path.insert(0, TOOLS_DIR)
@@ -241,7 +241,7 @@ def media_path_refusal(media_dir, media_path):
     if not media_dir:
         return (
             "no media directory is configured; set "
-            "TOPSAILAI_WEIXIN_TCP_CHANNEL_MEDIA_DIR to allow a media send"
+            "TOPSAILAI_IM_TCP_CHANNEL_MEDIA_DIR to allow a media send"
         )
     if not isinstance(media_path, str) or not media_path.strip():
         return "parameter 'media_path' must be a non-empty string"

@@ -56,7 +56,7 @@ from ac_pane import (
 
 DEFAULT_CLI_NAME = "topsailai2"
 DEFAULT_TMUX_NAME = "tmux"
-DEFAULT_SESSION_NAME = "topsailai-weixin-ac"
+DEFAULT_SESSION_NAME = "topsailai-im-ac"
 DEFAULT_TIMEOUT_S = 30.0
 DEFAULT_MAX_OUTPUT_CHARS = 3500
 DEFAULT_HISTORY_LIMIT = 2000
@@ -203,7 +203,7 @@ def resolve_executable(name: str, log=None) -> str:
         f"command `{wanted}` was not found. It is not on PATH ({searched}), not in "
         f"the standard system directories ({', '.join(SYSTEM_PATH_DIRS)}), and a "
         "login shell could not resolve it either. Set the matching "
-        "TOPSAILAI_WEIXIN_AC_* variable to an absolute path."
+        "TOPSAILAI_IM_AC_* variable to an absolute path."
     )
 
 class AcTerminal:

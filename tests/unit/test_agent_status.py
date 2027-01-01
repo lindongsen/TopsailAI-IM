@@ -39,7 +39,7 @@ def _row(**overrides) -> dict:
         "pid": 4242,
         "process_generation": "gen-3",
         "status": "input",
-        "project_workspace": "/srv/projects/topsailai-weixin",
+        "project_workspace": "/srv/projects/topsailai-im",
         "last_stats": {"current_time": "2026-11-25T13:00:00+08:00"},
     }
     row.update(overrides)
@@ -53,7 +53,7 @@ def test_live_row_is_reported_with_every_required_field():
     assert report.session_name == "worker-1"
     assert report.session_id == SESSION
     assert report.state == "input"
-    assert report.workspace.endswith("topsailai-weixin")
+    assert report.workspace.endswith("topsailai-im")
     assert report.observed_at == "2026-11-25T13:00:00+08:00"
 
 
@@ -266,13 +266,13 @@ def test_absent_report_recovers_identity_from_the_detail_document():
     document = {
         "session_id": SESSION,
         "session_name": "worker-1",
-        "project_workspace": "/srv/projects/topsailai-weixin",
+        "project_workspace": "/srv/projects/topsailai-im",
         **_counters(),
     }
     report = build_status_report([], SESSION, NOW, detail_document=document)
     assert report.is_absent is True
     assert report.session_name == "worker-1"
-    assert report.workspace == "/srv/projects/topsailai-weixin"
+    assert report.workspace == "/srv/projects/topsailai-im"
     assert report.metrics is not None
     assert report.metrics.total_usage_tokens == 128_000
 
