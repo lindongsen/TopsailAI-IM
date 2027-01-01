@@ -634,8 +634,9 @@ def test_notify_pending_reports_transport_failure(tmp_path):
     """A refused notice is reported by the drain, not by the enqueue.
 
     The bridge only enqueues, so the call succeeds even when the transport is
-    down. The refusal surfaces when the adaptor drains the queue: the entry
-    stays queued and the error is recorded on the state.
+    down. The refusal surfaces when the adaptor drains the queue: a notice is
+    delivered once, so the drain drops it instead of keeping it for replay, and
+    the error is recorded on the state.
     """
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
@@ -662,10 +663,10 @@ def test_notify_pending_reports_transport_failure(tmp_path):
     # The entry is queued, not sent.
     assert recorder.calls == []
     assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
-    # Draining the queue surfaces the refusal and keeps the entry queued.
+    # Draining the queue surfaces the refusal and drops the notice.
     delivered = _drain(shared, recorder)
     assert delivered == 0
-    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 0
     assert "transport down" in shared.snapshot()["last_error"]
 
 
@@ -2004,8 +2005,9 @@ def test_reply_agent_reports_a_transport_failure_without_losing_the_marker(tmp_p
     """A refused send is reported by the drain and leaves the marker.
 
     The bridge only enqueues, so the call succeeds and the marker is never
-    consumed. The refusal surfaces when the adaptor drains the queue: the
-    entry stays queued and the error is recorded on the state.
+    consumed. The refusal surfaces when the adaptor drains the queue: a hook
+    notice is delivered once, so the drain drops it instead of keeping it for
+    replay, and the error is recorded on the state.
     """
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
@@ -2034,10 +2036,10 @@ def test_reply_agent_reports_a_transport_failure_without_losing_the_marker(tmp_p
     # The entry is queued, not sent.
     assert recorder.calls == []
     assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
-    # Draining the queue surfaces the refusal and keeps the entry queued.
+    # Draining the queue surfaces the refusal and drops the notice.
     delivered = _drain(shared, recorder)
     assert delivered == 0
-    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 0
     assert "transport down" in shared.snapshot()["last_error"]
 
 
@@ -2047,7 +2049,8 @@ def test_reply_agent_does_not_retry_a_failed_delivery(tmp_path):
     The bridge only enqueues, so both calls succeed at enqueue time. The
     digest is recorded before the send, so a repeated identical call is
     suppressed as a duplicate rather than retried. The drain attempts the
-    queued entry once and keeps it queued after the refusal.
+    queued entry once and drops it after the refusal, because a hook notice is
+    delivered once and must never be replayed.
     """
     socket_path = str(tmp_path / "bridge.sock")
     shared = weixin_channel_state.WeixinChannelState()
@@ -2082,11 +2085,11 @@ def test_reply_agent_does_not_retry_a_failed_delivery(tmp_path):
     # The entry is queued once, not sent.
     assert failing.calls == []
     assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
-    # The drain attempts the queued entry once and keeps it queued.
+    # The drain attempts the queued entry once and drops it.
     delivered = _drain(shared, failing)
     assert delivered == 0
     assert failing.calls == [("user-a", "the answer")]
-    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 1
+    assert shared.reply_cache(reply_cache.DIRECTION_WECHAT).count() == 0
 
 
 class BtwRecorder:
