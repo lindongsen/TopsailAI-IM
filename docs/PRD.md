@@ -42,6 +42,7 @@ Every message the bridge carries is one record with the same fields, whether it 
 | `user_id` | The conversation identity the message belongs to, as the producing channel knows it. |
 | `text` | The message body. A media message carries a short placeholder such as `[image message]`, because the bytes travel through the channel's own media path and never through the bus. |
 | `kind` | The message kind: `text`, `image`, `voice`, `file`, `video`, or `unknown` when the channel could not classify the item. |
+| `subkind` | The sub-classification of `kind`, declared by the sender: `body` for content the operator should receive, `notice` for a stage report that must be delivered once. Absent means the sender declared nothing. A notice is never retried after a provable refusal, so a stale notice cannot be replayed on every inbound wake. |
 | `timestamp_ms` | The time the producing channel stamped the message, in milliseconds. |
 | `direction` | `in` for a message the bridge received, `out` for a message the bridge sent. |
 | `delivery` | The outcome of the delivery: `pending` before the attempt, then `sent` or `failed`. |

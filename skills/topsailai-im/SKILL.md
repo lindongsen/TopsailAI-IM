@@ -108,6 +108,14 @@ Semantics:
   belongs to the business side that set it. A non-string or an over-long value
   is refused and nothing is sent. The same optional field is accepted by every
   delivery action except `inject_btw`, which writes no message record.
+- An optional `subkind` declares what sort of message this is, as the
+  sub-classification of `kind`: `body` for content the operator should receive,
+  `notice` for a stage report that must be delivered once. The vocabulary is
+  closed and a value outside it is refused, because a typo that turned a notice
+  into body content would restore the replay flood. A `notice` is enqueued
+  non-retryable, so a provable refusal drops it instead of replaying it on every
+  inbound wake; `body` and an absent value stay retryable. The four automatic
+  hooks declare `notice`; a mid-turn reply and a listener reply declare nothing.
 
 ### `inject_btw` — into a running agent, never launching
 
