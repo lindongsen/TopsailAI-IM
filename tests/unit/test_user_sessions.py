@@ -25,9 +25,9 @@ from user_sessions import (
 def test_multi_user_defaults_are_off(monkeypatch):
     """The switch and the per-user workspace must both default to off."""
     for name in (
-        "TOPSAILAI_WEIXIN_MULTI_USER",
-        "TOPSAILAI_WEIXIN_PER_USER_WORKSPACE",
-        "TOPSAILAI_WEIXIN_USER_SESSIONS_MAX",
+        "TOPSAILAI_IM_MULTI_USER",
+        "TOPSAILAI_IM_PER_USER_WORKSPACE",
+        "TOPSAILAI_IM_USER_SESSIONS_MAX",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -40,9 +40,9 @@ def test_multi_user_defaults_are_off(monkeypatch):
 
 def test_multi_user_switch_is_configurable(monkeypatch):
     """An explicit value must reach the resolved configuration."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_MULTI_USER", "1")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_PER_USER_WORKSPACE", "1")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_USER_SESSIONS_MAX", "7")
+    monkeypatch.setenv("TOPSAILAI_IM_MULTI_USER", "1")
+    monkeypatch.setenv("TOPSAILAI_IM_PER_USER_WORKSPACE", "1")
+    monkeypatch.setenv("TOPSAILAI_IM_USER_SESSIONS_MAX", "7")
 
     resolved = listener_config.load_config()
 

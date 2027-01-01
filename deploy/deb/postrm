@@ -14,10 +14,10 @@ set -euo pipefail
 INSTALL_DIR="__INSTALL_DIR__"
 STATE_DIR="${INSTALL_DIR}/.state"
 WORKSPACE_DIR="${INSTALL_DIR}/workspace"
-SKILL_NAME="topsailai-weixin"
+SKILL_NAME="topsailai-im"
 
 function log() {
-    echo "[topsailai-weixin] $*"
+    echo "[topsailai-im] $*"
 }
 
 case "${1:-}" in

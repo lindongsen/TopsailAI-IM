@@ -422,7 +422,7 @@ def test_rejection_reply_comes_from_config_when_set(tmp_path):
 def test_rejection_reply_defaults_when_unset(monkeypatch):
     """An unset variable must fall back to the built-in wording."""
 
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_SHORT_MESSAGE_REPLY", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_SHORT_MESSAGE_REPLY", raising=False)
 
     resolved = listener_config.load_config()
 
@@ -433,7 +433,7 @@ def test_rejection_reply_defaults_when_unset(monkeypatch):
 def test_rejection_reply_is_read_from_the_environment(monkeypatch):
     """A configured reply must reach the resolved configuration."""
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_SHORT_MESSAGE_REPLY", "  Too short.  ")
+    monkeypatch.setenv("TOPSAILAI_IM_SHORT_MESSAGE_REPLY", "  Too short.  ")
 
     resolved = listener_config.load_config()
 
@@ -443,7 +443,7 @@ def test_rejection_reply_is_read_from_the_environment(monkeypatch):
 def test_guard_is_enabled_by_default(monkeypatch):
     """The accident is the normal case, so the guard starts on."""
 
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_SHORT_MESSAGE_GUARD", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_SHORT_MESSAGE_GUARD", raising=False)
 
     assert listener_config.load_config().short_message_guard is True
 
@@ -451,7 +451,7 @@ def test_guard_is_enabled_by_default(monkeypatch):
 def test_guard_can_be_disabled(monkeypatch):
     """An operator who wants every keystroke delivered can turn it off."""
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_SHORT_MESSAGE_GUARD", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_SHORT_MESSAGE_GUARD", "0")
 
     assert listener_config.load_config().short_message_guard is False
 
@@ -771,7 +771,7 @@ def test_slash_command_still_reaches_the_dispatcher(tmp_path):
 def test_blocked_texts_default_when_unset(monkeypatch):
     """An unset variable keeps the default list instead of blocking nothing."""
 
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_BLOCKED_TEXTS", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_BLOCKED_TEXTS", raising=False)
 
     resolved = listener_config.load_config()
 
@@ -781,7 +781,7 @@ def test_blocked_texts_default_when_unset(monkeypatch):
 def test_blocked_texts_are_read_from_the_environment(monkeypatch):
     """A comma-separated value becomes the configured list."""
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BLOCKED_TEXTS", " foo , bar ,, ")
+    monkeypatch.setenv("TOPSAILAI_IM_BLOCKED_TEXTS", " foo , bar ,, ")
 
     resolved = listener_config.load_config()
 
@@ -791,7 +791,7 @@ def test_blocked_texts_are_read_from_the_environment(monkeypatch):
 def test_empty_blocked_texts_fall_back_to_the_default(monkeypatch):
     """An emptied variable must not silently disable the rule."""
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BLOCKED_TEXTS", "   ")
+    monkeypatch.setenv("TOPSAILAI_IM_BLOCKED_TEXTS", "   ")
 
     resolved = listener_config.load_config()
 
@@ -801,7 +801,7 @@ def test_empty_blocked_texts_fall_back_to_the_default(monkeypatch):
 def test_blocked_text_reply_defaults_when_unset(monkeypatch):
     """The operator always gets a readable refusal."""
 
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_BLOCKED_TEXT_REPLY", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_BLOCKED_TEXT_REPLY", raising=False)
 
     resolved = listener_config.load_config()
 
@@ -812,7 +812,7 @@ def test_blocked_text_reply_defaults_when_unset(monkeypatch):
 def test_blocked_text_reply_is_read_from_the_environment(monkeypatch):
     """An explicit reply wins over the built-in wording."""
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BLOCKED_TEXT_REPLY", "Not a request.")
+    monkeypatch.setenv("TOPSAILAI_IM_BLOCKED_TEXT_REPLY", "Not a request.")
 
     resolved = listener_config.load_config()
 

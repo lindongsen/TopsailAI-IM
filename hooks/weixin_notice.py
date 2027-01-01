@@ -36,9 +36,9 @@ Environment:
     TOPSAILAI_INPUT_TIPS: The prompt the agent is waiting for; often empty.
     TOPSAILAI_SESSION_ID: The agent's session id, forwarded to every hook by
         TopsailAI itself; used to read the agent's identity.
-    TOPSAILAI_WEIXIN_STATE_DIR: Optional state directory override.
-    TOPSAILAI_WEIXIN_BRIDGE_SOCKET: Optional socket path override.
-    TOPSAILAI_WEIXIN_TIMEOUT_MS: Optional bridge timeout override.
+    TOPSAILAI_IM_STATE_DIR: Optional state directory override.
+    TOPSAILAI_IM_BRIDGE_SOCKET: Optional socket path override.
+    TOPSAILAI_IM_TIMEOUT_MS: Optional bridge timeout override.
 
 The hook environment only forwards HOME, PYTHONPATH, PATH, HOSTNAME, SHELL and
 the keys named in env_keys, so an override must be listed in env_keys to arrive.
@@ -59,7 +59,7 @@ import os
 import socket
 import sys
 
-DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".topsailai-weixin")
+DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".topsailai-im")
 DEFAULT_TIMEOUT_MS = 15000
 MAX_TEXT_CHARS = 8000
 TRUNCATION_MARKER = "\n[prompt truncated for WeChat]"
@@ -77,9 +77,9 @@ def resolve_socket_path() -> str:
     Returns:
         str: Absolute path of the bridge socket.
     """
-    state_dir = os.environ.get("TOPSAILAI_WEIXIN_STATE_DIR") or DEFAULT_STATE_DIR
+    state_dir = os.environ.get("TOPSAILAI_IM_STATE_DIR") or DEFAULT_STATE_DIR
     return (
-        os.environ.get("TOPSAILAI_WEIXIN_BRIDGE_SOCKET")
+        os.environ.get("TOPSAILAI_IM_BRIDGE_SOCKET")
         or os.path.join(state_dir, "bridge.sock")
     )
 
@@ -90,7 +90,7 @@ def resolve_timeout_s() -> float:
     Returns:
         float: Positive timeout, falling back to the default when invalid.
     """
-    raw = os.environ.get("TOPSAILAI_WEIXIN_TIMEOUT_MS", "").strip()
+    raw = os.environ.get("TOPSAILAI_IM_TIMEOUT_MS", "").strip()
     if not raw:
         return DEFAULT_TIMEOUT_MS / 1000.0
     try:

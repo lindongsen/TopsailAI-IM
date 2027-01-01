@@ -79,8 +79,8 @@ def bridge_factory(socket_dir, monkeypatch):
     def make(reply):
         bridge = FakeBridge(reply)
         created.append(bridge)
-        monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", bridge.socket_path)
-        monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "3000")
+        monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", bridge.socket_path)
+        monkeypatch.setenv("TOPSAILAI_IM_TIMEOUT_MS", "3000")
         return bridge
 
     yield make
@@ -175,7 +175,7 @@ def test_send_media_rejects_invalid_arguments_before_bridge(bridge_factory):
 def test_send_media_missing_bridge_is_actionable(monkeypatch, socket_dir):
     """A missing listener must produce a hint that names the next step."""
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
+        "TOPSAILAI_IM_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
     )
     result = im_media_tool.send_media("/approved/photo.jpg", "image")
     assert result.startswith("error:")

@@ -260,7 +260,7 @@ def test_composer_is_compact_resizable_and_remembers_its_height():
 
     assert 'rows="2"' in document
     assert "resize: vertical" in document
-    assert "topsailai-weixin-im-web-composer-height" in document
+    assert "topsailai-im-web-composer-height" in document
 
 
 def test_polling_uses_after_id_and_top_scroll_uses_before_id():

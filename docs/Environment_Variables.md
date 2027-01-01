@@ -3,7 +3,7 @@ maintainer: AI
 workspace: .
 ProjectFolder: .
 ProjectRootFolder: .
-ProjectCode: TOPSAILAI_WEIXIN
+ProjectCode: TOPSAILAI_IM
 programming_language: python
 ---
 
@@ -12,7 +12,7 @@ programming_language: python
 Every variable is read once in `listener/config.py` and converted into a typed
 `ListenerConfig`. Nothing below is read again deeper in the code.
 
-`config/weixin.env` uses the `${VAR:-default}` form, so a value exported by the
+`config/im.env` uses the `${VAR:-default}` form, so a value exported by the
 operator still wins over the file. The service sources that file with bash
 instead of using `EnvironmentFile`, because systemd does not expand `${...}`.
 
@@ -20,74 +20,74 @@ instead of using `EnvironmentFile`, because systemd does not expand `${...}`.
 
 | Variable | Type | Default | Meaning |
 |---|---|---|---|
-| `TOPSAILAI_WEIXIN_STATE_DIR` | path | `<gateway>/workspace/.state` under the service, `<project>/.state` from a checkout | Directory holding the token, lock, bridge socket, and listener log |
-| `TOPSAILAI_WEIXIN_BRIDGE_SOCKET` | path | `<state>/bridge.sock` | Unix socket the hooks use to reach the listener |
-| `TOPSAILAI_WEIXIN_TOKEN_PATH` | path | `<gateway>/credentials.json` under the service, `<state>/credentials.json` from a checkout | Stored iLink bot credentials |
-| `TOPSAILAI_WEIXIN_LOG_PATH` | path | `<state>/listener.log` | Listener log file |
-| `TOPSAILAI_WEIXIN_LOG_MAX_BYTES` | int | `5242880` | Rotate the listener log at this size |
-| `TOPSAILAI_WEIXIN_LOG_BACKUPS` | int | `3` | Rotated listener logs kept |
-| `TOPSAILAI_WEIXIN_BASE_URL` | string | empty | Override the iLink API host; empty means the SDK default |
-| `TOPSAILAI_WEIXIN_TIMEOUT_MS` | int | `15000` | HTTP timeout for iLink calls and hook bridge calls |
-| `TOPSAILAI_WEIXIN_ALLOWED_USERS` | csv | empty | Inbound `from_user_id` values allowed to drive the agent; empty accepts anyone. The first entry is also the single operator the mid-turn reply tool may address when no WeChat conversation is waiting, which is how a turn started from the ai_team input path, a cluster delivery or a scheduler task can still answer the operator. An empty value leaves no operator, so that fallback stays disabled and the reply is refused instead of guessing a recipient |
-| `TOPSAILAI_WEIXIN_CONTEXT_TOKENS` | bool | `1` | Persist conversation context tokens so replies continue after a listener restart; set to `0` to keep them in memory only |
-| `TOPSAILAI_WEIXIN_CONTEXT_TOKENS_PATH` | path | `<gateway>/context.tokens.json` under the service, `<state>/context.tokens.json` from a checkout | Owner-only bounded store for the persisted conversation context tokens |
-| `TOPSAILAI_WEIXIN_CONTEXT_TOKENS_MAX` | int | `200` | Maximum persisted conversation context tokens; the least recently used entry is dropped beyond this bound |
-| `TOPSAILAI_WEIXIN_QUEUE_MAX` | int | `100` | Pending inbound messages before new ones are dropped |
-| `TOPSAILAI_WEIXIN_FAILED_REPLY_MAX` | int | `100` | Maximum replies kept in the WeChat outbound queue; the adaptor drains the queue and a provably refused send stays queued and is retried, and the oldest entry is dropped when the bound is exceeded |
-| `TOPSAILAI_WEIXIN_WEB_FAILED_REPLY_MAX` | int | `100` | Maximum replies kept in the web outbound queue; the web queue is separate from the WeChat queue, so a burst on one direction never evicts a message of the other |
-| `TOPSAILAI_WEIXIN_FAILED_REPLY_TTL_S` | float | `86400` | Seconds a queued reply stays before it is dropped as stale, bounding how long a poison entry can block the queue; the default is 24 hours, and a non-positive value falls back to the default so the queue can never keep entries forever |
-| `TOPSAILAI_WEIXIN_REPLY_DEDUPE_WINDOW_S` | float | `300` | Seconds during which a text a flush already delivered is not sent again; the record keeps the most recent 200 texts, and `0` disables the record |
-| `TOPSAILAI_WEIXIN_OUTBOUND_RETRY_S` | int | `0` | Seconds the outbound drain worker waits before retrying a provably refused send; `0`, the default, disables the timer retry, and a positive integer retries at that interval |
-| `TOPSAILAI_WEIXIN_OUTBOUND_FLUSH_ON_INBOUND` | bool | `1` | Whether an inbound message wakes the outbound drain worker to consume the cached reply queue; `1`, the default, retries a refused reply when the operator messages the bot again and stops the pass at the first error, and `0` restores the timer-only pacing |
-| `TOPSAILAI_WEIXIN_PROGRESS` | bool | `1` | Send progress notices into the conversation |
-| `TOPSAILAI_WEIXIN_RECEIPT_WINDOW_S` | float | `300` | Sliding window, in seconds, that throttles the two per-message receipts (`Message received.` and `Message delivered to the agent.`) per conversation: every receipt occurrence restarts the window, so a receipt returns only after this much quiet, and a burst of messages does not flood the chat; `0` disables the throttle |
-| `TOPSAILAI_WEIXIN_SHORT_MESSAGE_GUARD` | bool | `1` | Silently ignore one Unicode punctuation or symbol character except emoji and the slash command prefix, and refuse other configured short or blocked text, so an accidental send never costs an agent turn; set to `0` to restore unfiltered handling |
-| `TOPSAILAI_WEIXIN_SHORT_MESSAGE_REPLY` | string | built-in status line | Reply sent when a message is refused for being too short; an empty value falls back to the built-in wording |
-| `TOPSAILAI_WEIXIN_BLOCKED_TEXTS` | csv | `cd,ls,list,lb` | Literal texts refused as a whole message, compared exactly after trimming and case folding; a sentence that merely contains one is still delivered, and a `/`-prefixed command is never matched; an empty value falls back to the default list |
-| `TOPSAILAI_WEIXIN_BLOCKED_TEXT_REPLY` | string | built-in status line | Reply sent when a message is refused as a blocked text; an empty value falls back to the built-in wording |
-| `TOPSAILAI_WEIXIN_BRIDGE_EXCLUDE_SESSION_IDS` | csv | empty | Session ids the bridge must refuse for `inject_btw` requests carrying a matching `session_id` field, so a producer that loops back into its own session is stopped at the bridge instead of relying on the producer's own guard; a request without `session_id` is never filtered, and an empty value disables the filter |
-| `TOPSAILAI_WEIXIN_MEDIA_DIR` | path | `<state>/media` | Directory holding decrypted inbound images, files, voice messages and videos handed to the agent |
-| `TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS` | csv paths | `<workspace>,<state>/media` | Absolute directory roots from which `send_media` may read local files. Paths are resolved before containment checks; a source outside every root or escaping through a symlink is refused. Changes require a listener restart |
-| `TOPSAILAI_WEIXIN_CDN_BASE_URL` | string | `https://novac2c.cdn.weixin.qq.com/c2c` | CDN host serving encrypted inbound media |
-| `TOPSAILAI_WEIXIN_MEDIA_MAX_AGE_S` | float | `2592000` | Age after which a stored inbound image, file, voice message or video is deleted; the default is 30 days and the value must stay positive |
-| `TOPSAILAI_WEIXIN_MEDIA_TIMEOUT_S` | float | `30` | Timeout for one inbound media download |
-| `TOPSAILAI_WEIXIN_MEDIA_MAX_BYTES` | int | `20971520` | Size cap for one inbound image, file or voice message; a larger payload keeps its placeholder |
-| `TOPSAILAI_WEIXIN_VIDEO_MAX_BYTES` | int | `67108864` | Size cap for one inbound video; a larger payload keeps its placeholder |
-| `TOPSAILAI_WEIXIN_MESSAGE_INDEX_PATH` | path | `<state>/messages.json` | Bounded record of observed message ids used to resolve a quote that carries only a `msg_id` |
-| `TOPSAILAI_WEIXIN_MESSAGE_INDEX_MAX` | int | `200` | Maximum retained message ids in that record; the oldest entry is dropped beyond it |
-| `TOPSAILAI_WEIXIN_MESSAGE_STORE_URL` | url | `sqlite:///<state>/messages.db` | ORM URL of the im_bridge message store; a PostgreSQL URL works without a code change |
-| `TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS` | int | `365` | Days a persisted message is kept before it is pruned; a non-positive value falls back to the default |
-| `TOPSAILAI_WEIXIN_CONNECT_MARKER` | bool | `1` | Enable the connect-marker gate: when the marker file exists the listener skips WeChat login and polling at startup but keeps the bridge socket, watcher, and agent delivery running; set to `0` to ignore the marker entirely |
-| `TOPSAILAI_WEIXIN_CONNECT_MARKER_PATH` | path | `<state>/connect.enabled` | The marker file. Present means do not connect to WeChat; absent means connect; unreadable is logged and treated as absent. Read once at startup, so changing it requires a restart |
+| `TOPSAILAI_IM_STATE_DIR` | path | `<gateway>/workspace/.state` under the service, `<project>/.state` from a checkout | Directory holding the token, lock, bridge socket, and listener log |
+| `TOPSAILAI_IM_BRIDGE_SOCKET` | path | `<state>/bridge.sock` | Unix socket the hooks use to reach the listener |
+| `TOPSAILAI_IM_TOKEN_PATH` | path | `<gateway>/credentials.json` under the service, `<state>/credentials.json` from a checkout | Stored iLink bot credentials |
+| `TOPSAILAI_IM_LOG_PATH` | path | `<state>/listener.log` | Listener log file |
+| `TOPSAILAI_IM_LOG_MAX_BYTES` | int | `5242880` | Rotate the listener log at this size |
+| `TOPSAILAI_IM_LOG_BACKUPS` | int | `3` | Rotated listener logs kept |
+| `TOPSAILAI_IM_BASE_URL` | string | empty | Override the iLink API host; empty means the SDK default |
+| `TOPSAILAI_IM_TIMEOUT_MS` | int | `15000` | HTTP timeout for iLink calls and hook bridge calls |
+| `TOPSAILAI_IM_ALLOWED_USERS` | csv | empty | Inbound `from_user_id` values allowed to drive the agent; empty accepts anyone. The first entry is also the single operator the mid-turn reply tool may address when no WeChat conversation is waiting, which is how a turn started from the ai_team input path, a cluster delivery or a scheduler task can still answer the operator. An empty value leaves no operator, so that fallback stays disabled and the reply is refused instead of guessing a recipient |
+| `TOPSAILAI_IM_CONTEXT_TOKENS` | bool | `1` | Persist conversation context tokens so replies continue after a listener restart; set to `0` to keep them in memory only |
+| `TOPSAILAI_IM_CONTEXT_TOKENS_PATH` | path | `<gateway>/context.tokens.json` under the service, `<state>/context.tokens.json` from a checkout | Owner-only bounded store for the persisted conversation context tokens |
+| `TOPSAILAI_IM_CONTEXT_TOKENS_MAX` | int | `200` | Maximum persisted conversation context tokens; the least recently used entry is dropped beyond this bound |
+| `TOPSAILAI_IM_QUEUE_MAX` | int | `100` | Pending inbound messages before new ones are dropped |
+| `TOPSAILAI_IM_FAILED_REPLY_MAX` | int | `100` | Maximum replies kept in the WeChat outbound queue; the adaptor drains the queue and a provably refused send stays queued and is retried, and the oldest entry is dropped when the bound is exceeded |
+| `TOPSAILAI_IM_WEB_FAILED_REPLY_MAX` | int | `100` | Maximum replies kept in the web outbound queue; the web queue is separate from the WeChat queue, so a burst on one direction never evicts a message of the other |
+| `TOPSAILAI_IM_FAILED_REPLY_TTL_S` | float | `86400` | Seconds a queued reply stays before it is dropped as stale, bounding how long a poison entry can block the queue; the default is 24 hours, and a non-positive value falls back to the default so the queue can never keep entries forever |
+| `TOPSAILAI_IM_REPLY_DEDUPE_WINDOW_S` | float | `300` | Seconds during which a text a flush already delivered is not sent again; the record keeps the most recent 200 texts, and `0` disables the record |
+| `TOPSAILAI_IM_OUTBOUND_RETRY_S` | int | `0` | Seconds the outbound drain worker waits before retrying a provably refused send; `0`, the default, disables the timer retry, and a positive integer retries at that interval |
+| `TOPSAILAI_IM_OUTBOUND_FLUSH_ON_INBOUND` | bool | `1` | Whether an inbound message wakes the outbound drain worker to consume the cached reply queue; `1`, the default, retries a refused reply when the operator messages the bot again and stops the pass at the first error, and `0` restores the timer-only pacing |
+| `TOPSAILAI_IM_PROGRESS` | bool | `1` | Send progress notices into the conversation |
+| `TOPSAILAI_IM_RECEIPT_WINDOW_S` | float | `300` | Sliding window, in seconds, that throttles the two per-message receipts (`Message received.` and `Message delivered to the agent.`) per conversation: every receipt occurrence restarts the window, so a receipt returns only after this much quiet, and a burst of messages does not flood the chat; `0` disables the throttle |
+| `TOPSAILAI_IM_SHORT_MESSAGE_GUARD` | bool | `1` | Silently ignore one Unicode punctuation or symbol character except emoji and the slash command prefix, and refuse other configured short or blocked text, so an accidental send never costs an agent turn; set to `0` to restore unfiltered handling |
+| `TOPSAILAI_IM_SHORT_MESSAGE_REPLY` | string | built-in status line | Reply sent when a message is refused for being too short; an empty value falls back to the built-in wording |
+| `TOPSAILAI_IM_BLOCKED_TEXTS` | csv | `cd,ls,list,lb` | Literal texts refused as a whole message, compared exactly after trimming and case folding; a sentence that merely contains one is still delivered, and a `/`-prefixed command is never matched; an empty value falls back to the default list |
+| `TOPSAILAI_IM_BLOCKED_TEXT_REPLY` | string | built-in status line | Reply sent when a message is refused as a blocked text; an empty value falls back to the built-in wording |
+| `TOPSAILAI_IM_BRIDGE_EXCLUDE_SESSION_IDS` | csv | empty | Session ids the bridge must refuse for `inject_btw` requests carrying a matching `session_id` field, so a producer that loops back into its own session is stopped at the bridge instead of relying on the producer's own guard; a request without `session_id` is never filtered, and an empty value disables the filter |
+| `TOPSAILAI_IM_MEDIA_DIR` | path | `<state>/media` | Directory holding decrypted inbound images, files, voice messages and videos handed to the agent |
+| `TOPSAILAI_IM_OUTBOUND_MEDIA_DIRS` | csv paths | `<workspace>,<state>/media` | Absolute directory roots from which `send_media` may read local files. Paths are resolved before containment checks; a source outside every root or escaping through a symlink is refused. Changes require a listener restart |
+| `TOPSAILAI_IM_CDN_BASE_URL` | string | `https://novac2c.cdn.weixin.qq.com/c2c` | CDN host serving encrypted inbound media |
+| `TOPSAILAI_IM_MEDIA_MAX_AGE_S` | float | `2592000` | Age after which a stored inbound image, file, voice message or video is deleted; the default is 30 days and the value must stay positive |
+| `TOPSAILAI_IM_MEDIA_TIMEOUT_S` | float | `30` | Timeout for one inbound media download |
+| `TOPSAILAI_IM_MEDIA_MAX_BYTES` | int | `20971520` | Size cap for one inbound image, file or voice message; a larger payload keeps its placeholder |
+| `TOPSAILAI_IM_VIDEO_MAX_BYTES` | int | `67108864` | Size cap for one inbound video; a larger payload keeps its placeholder |
+| `TOPSAILAI_IM_MESSAGE_INDEX_PATH` | path | `<state>/messages.json` | Bounded record of observed message ids used to resolve a quote that carries only a `msg_id` |
+| `TOPSAILAI_IM_MESSAGE_INDEX_MAX` | int | `200` | Maximum retained message ids in that record; the oldest entry is dropped beyond it |
+| `TOPSAILAI_IM_MESSAGE_STORE_URL` | url | `sqlite:///<state>/messages.db` | ORM URL of the im_bridge message store; a PostgreSQL URL works without a code change |
+| `TOPSAILAI_IM_MESSAGE_RETENTION_DAYS` | int | `365` | Days a persisted message is kept before it is pruned; a non-positive value falls back to the default |
+| `TOPSAILAI_IM_CONNECT_MARKER` | bool | `1` | Enable the connect-marker gate: when the marker file exists the listener skips WeChat login and polling at startup but keeps the bridge socket, watcher, and agent delivery running; set to `0` to ignore the marker entirely |
+| `TOPSAILAI_IM_CONNECT_MARKER_PATH` | path | `<state>/connect.enabled` | The marker file. Present means do not connect to WeChat; absent means connect; unreadable is logged and treated as absent. Read once at startup, so changing it requires a restart |
 
 ## im_web channel settings
 
 The im_web channel is a separate process beside the listener, so it reads its own
 variables. It has no user identity and no login; the single recipient it may
 address is the configured operator, resolved from the first entry of
-`TOPSAILAI_WEIXIN_ALLOWED_USERS`, so no separate recipient key exists.
+`TOPSAILAI_IM_ALLOWED_USERS`, so no separate recipient key exists.
 
 The five im_web keys live in `config/im-web.env`, which belongs to the
-`topsailai-weixin-im-web` package and is declared in its `conffiles`. The five
-keys were renamed from `TOPSAILAI_WEIXIN_WEB_*`; the code still reads the old
-names as a fallback, and `postinst` copies an operator's old values into the new
-file on install. The unit sources the gateway `weixin.env` first and that file second, so a value set in
-the gateway file wins over the default here.
+`topsailai-im-web` package and is declared in its `conffiles`. The five keys are
+spelled `TOPSAILAI_IM_IM_WEB_*`; no older spelling is read, because the project
+is unreleased and a rename carries no compatibility layer. The unit sources the
+gateway `im.env` first and that file second, so a value set in the gateway file
+wins over the default here.
 
 | Variable | Type | Default | Meaning |
 |---|---|---|---|
-| `TOPSAILAI_WEIXIN_IM_WEB_HOST` | string | `127.0.0.1` | Address the im_web channel binds; loopback by default because the channel has no authentication |
-| `TOPSAILAI_WEIXIN_IM_WEB_PORT` | int | `8787` | TCP port the im_web channel listens on; an invalid value falls back to the default |
-| `TOPSAILAI_WEIXIN_IM_WEB_MAX_MESSAGES` | int | `50` | Ceiling on how many recent messages one page read may ask the bridge for, both directions included; clamped to the bridge's own limit of 50. A request's `limit` query parameter may lower it, never raise it, and an absent `limit` keeps this value |
-| `TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS` | csv | `localhost,127.0.0.1,::1` | Host names the channel answers to; a request with any other Host header is refused, so a foreign page cannot reach the loopback port through DNS rebinding. An empty value falls back to the loopback names rather than disabling the check |
-| `TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR` | path | `<TOPSAILAI_WEIXIN_MEDIA_DIR or <state>/media>/im-web-uploads` | Directory an uploaded file is written to before the bridge sends it. It must sit inside one of the listener's approved outbound-media roots (`TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS`), or the bridge refuses the send; an empty value derives the default above rather than disabling uploads |
-| `TOPSAILAI_WEIXIN_IM_WEB_SHOW_META` | bool | `0` | Whether the page shows the small message metadata line (the compact `#<id>`, `source`, `destination`, `kind`, `direction`, `delivery`). Off by default, because the bubble colour already names the source; `0`, `false`, `no`, `off` and an empty value keep it hidden, any other value shows it |
-| `TOPSAILAI_WEIXIN_IM_WEB_TIME_FORMAT` | string | `local` | How a message timestamp is rendered on the page. `local` (the default) shows the message's own local time as `MM-DD HH:MM`; `relative` shows a relative form (`just now`, `N min ago`, `N h ago`) for the recent past and falls back to the local form beyond that. An unknown or empty value falls back to `local` |
-| `TOPSAILAI_WEIXIN_LEDGER_OBJECT` | string | empty | topsailai-data object id displayed by the im_web ledger browser; empty disables the browser and no deployment-specific object is guessed |
-| `TOPSAILAI_WEIXIN_LEDGER_CLI` | string | `topsailai-data` | Command name or absolute path of the topsailai-data CLI the im_web ledger browser runs. The unit publishes the CLI's install directory on its own PATH at install time, so the bare name normally resolves; set an absolute path when the CLI lives somewhere that PATH does not reach. An empty value keeps the bare name |
+| `TOPSAILAI_IM_IM_WEB_HOST` | string | `127.0.0.1` | Address the im_web channel binds; loopback by default because the channel has no authentication |
+| `TOPSAILAI_IM_IM_WEB_PORT` | int | `8787` | TCP port the im_web channel listens on; an invalid value falls back to the default |
+| `TOPSAILAI_IM_IM_WEB_MAX_MESSAGES` | int | `50` | Ceiling on how many recent messages one page read may ask the bridge for, both directions included; clamped to the bridge's own limit of 50. A request's `limit` query parameter may lower it, never raise it, and an absent `limit` keeps this value |
+| `TOPSAILAI_IM_IM_WEB_ALLOWED_HOSTS` | csv | `localhost,127.0.0.1,::1` | Host names the channel answers to; a request with any other Host header is refused, so a foreign page cannot reach the loopback port through DNS rebinding. An empty value falls back to the loopback names rather than disabling the check |
+| `TOPSAILAI_IM_IM_WEB_UPLOAD_DIR` | path | `<TOPSAILAI_IM_MEDIA_DIR or <state>/media>/im-web-uploads` | Directory an uploaded file is written to before the bridge sends it. It must sit inside one of the listener's approved outbound-media roots (`TOPSAILAI_IM_OUTBOUND_MEDIA_DIRS`), or the bridge refuses the send; an empty value derives the default above rather than disabling uploads |
+| `TOPSAILAI_IM_IM_WEB_SHOW_META` | bool | `0` | Whether the page shows the small message metadata line (the compact `#<id>`, `source`, `destination`, `kind`, `direction`, `delivery`). Off by default, because the bubble colour already names the source; `0`, `false`, `no`, `off` and an empty value keep it hidden, any other value shows it |
+| `TOPSAILAI_IM_IM_WEB_TIME_FORMAT` | string | `local` | How a message timestamp is rendered on the page. `local` (the default) shows the message's own local time as `MM-DD HH:MM`; `relative` shows a relative form (`just now`, `N min ago`, `N h ago`) for the recent past and falls back to the local form beyond that. An unknown or empty value falls back to `local` |
+| `TOPSAILAI_IM_LEDGER_OBJECT` | string | empty | topsailai-data object id displayed by the im_web ledger browser; empty disables the browser and no deployment-specific object is guessed |
+| `TOPSAILAI_IM_LEDGER_CLI` | string | `topsailai-data` | Command name or absolute path of the topsailai-data CLI the im_web ledger browser runs. The unit publishes the CLI's install directory on its own PATH at install time, so the bare name normally resolves; set an absolute path when the CLI lives somewhere that PATH does not reach. An empty value keeps the bare name |
 
 The bridge socket and timeout follow the listener's own settings:
-`TOPSAILAI_WEIXIN_BRIDGE_SOCKET` and `TOPSAILAI_WEIXIN_TIMEOUT_MS`.
+`TOPSAILAI_IM_BRIDGE_SOCKET` and `TOPSAILAI_IM_TIMEOUT_MS`.
 
 ## TCP adapter channel settings
 
@@ -100,56 +100,56 @@ channel with an empty token refuses to start rather than listening open.
 
 | Variable | Type | Default | Meaning |
 |---|---|---|---|
-| `TOPSAILAI_WEIXIN_TCP_CHANNEL_ENABLED` | bool | `0` | Whether the TCP adapter channel serves at all. Off by default; `0`, `false`, `no`, `off` and an empty value keep it off, any other value enables it |
-| `TOPSAILAI_WEIXIN_TCP_CHANNEL_HOST` | string | `127.0.0.1` | Address the channel binds; loopback by default, and a non-loopback bind also needs its host name in the allowed-host list |
-| `TOPSAILAI_WEIXIN_TCP_CHANNEL_PORT` | int | `8788` | TCP port the channel listens on; an invalid value falls back to the default |
-| `TOPSAILAI_WEIXIN_TCP_CHANNEL_TOKEN` | string | empty | Bearer token every request must present as `Authorization: Bearer <token>`, compared in constant time. Required when the channel is enabled: an empty value refuses to start instead of listening open |
-| `TOPSAILAI_WEIXIN_TCP_CHANNEL_ALLOWED_HOSTS` | csv | `localhost,127.0.0.1,::1` | Host names the channel answers to; a request with any other Host header is refused, so a foreign page cannot reach the port through DNS rebinding. An empty value falls back to the loopback names rather than disabling the check |
-| `TOPSAILAI_WEIXIN_TCP_CHANNEL_MEDIA_DIR` | path | empty | The only directory a network caller may name a media file inside; a path outside it, or a symlink escaping it, is refused. An empty value refuses every media send rather than defaulting to a broad root |
+| `TOPSAILAI_IM_TCP_CHANNEL_ENABLED` | bool | `0` | Whether the TCP adapter channel serves at all. Off by default; `0`, `false`, `no`, `off` and an empty value keep it off, any other value enables it |
+| `TOPSAILAI_IM_TCP_CHANNEL_HOST` | string | `127.0.0.1` | Address the channel binds; loopback by default, and a non-loopback bind also needs its host name in the allowed-host list |
+| `TOPSAILAI_IM_TCP_CHANNEL_PORT` | int | `8788` | TCP port the channel listens on; an invalid value falls back to the default |
+| `TOPSAILAI_IM_TCP_CHANNEL_TOKEN` | string | empty | Bearer token every request must present as `Authorization: Bearer <token>`, compared in constant time. Required when the channel is enabled: an empty value refuses to start instead of listening open |
+| `TOPSAILAI_IM_TCP_CHANNEL_ALLOWED_HOSTS` | csv | `localhost,127.0.0.1,::1` | Host names the channel answers to; a request with any other Host header is refused, so a foreign page cannot reach the port through DNS rebinding. An empty value falls back to the loopback names rather than disabling the check |
+| `TOPSAILAI_IM_TCP_CHANNEL_MEDIA_DIR` | path | empty | The only directory a network caller may name a media file inside; a path outside it, or a symlink escaping it, is refused. An empty value refuses every media send rather than defaulting to a broad root |
 
 The bridge socket and timeout follow the listener's own settings:
-`TOPSAILAI_WEIXIN_BRIDGE_SOCKET` and `TOPSAILAI_WEIXIN_TIMEOUT_MS`. The single
+`TOPSAILAI_IM_BRIDGE_SOCKET` and `TOPSAILAI_IM_TIMEOUT_MS`. The single
 recipient a write addresses is the configured operator, resolved from the first
-entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS`, so no separate recipient key exists.
+entry of `TOPSAILAI_IM_ALLOWED_USERS`, so no separate recipient key exists.
 
 ## Agent settings
 
 | Variable | Type | Default | Meaning |
 |---|---|---|---|
-| `TOPSAILAI_WEIXIN_WORKSPACE` | path | `<gateway>/workspace` under the service, `<project>/workspace` from a checkout | Folder the agent is launched in |
-| `TOPSAILAI_WEIXIN_MULTI_USER` | bool | `0` | Give every WeChat user their own agent session instead of one shared agent; off by default, so an existing deployment keeps its single agent |
-| `TOPSAILAI_WEIXIN_PER_USER_WORKSPACE` | bool | `0` | In multi-user mode, launch each user's agent in its own folder under `TOPSAILAI_WEIXIN_WORKSPACE`, named by the user id; off means every user shares the configured workspace |
-| `TOPSAILAI_WEIXIN_USER_SESSIONS_MAX` | int | `200` | Bound of the user-to-session registry, so an unbounded stream of distinct users cannot grow the map until the process is killed |
-| `TOPSAILAI_WEIXIN_AGENT_TARGET_PATH` | path | `<state>/agent.target.json` | Latest session record: session id alone while a launch is pending, plus agent PID and process generation once resolved |
-| `TOPSAILAI_WEIXIN_SESSION_HISTORY_PATH` | path | `<state>/agent.sessions.json` | Bounded record of the most recent sessions this bridge launched; kept in its own file because `agent.target.json` is deleted once its session is gone |
-| `TOPSAILAI_WEIXIN_SESSION_HISTORY_MAX` | int | `5` | How many recent sessions the history keeps; the oldest entry is dropped beyond this bound |
-| `TOPSAILAI_WEIXIN_PIPE_WAIT_S` | float | `30` | How long to wait for a live listing row before giving up |
-| `TOPSAILAI_WEIXIN_CLI_TIMEOUT_S` | float | `30` | Timeout for one `topsailai` CLI call |
-| `TOPSAILAI_WEIXIN_RESTART_BACKOFF_S` | float | `5` | Minimum delay between two launches |
-| `TOPSAILAI_WEIXIN_GRACEFUL_WAIT_S` | float | `10` | How long a graceful stop waits for the agent to leave after `/exit` is written |
-| `TOPSAILAI_WEIXIN_CLUSTER_CLI_PATH` | path | `/opt/agent-cluster/bin/agent-cluster-cli` | Agent Cluster CLI binary the slash commands run |
-| `TOPSAILAI_WEIXIN_CLUSTER_TIMEOUT_S` | float | `10` | Timeout for one Agent Cluster CLI call |
-| `TOPSAILAI_WEIXIN_CLUSTER_CONFIRM_TTL_S` | float | `120` | Lifetime of a `/stop` or `/clean` confirmation code |
-| `TOPSAILAI_WEIXIN_FAILOVER_ENV_PATH` | path | `/opt/topsailai-weixin-failover/config/failover.env` | Failover env file `/who` reads the role from; only the role key is read |
-| `TOPSAILAI_WEIXIN_LOAD_TIMEOUT_S` | float | `2` | Total budget in seconds for one `/load` probe; the budget covers the whole probe, not each file, so a hung read cannot multiply the bound |
-| `TOPSAILAI_WEIXIN_AC_CLI_NAME` | string | `topsailai2` | Command name or path of the interactive Agent Cluster REPL that `/ac` drives |
-| `TOPSAILAI_WEIXIN_AC_TMUX_NAME` | string | `tmux` | Command name or path of tmux, which hosts the persistent `/ac` session |
-| `TOPSAILAI_WEIXIN_AC_TIMEOUT_S` | float | `30` | How long one `/ac` command may take before it is reported as still running |
-| `TOPSAILAI_WEIXIN_AC_OUTPUT_MAX_CHARS` | int | `3500` | Cap on the visible text returned for one `/ac` command; an over-long result keeps its head and its tail with a counted elision marker in the middle |
-| `TOPSAILAI_WEIXIN_AC_HISTORY_LIMIT` | int | `2000` | tmux scrollback bound for the `/ac` pane, so the session cannot grow without limit |
-| `TOPSAILAI_WEIXIN_WATCHER_ENABLED` | bool | `1` | Enable the resident cluster state watcher that polls `agent-cluster-cli list --json` and delivers state-change reports through the bridge; set to `0` to disable |
-| `TOPSAILAI_WEIXIN_WATCHER_INTERVAL_S` | float | `10` | Polling interval for the cluster state watcher, in seconds; the value is clamped to the range 2–3600 |
-| `TOPSAILAI_WEIXIN_WATCHER_TRANSITIONS` | csv | `running_to_waiting_input` | Comma-separated list of state transitions to report, in the form `<previous>_to_<new>`; only transitions in this list are reported |
-| `TOPSAILAI_WEIXIN_WATCHER_STATE_PATH` | path | `<state>/cluster_watcher.json` | Bounded state file the watcher uses to persist the last observed state across restarts; the oldest entries are dropped beyond the bound |
-| `TOPSAILAI_WEIXIN_WATCHER_RECHECK_DELAY_S` | float | `30` | Seconds to wait before confirming a `waiting_input` transition; the report is delivered only when a second read of that one session still finds it blocked, and `0` delivers without a re-read |
-| `TOPSAILAI_WEIXIN_WATCHER_HOOKS_ENABLED` | bool | `1` | Enable the reaction scripts bound to a reported transition; set to `0` to keep reporting while running no script |
-| `TOPSAILAI_WEIXIN_WATCHER_HOOKS_DIR` | path | `<state>/state_hooks` | Root of the reaction scripts; a script under `<root>/<previous>_to_<state>/` is bound to that transition |
-| `TOPSAILAI_WEIXIN_WATCHER_HOOK_TIMEOUT_S` | float | `10` | Seconds one reaction script may run before its process group is killed; clamped to 1–300 |
-| `TOPSAILAI_WEIXIN_WATCHER_HOOK_BUDGET_S` | float | `30` | Seconds one dispatch may spend across every script bound to one transition |
+| `TOPSAILAI_IM_WORKSPACE` | path | `<gateway>/workspace` under the service, `<project>/workspace` from a checkout | Folder the agent is launched in |
+| `TOPSAILAI_IM_MULTI_USER` | bool | `0` | Give every WeChat user their own agent session instead of one shared agent; off by default, so an existing deployment keeps its single agent |
+| `TOPSAILAI_IM_PER_USER_WORKSPACE` | bool | `0` | In multi-user mode, launch each user's agent in its own folder under `TOPSAILAI_IM_WORKSPACE`, named by the user id; off means every user shares the configured workspace |
+| `TOPSAILAI_IM_USER_SESSIONS_MAX` | int | `200` | Bound of the user-to-session registry, so an unbounded stream of distinct users cannot grow the map until the process is killed |
+| `TOPSAILAI_IM_AGENT_TARGET_PATH` | path | `<state>/agent.target.json` | Latest session record: session id alone while a launch is pending, plus agent PID and process generation once resolved |
+| `TOPSAILAI_IM_SESSION_HISTORY_PATH` | path | `<state>/agent.sessions.json` | Bounded record of the most recent sessions this bridge launched; kept in its own file because `agent.target.json` is deleted once its session is gone |
+| `TOPSAILAI_IM_SESSION_HISTORY_MAX` | int | `5` | How many recent sessions the history keeps; the oldest entry is dropped beyond this bound |
+| `TOPSAILAI_IM_PIPE_WAIT_S` | float | `30` | How long to wait for a live listing row before giving up |
+| `TOPSAILAI_IM_CLI_TIMEOUT_S` | float | `30` | Timeout for one `topsailai` CLI call |
+| `TOPSAILAI_IM_RESTART_BACKOFF_S` | float | `5` | Minimum delay between two launches |
+| `TOPSAILAI_IM_GRACEFUL_WAIT_S` | float | `10` | How long a graceful stop waits for the agent to leave after `/exit` is written |
+| `TOPSAILAI_IM_CLUSTER_CLI_PATH` | path | `/opt/agent-cluster/bin/agent-cluster-cli` | Agent Cluster CLI binary the slash commands run |
+| `TOPSAILAI_IM_CLUSTER_TIMEOUT_S` | float | `10` | Timeout for one Agent Cluster CLI call |
+| `TOPSAILAI_IM_CLUSTER_CONFIRM_TTL_S` | float | `120` | Lifetime of a `/stop` or `/clean` confirmation code |
+| `TOPSAILAI_IM_FAILOVER_ENV_PATH` | path | `/opt/topsailai-im-failover/config/failover.env` | Failover env file `/who` reads the role from; only the role key is read |
+| `TOPSAILAI_IM_LOAD_TIMEOUT_S` | float | `2` | Total budget in seconds for one `/load` probe; the budget covers the whole probe, not each file, so a hung read cannot multiply the bound |
+| `TOPSAILAI_IM_AC_CLI_NAME` | string | `topsailai2` | Command name or path of the interactive Agent Cluster REPL that `/ac` drives |
+| `TOPSAILAI_IM_AC_TMUX_NAME` | string | `tmux` | Command name or path of tmux, which hosts the persistent `/ac` session |
+| `TOPSAILAI_IM_AC_TIMEOUT_S` | float | `30` | How long one `/ac` command may take before it is reported as still running |
+| `TOPSAILAI_IM_AC_OUTPUT_MAX_CHARS` | int | `3500` | Cap on the visible text returned for one `/ac` command; an over-long result keeps its head and its tail with a counted elision marker in the middle |
+| `TOPSAILAI_IM_AC_HISTORY_LIMIT` | int | `2000` | tmux scrollback bound for the `/ac` pane, so the session cannot grow without limit |
+| `TOPSAILAI_IM_WATCHER_ENABLED` | bool | `1` | Enable the resident cluster state watcher that polls `agent-cluster-cli list --json` and delivers state-change reports through the bridge; set to `0` to disable |
+| `TOPSAILAI_IM_WATCHER_INTERVAL_S` | float | `10` | Polling interval for the cluster state watcher, in seconds; the value is clamped to the range 2–3600 |
+| `TOPSAILAI_IM_WATCHER_TRANSITIONS` | csv | `running_to_waiting_input` | Comma-separated list of state transitions to report, in the form `<previous>_to_<new>`; only transitions in this list are reported |
+| `TOPSAILAI_IM_WATCHER_STATE_PATH` | path | `<state>/cluster_watcher.json` | Bounded state file the watcher uses to persist the last observed state across restarts; the oldest entries are dropped beyond the bound |
+| `TOPSAILAI_IM_WATCHER_RECHECK_DELAY_S` | float | `30` | Seconds to wait before confirming a `waiting_input` transition; the report is delivered only when a second read of that one session still finds it blocked, and `0` delivers without a re-read |
+| `TOPSAILAI_IM_WATCHER_HOOKS_ENABLED` | bool | `1` | Enable the reaction scripts bound to a reported transition; set to `0` to keep reporting while running no script |
+| `TOPSAILAI_IM_WATCHER_HOOKS_DIR` | path | `<state>/state_hooks` | Root of the reaction scripts; a script under `<root>/<previous>_to_<state>/` is bound to that transition |
+| `TOPSAILAI_IM_WATCHER_HOOK_TIMEOUT_S` | float | `10` | Seconds one reaction script may run before its process group is killed; clamped to 1–300 |
+| `TOPSAILAI_IM_WATCHER_HOOK_BUDGET_S` | float | `30` | Seconds one dispatch may spend across every script bound to one transition |
 
-`TOPSAILAI_WEIXIN_WATCHER_*` variables configure the resident cluster state watcher. The watcher polls `agent-cluster-cli list --json` at a bounded interval and delivers state-change reports through the bridge socket. This replaces the interactive `agent-cluster-cli watch -t` command, which cannot run unattended because any keypress ends it, including a command the agent sends to the tmux REPL. The watcher is enabled by default and survives listener restarts without requiring a terminal session. A `waiting_input` transition is confirmed once after `TOPSAILAI_WEIXIN_WATCHER_RECHECK_DELAY_S` seconds: the confirmation reads that one session through `agent-cluster-cli info <session-id> --json` rather than the whole listing, and the report is delivered only when the session is still blocked; a session that moved on, changed generation, or that the cluster no longer reports is not reported. The wait runs as a background task, so the poll loop never stalls; a failed read is not evidence that the session left `waiting_input`, so the report is delivered and the reason is logged.
+`TOPSAILAI_IM_WATCHER_*` variables configure the resident cluster state watcher. The watcher polls `agent-cluster-cli list --json` at a bounded interval and delivers state-change reports through the bridge socket. This replaces the interactive `agent-cluster-cli watch -t` command, which cannot run unattended because any keypress ends it, including a command the agent sends to the tmux REPL. The watcher is enabled by default and survives listener restarts without requiring a terminal session. A `waiting_input` transition is confirmed once after `TOPSAILAI_IM_WATCHER_RECHECK_DELAY_S` seconds: the confirmation reads that one session through `agent-cluster-cli info <session-id> --json` rather than the whole listing, and the report is delivered only when the session is still blocked; a session that moved on, changed generation, or that the cluster no longer reports is not reported. The wait runs as a background task, so the poll loop never stalls; a failed read is not evidence that the session left `waiting_input`, so the report is delivered and the reason is logged.
 
-`TOPSAILAI_WEIXIN_WATCHER_HOOKS_*` variables configure the reaction scripts bound to a reported transition. A reaction is a file under `<hooks_dir>/<previous>_to_<state>/`, so adding one is a new script and never a code change; a name starting with `.` or `_` is skipped, so one script can be disabled without deleting it. An executable file runs directly, so a reaction may be written in any language; a `.py` file without the executable bit runs through the listener's interpreter. Each script runs in its own process group with a bounded timeout, receives the transition as `TOPSAILAI_WEIXIN_HOOK_*` environment variables, and receives a whitelisted environment that excludes the bot credential. A failing script is logged and never stops the next one, and never changes the report outcome. The default root sits beside the other listener state rather than inside the installed package, because a deb install replaces the package tree and a reaction must survive that.
+`TOPSAILAI_IM_WATCHER_HOOKS_*` variables configure the reaction scripts bound to a reported transition. A reaction is a file under `<hooks_dir>/<previous>_to_<state>/`, so adding one is a new script and never a code change; a name starting with `.` or `_` is skipped, so one script can be disabled without deleting it. An executable file runs directly, so a reaction may be written in any language; a `.py` file without the executable bit runs through the listener's interpreter. Each script runs in its own process group with a bounded timeout, receives the transition as `TOPSAILAI_IM_HOOK_*` environment variables, and receives a whitelisted environment that excludes the bot credential. A failing script is logged and never stops the next one, and never changes the report outcome. The default root sits beside the other listener state rather than inside the installed package, because a deb install replaces the package tree and a reaction must survive that.
 
 The `/ac` command names are names, not paths, because the REPL is normally
 installed on the operator's PATH and a name keeps the configuration portable. The
@@ -158,23 +158,23 @@ standard system directories and then a login shell, because the service PATH is
 minimal and does not contain `/usr/local/sbin`. When a name cannot be resolved the
 command fails with an explicit message; the bridge never substitutes a different
 program. The tmux socket and the `/ac` state record are derived from
-`TOPSAILAI_WEIXIN_STATE_DIR` rather than configured separately, because the
+`TOPSAILAI_IM_STATE_DIR` rather than configured separately, because the
 service runs with a private temporary directory and the default tmux socket is not
 a stable identity across restarts.
 
-`TOPSAILAI_WEIXIN_CLUSTER_CLI_PATH` is absolute on purpose. The service unit runs
+`TOPSAILAI_IM_CLUSTER_CLI_PATH` is absolute on purpose. The service unit runs
 with a PATH that does not contain `/opt/agent-cluster/bin`, so a bare
 `agent-cluster-cli` resolves only in an interactive shell and every slash command
-would fail under systemd. `TOPSAILAI_WEIXIN_CLUSTER_TIMEOUT_S` stays well below
+would fail under systemd. `TOPSAILAI_IM_CLUSTER_TIMEOUT_S` stays well below
 the poll budget, because a cluster call blocks the reply for that conversation.
 
-`TOPSAILAI_WEIXIN_FAILOVER_ENV_PATH` points at the failover component's own env
+`TOPSAILAI_IM_FAILOVER_ENV_PATH` points at the failover component's own env
 file, which is the single source of the `primary`/`secondary` role. The bridge
 reads only the role key and streams the file line by line, because the same file
 carries the shared secret. A missing or unreadable file makes `/who` report the
 role as not reported, never as primary.
 
-`TOPSAILAI_WEIXIN_LOAD_TIMEOUT_S` bounds one `/load` probe. The budget covers the
+`TOPSAILAI_IM_LOAD_TIMEOUT_S` bounds one `/load` probe. The budget covers the
 whole probe rather than each file, so a hung kernel read cannot multiply the
 bound by the number of counters. A probe that does not finish inside the budget
 is reported as not reported and named as timed out, never as zero, and the reply
@@ -182,7 +182,7 @@ still reaches the operator. The default of two seconds is short because the
 probe reads a handful of kernel counters; a host that cannot answer in two
 seconds is a stalled host.
 
-`TOPSAILAI_WEIXIN_WORKSPACE` is the folder the **agent** runs in, and it is not
+`TOPSAILAI_IM_WORKSPACE` is the folder the **agent** runs in, and it is not
 the project folder. Three paths are involved:
 
 | Path | Role |
@@ -222,7 +222,7 @@ record that cannot name the exact process must not be used to stop anything.
 
 These belong to TopsailAI, not to this project. They are listed because the
 service exports them and they change agent behavior. They live in
-`config/weixin.env` (the gateway copy is sourced by the unit), not in the
+`config/im.env` (the gateway copy is sourced by the unit), not in the
 systemd unit, so an operator can change them without re-running the install
 script.
 
@@ -234,7 +234,7 @@ script.
 | `TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_MESSAGE` | `hooks/weixin_notice.py timeout=10` | Tells the operator which input the agent waits for |
 | `TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_YES` | `hooks/weixin_notice.py timeout=10` | Tells the operator a yes/no confirmation is waiting |
 | `TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_DECISION` | `hooks/weixin_notice.py timeout=10` | Tells the operator the agent is blocked on a decision |
-| `TOPSAILAI_PLUGIN_TOOLS` | `<project>/plugin_weixin` | Publishes the mid-turn reply tool and the media-send tool; only `im_chat.py` and `im_media_tool.py` enable themselves, so the conversation-reading tools stay unregistered. The folder must not be named `tools`, because the loader imports a plugin root as a bare top-level package and `tools` resolves to TopsailAI's own package |
+| `TOPSAILAI_PLUGIN_TOOLS` | `<project>/plugin_im` | Publishes the mid-turn reply tool and the media-send tool; only `im_chat.py` and `im_media_tool.py` enable themselves, so the conversation-reading tools stay unregistered. The folder must not be named `tools`, because the loader imports a plugin root as a bare top-level package and `tools` resolves to TopsailAI's own package |
 | `TOPSAILAI_INTERACTIVE_MODE` | `1` in `.topsailai/settings.yaml` | Interactive mode is what makes the agent ask for input, and only that prompt triggers `BEFORE_INPUT_MESSAGE`; with `0` the operator is never told the agent is waiting |
 
 The systemd unit keeps only host plumbing: `HOME`, `PATH`,
@@ -311,10 +311,10 @@ Each hook variable carries three parts in one value:
 
 ```text
 <absolute script path> timeout=<seconds> env_keys=<comma separated names>
-The value contains spaces, so it must stay quoted in `config/weixin.env`:
+The value contains spaces, so it must stay quoted in `config/im.env`:
 
 ```bash
-TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_YES="${TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_YES:-/path/hooks/weixin_notice.py timeout=10 env_keys=TOPSAILAI_WEIXIN_STATE_DIR,TOPSAILAI_WEIXIN_BRIDGE_SOCKET,TOPSAILAI_WEIXIN_TIMEOUT_MS}"
+TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_YES="${TOPSAILAI_HOOK_SCRIPTS_BEFORE_INPUT_YES:-/path/hooks/weixin_notice.py timeout=10 env_keys=TOPSAILAI_IM_STATE_DIR,TOPSAILAI_IM_BRIDGE_SOCKET,TOPSAILAI_IM_TIMEOUT_MS}"
 ```
 
 An unquoted value is split by the shell into three separate assignments, so the
@@ -353,17 +353,17 @@ Enable it by adding the Module to the two tool-execute points in the agent
 environment:
 
 ```bash
-TOPSAILAI_HOOK_POINTS='{"hook__aibase__before__tool_execute":{"modules":["/opt/topsailai-weixin/hooks/weixin_tool_notify.py"]},"hook__aibase__after__tool_execute":{"modules":["/opt/topsailai-weixin/hooks/weixin_tool_notify.py"]}}'
+TOPSAILAI_HOOK_POINTS='{"hook__aibase__before__tool_execute":{"modules":["/opt/topsailai-im/hooks/weixin_tool_notify.py"]},"hook__aibase__after__tool_execute":{"modules":["/opt/topsailai-im/hooks/weixin_tool_notify.py"]}}'
 ```
 
-The recipient is the first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS`, or
-`TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT` when set. The bridge socket comes from
-`TOPSAILAI_WEIXIN_STATE_DIR` or `TOPSAILAI_WEIXIN_BRIDGE_SOCKET`, and the
+The recipient is the first entry of `TOPSAILAI_IM_ALLOWED_USERS`, or
+`TOPSAILAI_IM_NOTIFY_RECIPIENT` when set. The bridge socket comes from
+`TOPSAILAI_IM_STATE_DIR` or `TOPSAILAI_IM_BRIDGE_SOCKET`, and the
 bridge timeout is capped at 3000 ms so the Hook Point's five second aggregate
 deadline is not consumed. `TOPSAILAI_HOOK_POINTS` is read once at agent
 startup, so a running session must be restarted to pick up the change.
 
-`TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED` (bool, default `1`) turns the tool-call
+`TOPSAILAI_IM_TOOL_NOTIFY_ENABLED` (bool, default `1`) turns the tool-call
 notice class off: set it to `0` and the Module returns before it builds any
 notice, so no `operate_task_pool` or `ac` notice is sent. One exception is the
 Manager's control class, which covers both families the operator named - the
@@ -376,7 +376,7 @@ silently silence the notices. The Module runs inside the agent process, so the
 value reaches it through the listener's environment and a running agent must be
 restarted to pick up a change.
 
-`TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY` (bool, default `1`) controls
+`TOPSAILAI_IM_MANAGER_AC_CONTENT_NOTIFY` (bool, default `1`) controls
 whether the Manager's `ac` control notices carry the call content - the task of
 a start, the message of a btw, the input of a send, and the message of an
 interrupt - in addition to the operation and the target. The Manager is
@@ -432,16 +432,16 @@ The message also carries the identity tag, so the operator can tell which agent
 of a shared conversation summarised. A member agent's summary notice is not
 sent at all; only the Manager's is.
 
-The eight summary points are bound in `config/weixin.env` together with the two
+The eight summary points are bound in `config/im.env` together with the two
 tool-execute points, and the deployed agent environment therefore needs:
 
 ```bash
-TOPSAILAI_HOOK_POINTS='{"hook__aibase__before__tool_execute":{"modules":["/opt/topsailai-weixin/hooks/weixin_tool_notify.py"]},"hook__aibase__after__tool_execute":{"modules":["/opt/topsailai-weixin/hooks/weixin_tool_notify.py"]},"hook__context__before__summary_generate_user2agent":{"modules":["/opt/topsailai-weixin/hooks/weixin_summary_notify.py"]},"hook__context__before__summary_generate_agent2llm":{"modules":["/opt/topsailai-weixin/hooks/weixin_summary_notify.py"]},"hook__context__after__summary_apply_user2agent":{"modules":["/opt/topsailai-weixin/hooks/weixin_summary_notify.py"]},"hook__context__after__summary_apply_agent2llm":{"modules":["/opt/topsailai-weixin/hooks/weixin_summary_notify.py"]},"hook__context__error__summary_generate_user2agent":{"modules":["/opt/topsailai-weixin/hooks/weixin_summary_notify.py"]},"hook__context__error__summary_generate_agent2llm":{"modules":["/opt/topsailai-weixin/hooks/weixin_summary_notify.py"]},"hook__context__error__summary_apply_user2agent":{"modules":["/opt/topsailai-weixin/hooks/weixin_summary_notify.py"]},"hook__context__error__summary_apply_agent2llm":{"modules":["/opt/topsailai-weixin/hooks/weixin_summary_notify.py"]}}'
+TOPSAILAI_HOOK_POINTS='{"hook__aibase__before__tool_execute":{"modules":["/opt/topsailai-im/hooks/weixin_tool_notify.py"]},"hook__aibase__after__tool_execute":{"modules":["/opt/topsailai-im/hooks/weixin_tool_notify.py"]},"hook__context__before__summary_generate_user2agent":{"modules":["/opt/topsailai-im/hooks/weixin_summary_notify.py"]},"hook__context__before__summary_generate_agent2llm":{"modules":["/opt/topsailai-im/hooks/weixin_summary_notify.py"]},"hook__context__after__summary_apply_user2agent":{"modules":["/opt/topsailai-im/hooks/weixin_summary_notify.py"]},"hook__context__after__summary_apply_agent2llm":{"modules":["/opt/topsailai-im/hooks/weixin_summary_notify.py"]},"hook__context__error__summary_generate_user2agent":{"modules":["/opt/topsailai-im/hooks/weixin_summary_notify.py"]},"hook__context__error__summary_generate_agent2llm":{"modules":["/opt/topsailai-im/hooks/weixin_summary_notify.py"]},"hook__context__error__summary_apply_user2agent":{"modules":["/opt/topsailai-im/hooks/weixin_summary_notify.py"]},"hook__context__error__summary_apply_agent2llm":{"modules":["/opt/topsailai-im/hooks/weixin_summary_notify.py"]}}'
 ```
 
 The recipient, socket and timeout follow the same rules as the tool-call
-notice: the first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS` (or
-`TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT`), the bridge socket, and the 3000 ms cap.
+notice: the first entry of `TOPSAILAI_IM_ALLOWED_USERS` (or
+`TOPSAILAI_IM_NOTIFY_RECIPIENT`), the bridge socket, and the 3000 ms cap.
 A summary point that sends without a recipient or with the listener stopped is
 logged to stderr and skipped, because an observation must never fail the
 summary. `TOPSAILAI_HOOK_POINTS` is read once at agent startup, so a running

@@ -17,7 +17,7 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UNIT_NAME="topsailai-weixin.service"
+UNIT_NAME="topsailai-im.service"
 
 function log() {
     echo "[weixin-start] $*"

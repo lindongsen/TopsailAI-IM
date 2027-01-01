@@ -1126,7 +1126,7 @@ wheels = [
 ]
 
 [[package]]
-name = "topsailai-weixin"
+name = "topsailai-im"
 version = "0.1.2"
 source = { virtual = "." }
 dependencies = [

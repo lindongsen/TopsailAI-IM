@@ -96,8 +96,8 @@ def test_hook_argv_refuses_a_non_executable_non_python_file(tmp_path):
 def test_build_env_whitelists_and_carries_the_payload():
     base = {
         "PATH": "/usr/bin",
-        "TOPSAILAI_WEIXIN_STATE_DIR": "/tmp/state",
-        "TOPSAILAI_WEIXIN_BOT_TOKEN_PATH": "/secret/token",
+        "TOPSAILAI_IM_STATE_DIR": "/tmp/state",
+        "TOPSAILAI_IM_BOT_TOKEN_PATH": "/secret/token",
         "UNRELATED": "value",
     }
     payload = {
@@ -114,12 +114,12 @@ def test_build_env_whitelists_and_carries_the_payload():
 
     env = build_env(payload, base)
     assert env["PATH"] == "/usr/bin"
-    assert env["TOPSAILAI_WEIXIN_STATE_DIR"] == "/tmp/state"
-    assert env["TOPSAILAI_WEIXIN_HOOK_SESSION_ID"] == "wa-1"
-    assert env["TOPSAILAI_WEIXIN_HOOK_STATE"] == "waiting_input"
-    assert env["TOPSAILAI_WEIXIN_HOOK_PREVIOUS_STATE"] == "running"
-    assert env["TOPSAILAI_WEIXIN_HOOK_OBSERVED_AT_MS"] == "1797997424167"
-    assert "TOPSAILAI_WEIXIN_BOT_TOKEN_PATH" not in env
+    assert env["TOPSAILAI_IM_STATE_DIR"] == "/tmp/state"
+    assert env["TOPSAILAI_IM_HOOK_SESSION_ID"] == "wa-1"
+    assert env["TOPSAILAI_IM_HOOK_STATE"] == "waiting_input"
+    assert env["TOPSAILAI_IM_HOOK_PREVIOUS_STATE"] == "running"
+    assert env["TOPSAILAI_IM_HOOK_OBSERVED_AT_MS"] == "1797997424167"
+    assert "TOPSAILAI_IM_BOT_TOKEN_PATH" not in env
     assert "UNRELATED" not in env
 
 
@@ -200,8 +200,8 @@ def test_the_runner_passes_the_payload_to_the_script(tmp_path):
     write_script(
         str(directory),
         "a.sh",
-        "#!/bin/sh\nprintf '%s|%s' \"$TOPSAILAI_WEIXIN_HOOK_SESSION_ID\" "
-        "\"$TOPSAILAI_WEIXIN_HOOK_STATE\" > {}\n".format(out),
+        "#!/bin/sh\nprintf '%s|%s' \"$TOPSAILAI_IM_HOOK_SESSION_ID\" "
+        "\"$TOPSAILAI_IM_HOOK_STATE\" > {}\n".format(out),
     )
     runner = StateHookRunner(root=str(tmp_path))
     assert runner.run(

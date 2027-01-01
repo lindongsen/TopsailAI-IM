@@ -18,12 +18,12 @@ import weixin_media
 
 def test_defaults_are_usable(monkeypatch):
     for name in (
-        "TOPSAILAI_WEIXIN_STATE_DIR",
-        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET",
-        "TOPSAILAI_WEIXIN_TOKEN_PATH",
-        "TOPSAILAI_WEIXIN_LOG_PATH",
-        "TOPSAILAI_WEIXIN_ALLOWED_USERS",
-        "TOPSAILAI_WEIXIN_BASE_URL",
+        "TOPSAILAI_IM_STATE_DIR",
+        "TOPSAILAI_IM_BRIDGE_SOCKET",
+        "TOPSAILAI_IM_TOKEN_PATH",
+        "TOPSAILAI_IM_LOG_PATH",
+        "TOPSAILAI_IM_ALLOWED_USERS",
+        "TOPSAILAI_IM_BASE_URL",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -37,9 +37,9 @@ def test_defaults_are_usable(monkeypatch):
 
 
 def test_invalid_numbers_fall_back(monkeypatch):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_PIPE_WAIT_S", "not-a-number")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_LOG_MAX_BYTES", "-5")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_LOG_BACKUPS", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_PIPE_WAIT_S", "not-a-number")
+    monkeypatch.setenv("TOPSAILAI_IM_LOG_MAX_BYTES", "-5")
+    monkeypatch.setenv("TOPSAILAI_IM_LOG_BACKUPS", "0")
 
     resolved = config.load_config()
     assert resolved.pipe_wait_s == config.DEFAULT_PIPE_WAIT_S
@@ -50,7 +50,7 @@ def test_invalid_numbers_fall_back(monkeypatch):
 def test_agent_target_path_is_configurable(monkeypatch):
     """The target record must be relocatable for a test or a second instance."""
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_AGENT_TARGET_PATH", "/tmp/custom/agent.target.json"
+        "TOPSAILAI_IM_AGENT_TARGET_PATH", "/tmp/custom/agent.target.json"
     )
 
     resolved = config.load_config()
@@ -59,8 +59,8 @@ def test_agent_target_path_is_configurable(monkeypatch):
 
 def test_agent_target_path_defaults_beside_the_state(monkeypatch):
     """Without an override the record lives in the state directory."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_AGENT_TARGET_PATH", raising=False)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", "/tmp/state-dir")
+    monkeypatch.delenv("TOPSAILAI_IM_AGENT_TARGET_PATH", raising=False)
+    monkeypatch.setenv("TOPSAILAI_IM_STATE_DIR", "/tmp/state-dir")
 
     resolved = config.load_config()
     assert resolved.agent_target_path == "/tmp/state-dir/agent.target.json"
@@ -68,7 +68,7 @@ def test_agent_target_path_defaults_beside_the_state(monkeypatch):
 
 def test_cli_timeout_is_configurable(monkeypatch):
     """A launch can be slower than one pipe write, so its bound is separate."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_CLI_TIMEOUT_S", "45")
+    monkeypatch.setenv("TOPSAILAI_IM_CLI_TIMEOUT_S", "45")
 
     resolved = config.load_config()
     assert resolved.cli_timeout_s == 45.0
@@ -76,7 +76,7 @@ def test_cli_timeout_is_configurable(monkeypatch):
 
 def test_cli_timeout_falls_back(monkeypatch):
     """An invalid CLI timeout must not become zero and fail every call."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_CLI_TIMEOUT_S", "-1")
+    monkeypatch.setenv("TOPSAILAI_IM_CLI_TIMEOUT_S", "-1")
 
     resolved = config.load_config()
     assert resolved.cli_timeout_s == config.DEFAULT_CLI_TIMEOUT_S
@@ -84,7 +84,7 @@ def test_cli_timeout_falls_back(monkeypatch):
 
 def test_graceful_wait_is_configurable(monkeypatch):
     """A slow host may need longer than the default to confirm the exit."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_GRACEFUL_WAIT_S", "25")
+    monkeypatch.setenv("TOPSAILAI_IM_GRACEFUL_WAIT_S", "25")
 
     resolved = config.load_config()
     assert resolved.graceful_wait_s == 25.0
@@ -92,7 +92,7 @@ def test_graceful_wait_is_configurable(monkeypatch):
 
 def test_graceful_wait_falls_back(monkeypatch):
     """An invalid wait must not become zero and skip the exit confirmation."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_GRACEFUL_WAIT_S", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_GRACEFUL_WAIT_S", "0")
 
     resolved = config.load_config()
     assert resolved.graceful_wait_s == config.DEFAULT_GRACEFUL_WAIT_S
@@ -104,7 +104,7 @@ def test_media_max_age_default_is_thirty_days(monkeypatch):
     One hour destroyed a payload before a human could forward or re-read it, so
     the default is 30 days. The value stays a bound: the store is still pruned.
     """
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_MEDIA_MAX_AGE_S", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_MEDIA_MAX_AGE_S", raising=False)
 
     resolved = config.load_config()
     assert config.DEFAULT_MEDIA_MAX_AGE_S == 2592000.0
@@ -113,7 +113,7 @@ def test_media_max_age_default_is_thirty_days(monkeypatch):
 
 def test_media_max_age_is_configurable(monkeypatch):
     """The retention stays an operator decision, not a hardcoded constant."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_MEDIA_MAX_AGE_S", "60")
+    monkeypatch.setenv("TOPSAILAI_IM_MEDIA_MAX_AGE_S", "60")
 
     resolved = config.load_config()
     assert resolved.media_max_age_s == 60.0
@@ -122,7 +122,7 @@ def test_media_max_age_is_configurable(monkeypatch):
 def test_media_max_age_falls_back_when_not_positive(monkeypatch):
     """A zero or negative age would delete every file on the next write."""
     for raw in ("0", "-1", "not-a-number"):
-        monkeypatch.setenv("TOPSAILAI_WEIXIN_MEDIA_MAX_AGE_S", raw)
+        monkeypatch.setenv("TOPSAILAI_IM_MEDIA_MAX_AGE_S", raw)
 
         resolved = config.load_config()
         assert resolved.media_max_age_s == config.DEFAULT_MEDIA_MAX_AGE_S
@@ -135,7 +135,7 @@ def test_media_max_age_default_matches_the_media_store():
 
 def test_allowlist_is_parsed_and_trimmed(monkeypatch):
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_ALLOWED_USERS", " user-a , user-b ,, "
+        "TOPSAILAI_IM_ALLOWED_USERS", " user-a , user-b ,, "
     )
     assert config.load_config().allowed_users == ("user-a", "user-b")
 
@@ -184,18 +184,18 @@ def test_log_survives_unwritable_path(tmp_path):
 
 
 def test_weixin_env_keeps_complete_hook_bindings():
-    """Hook bindings live in weixin.env and keep every option in one value."""
+    """Hook bindings live in im.env and keep every option in one value."""
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    env_path = os.path.join(project_dir, "config", "weixin.env")
+    env_path = os.path.join(project_dir, "config", "im.env")
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
 
     notice_keys = (
-        "TOPSAILAI_WEIXIN_STATE_DIR,"
-        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET,"
-        "TOPSAILAI_WEIXIN_TIMEOUT_MS"
+        "TOPSAILAI_IM_STATE_DIR,"
+        "TOPSAILAI_IM_BRIDGE_SOCKET,"
+        "TOPSAILAI_IM_TIMEOUT_MS"
     )
-    reply_keys = notice_keys + ",TOPSAILAI_WEIXIN_MESSAGE_STORE_URL"
+    reply_keys = notice_keys + ",TOPSAILAI_IM_MESSAGE_STORE_URL"
     assert (
         'TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER="${TOPSAILAI_HOOK_SCRIPTS_'
         'POST_FINAL_ANSWER:-${_weixin_project_dir}/hooks/weixin_reply.py '
@@ -219,17 +219,17 @@ def test_weixin_env_keeps_complete_hook_bindings():
 
 
 def test_systemd_unit_keeps_only_host_environment():
-    """The unit keeps host plumbing; agent settings live in weixin.env."""
+    """The unit keeps host plumbing; agent settings live in im.env."""
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    unit_path = os.path.join(project_dir, "deploy", "topsailai-weixin.service")
+    unit_path = os.path.join(project_dir, "deploy", "topsailai-im.service")
     with open(unit_path, "r", encoding="utf-8") as handle:
         unit = handle.read()
 
     for moved in (
-        "TOPSAILAI_WEIXIN_WORKSPACE",
-        "TOPSAILAI_WEIXIN_STATE_DIR",
-        "TOPSAILAI_WEIXIN_TOKEN_PATH",
-        "TOPSAILAI_WEIXIN_CONTEXT_TOKENS_PATH",
+        "TOPSAILAI_IM_WORKSPACE",
+        "TOPSAILAI_IM_STATE_DIR",
+        "TOPSAILAI_IM_TOKEN_PATH",
+        "TOPSAILAI_IM_CONTEXT_TOKENS_PATH",
         "TOPSAILAI_INPUT_PIPE_ENABLED",
         "TOPSAILAI_CHAT_MULTI_LINE",
         "TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER",
@@ -239,7 +239,7 @@ def test_systemd_unit_keeps_only_host_environment():
         "TOPSAILAI_PLUGIN_TOOLS",
     ):
         assert f"Environment={moved}=" not in unit, (
-            f"{moved} must live in config/weixin.env, not the systemd unit"
+            f"{moved} must live in config/im.env, not the systemd unit"
         )
 
     for host_value in (
@@ -261,7 +261,7 @@ def test_preflight_sources_the_env_file_before_validating_workspace():
     assert 'ENV_FILE="${4:-}"' in preflight
     assert '. "${ENV_FILE}"' in preflight
     assert preflight.index('. "${ENV_FILE}"') < preflight.index(
-        'WORKSPACE_DIR="${TOPSAILAI_WEIXIN_WORKSPACE:-${PROJECT_DIR}/workspace}"'
+        'WORKSPACE_DIR="${TOPSAILAI_IM_WORKSPACE:-${PROJECT_DIR}/workspace}"'
     )
 
 
@@ -272,9 +272,9 @@ def test_installer_passes_the_gateway_env_file_to_preflight():
     with open(installer_path, "r", encoding="utf-8") as handle:
         installer = handle.read()
 
-    assert 'ENV_FILE="${GATEWAY_DIR}/weixin.env"' in installer
+    assert 'ENV_FILE="${GATEWAY_DIR}/im.env"' in installer
     assert '"${PROJECT_DIR}" "${TOPSAILAI_BIN_DIR}" "${UV_BIN}" "${ENV_FILE}"' in installer
-    assert installer.index('ENV_FILE="${GATEWAY_DIR}/weixin.env"') < installer.index(
+    assert installer.index('ENV_FILE="${GATEWAY_DIR}/im.env"') < installer.index(
         '"${PROJECT_DIR}" "${TOPSAILAI_BIN_DIR}" "${UV_BIN}" "${ENV_FILE}"'
     )
     assert "__WORKSPACE_DIR__" not in installer
@@ -287,7 +287,7 @@ def test_operator_user_is_the_first_allowlisted_user(monkeypatch):
     allowlisted user, so the bridge uses the same convention rather than
     introducing a second configuration key for the same concept.
     """
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", " user-a , user-b ")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", " user-a , user-b ")
     assert config.load_config().operator_user == "user-a"
 
 
@@ -297,14 +297,14 @@ def test_operator_user_is_empty_without_an_allowlist(monkeypatch):
     Returning an empty string keeps the fallback disabled instead of guessing
     the first user who ever messaged the bot.
     """
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_ALLOWED_USERS", raising=False)
     assert config.load_config().operator_user == ""
 
 
 def test_bridge_exclude_session_ids_is_parsed_and_trimmed(monkeypatch):
     """The bridge filter list follows the allowlist csv convention."""
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_BRIDGE_EXCLUDE_SESSION_IDS",
+        "TOPSAILAI_IM_BRIDGE_EXCLUDE_SESSION_IDS",
         " wa-self , wa-other ,, ",
     )
     assert config.load_config().bridge_exclude_session_ids == (
@@ -316,7 +316,7 @@ def test_bridge_exclude_session_ids_is_parsed_and_trimmed(monkeypatch):
 def test_bridge_exclude_session_ids_defaults_to_empty(monkeypatch):
     """No configuration means no filter, keeping the original behaviour."""
     monkeypatch.delenv(
-        "TOPSAILAI_WEIXIN_BRIDGE_EXCLUDE_SESSION_IDS", raising=False
+        "TOPSAILAI_IM_BRIDGE_EXCLUDE_SESSION_IDS", raising=False
     )
     assert config.load_config().bridge_exclude_session_ids == ()
 
@@ -325,9 +325,9 @@ def test_outbound_media_dirs_default_to_workspace_and_media(monkeypatch, tmp_pat
     """Outbound media defaults must stay within bridge-owned working roots."""
     workspace = tmp_path / "workspace"
     state_dir = tmp_path / "state"
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WORKSPACE", str(workspace))
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", str(state_dir))
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS", raising=False)
+    monkeypatch.setenv("TOPSAILAI_IM_WORKSPACE", str(workspace))
+    monkeypatch.setenv("TOPSAILAI_IM_STATE_DIR", str(state_dir))
+    monkeypatch.delenv("TOPSAILAI_IM_OUTBOUND_MEDIA_DIRS", raising=False)
     resolved = config.load_config()
     assert resolved.outbound_media_dirs == (
         str(workspace.resolve()),
@@ -340,7 +340,7 @@ def test_outbound_media_dirs_are_absolute_deduplicated_paths(monkeypatch, tmp_pa
     first = tmp_path / "first"
     second = tmp_path / "second"
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS",
+        "TOPSAILAI_IM_OUTBOUND_MEDIA_DIRS",
         f"{first},{second},{first}",
     )
     resolved = config.load_config()
@@ -352,7 +352,7 @@ def test_outbound_media_dirs_are_absolute_deduplicated_paths(monkeypatch, tmp_pa
 
 def test_receipt_window_defaults_to_five_minutes(monkeypatch):
     """The receipt throttle is on by default, with a five-minute window."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_RECEIPT_WINDOW_S", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_RECEIPT_WINDOW_S", raising=False)
     resolved = config.load_config()
     assert resolved.receipt_window_s == config.DEFAULT_RECEIPT_WINDOW_S
     assert config.DEFAULT_RECEIPT_WINDOW_S == 300.0
@@ -360,51 +360,51 @@ def test_receipt_window_defaults_to_five_minutes(monkeypatch):
 
 def test_receipt_window_is_configurable(monkeypatch):
     """The operator can change the window without touching code."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_RECEIPT_WINDOW_S", "45")
+    monkeypatch.setenv("TOPSAILAI_IM_RECEIPT_WINDOW_S", "45")
     resolved = config.load_config()
     assert resolved.receipt_window_s == 45.0
 
 
 def test_receipt_window_accepts_zero_to_disable(monkeypatch):
     """Zero is meaningful: it disables the throttle instead of falling back."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_RECEIPT_WINDOW_S", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_RECEIPT_WINDOW_S", "0")
     resolved = config.load_config()
     assert resolved.receipt_window_s == 0.0
 
 
 def test_receipt_window_falls_back_when_invalid(monkeypatch):
     """A negative or non-numeric window falls back to the default."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_RECEIPT_WINDOW_S", "-5")
+    monkeypatch.setenv("TOPSAILAI_IM_RECEIPT_WINDOW_S", "-5")
     assert config.load_config().receipt_window_s == config.DEFAULT_RECEIPT_WINDOW_S
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_RECEIPT_WINDOW_S", "not-a-number")
+    monkeypatch.setenv("TOPSAILAI_IM_RECEIPT_WINDOW_S", "not-a-number")
     assert config.load_config().receipt_window_s == config.DEFAULT_RECEIPT_WINDOW_S
 
 
 def test_weixin_env_template_declares_the_receipt_window():
     """The template carries the key with its default, so operators can find it."""
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    env_path = os.path.join(project_dir, "config", "weixin.env")
+    env_path = os.path.join(project_dir, "config", "im.env")
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
     assert (
-        'TOPSAILAI_WEIXIN_RECEIPT_WINDOW_S="${TOPSAILAI_WEIXIN_RECEIPT_WINDOW_S:-300}"'
+        'TOPSAILAI_IM_RECEIPT_WINDOW_S="${TOPSAILAI_IM_RECEIPT_WINDOW_S:-300}"'
     ) in env_file
 
 
 def test_watcher_defaults_are_on(monkeypatch):
     """The watcher is on by default, with the documented interval and transition."""
     for name in (
-        "TOPSAILAI_WEIXIN_WATCHER_ENABLED",
-        "TOPSAILAI_WEIXIN_WATCHER_INTERVAL_S",
-        "TOPSAILAI_WEIXIN_WATCHER_TRANSITIONS",
-        "TOPSAILAI_WEIXIN_WATCHER_STATE_PATH",
-        "TOPSAILAI_WEIXIN_WATCHER_HOOKS_ENABLED",
-        "TOPSAILAI_WEIXIN_WATCHER_HOOKS_DIR",
-        "TOPSAILAI_WEIXIN_WATCHER_HOOK_TIMEOUT_S",
-        "TOPSAILAI_WEIXIN_WATCHER_HOOK_BUDGET_S",
+        "TOPSAILAI_IM_WATCHER_ENABLED",
+        "TOPSAILAI_IM_WATCHER_INTERVAL_S",
+        "TOPSAILAI_IM_WATCHER_TRANSITIONS",
+        "TOPSAILAI_IM_WATCHER_STATE_PATH",
+        "TOPSAILAI_IM_WATCHER_HOOKS_ENABLED",
+        "TOPSAILAI_IM_WATCHER_HOOKS_DIR",
+        "TOPSAILAI_IM_WATCHER_HOOK_TIMEOUT_S",
+        "TOPSAILAI_IM_WATCHER_HOOK_BUDGET_S",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", "/tmp/state-dir")
+    monkeypatch.setenv("TOPSAILAI_IM_STATE_DIR", "/tmp/state-dir")
 
     resolved = config.load_config()
     assert resolved.watcher_enabled is True
@@ -419,16 +419,16 @@ def test_watcher_defaults_are_on(monkeypatch):
 
 def test_watcher_is_configurable(monkeypatch):
     """Every watcher key is read from the environment."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_ENABLED", "0")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_INTERVAL_S", "30")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_ENABLED", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_INTERVAL_S", "30")
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_WATCHER_TRANSITIONS", "running_to_waiting_input,failed_to_running"
+        "TOPSAILAI_IM_WATCHER_TRANSITIONS", "running_to_waiting_input,failed_to_running"
     )
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_STATE_PATH", "/tmp/w.json")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_HOOKS_ENABLED", "0")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_HOOKS_DIR", "/tmp/hooks")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_HOOK_TIMEOUT_S", "5")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_HOOK_BUDGET_S", "20")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_STATE_PATH", "/tmp/w.json")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_HOOKS_ENABLED", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_HOOKS_DIR", "/tmp/hooks")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_HOOK_TIMEOUT_S", "5")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_HOOK_BUDGET_S", "20")
 
     resolved = config.load_config()
     assert resolved.watcher_enabled is False
@@ -442,109 +442,109 @@ def test_watcher_is_configurable(monkeypatch):
 
 def test_watcher_interval_falls_back_when_invalid(monkeypatch):
     """A non-positive or non-numeric interval falls back to the default."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_INTERVAL_S", "-5")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_INTERVAL_S", "-5")
     assert config.load_config().watcher_interval_s == config.DEFAULT_WATCHER_INTERVAL_S
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_INTERVAL_S", "not-a-number")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_INTERVAL_S", "not-a-number")
     assert config.load_config().watcher_interval_s == config.DEFAULT_WATCHER_INTERVAL_S
 
 
 def test_watcher_transitions_empty_falls_back(monkeypatch):
     """An empty transition value falls back to the default, not to "report nothing"."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_TRANSITIONS", "   ")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_TRANSITIONS", "   ")
     assert config.load_config().watcher_transitions == config.DEFAULT_WATCHER_TRANSITIONS
 
 
 def test_weixin_env_template_declares_the_watcher_keys():
     """The template carries the watcher keys and the reaction keys with their defaults."""
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    env_path = os.path.join(project_dir, "config", "weixin.env")
+    env_path = os.path.join(project_dir, "config", "im.env")
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
     assert (
-        'TOPSAILAI_WEIXIN_WATCHER_ENABLED="${TOPSAILAI_WEIXIN_WATCHER_ENABLED:-1}"'
+        'TOPSAILAI_IM_WATCHER_ENABLED="${TOPSAILAI_IM_WATCHER_ENABLED:-1}"'
     ) in env_file
     assert (
-        'TOPSAILAI_WEIXIN_WATCHER_INTERVAL_S="${TOPSAILAI_WEIXIN_WATCHER_INTERVAL_S:-10}"'
+        'TOPSAILAI_IM_WATCHER_INTERVAL_S="${TOPSAILAI_IM_WATCHER_INTERVAL_S:-10}"'
     ) in env_file
     assert (
-        'TOPSAILAI_WEIXIN_WATCHER_TRANSITIONS="${TOPSAILAI_WEIXIN_WATCHER_TRANSITIONS:-running_to_waiting_input}"'
+        'TOPSAILAI_IM_WATCHER_TRANSITIONS="${TOPSAILAI_IM_WATCHER_TRANSITIONS:-running_to_waiting_input}"'
     ) in env_file
     assert (
-        'TOPSAILAI_WEIXIN_WATCHER_STATE_PATH="${TOPSAILAI_WEIXIN_WATCHER_STATE_PATH:-${TOPSAILAI_WEIXIN_STATE_DIR}/cluster_watcher.json}"'
+        'TOPSAILAI_IM_WATCHER_STATE_PATH="${TOPSAILAI_IM_WATCHER_STATE_PATH:-${TOPSAILAI_IM_STATE_DIR}/cluster_watcher.json}"'
     ) in env_file
     assert (
-        'TOPSAILAI_WEIXIN_WATCHER_HOOKS_ENABLED="${TOPSAILAI_WEIXIN_WATCHER_HOOKS_ENABLED:-1}"'
+        'TOPSAILAI_IM_WATCHER_HOOKS_ENABLED="${TOPSAILAI_IM_WATCHER_HOOKS_ENABLED:-1}"'
     ) in env_file
     assert (
-        'TOPSAILAI_WEIXIN_WATCHER_HOOKS_DIR="${TOPSAILAI_WEIXIN_WATCHER_HOOKS_DIR:-${TOPSAILAI_WEIXIN_STATE_DIR}/state_hooks}"'
+        'TOPSAILAI_IM_WATCHER_HOOKS_DIR="${TOPSAILAI_IM_WATCHER_HOOKS_DIR:-${TOPSAILAI_IM_STATE_DIR}/state_hooks}"'
     ) in env_file
     assert (
-        'TOPSAILAI_WEIXIN_WATCHER_HOOK_TIMEOUT_S="${TOPSAILAI_WEIXIN_WATCHER_HOOK_TIMEOUT_S:-10}"'
+        'TOPSAILAI_IM_WATCHER_HOOK_TIMEOUT_S="${TOPSAILAI_IM_WATCHER_HOOK_TIMEOUT_S:-10}"'
     ) in env_file
     assert (
-        'TOPSAILAI_WEIXIN_WATCHER_HOOK_BUDGET_S="${TOPSAILAI_WEIXIN_WATCHER_HOOK_BUDGET_S:-30}"'
+        'TOPSAILAI_IM_WATCHER_HOOK_BUDGET_S="${TOPSAILAI_IM_WATCHER_HOOK_BUDGET_S:-30}"'
     ) in env_file
 
 
 def test_load_timeout_defaults_and_is_configurable(monkeypatch):
     """`/load` has a short default budget and an operator override."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_LOAD_TIMEOUT_S", raising=False)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", "/tmp/state-dir")
+    monkeypatch.delenv("TOPSAILAI_IM_LOAD_TIMEOUT_S", raising=False)
+    monkeypatch.setenv("TOPSAILAI_IM_STATE_DIR", "/tmp/state-dir")
 
     resolved = config.load_config()
     assert resolved.load_timeout_s == config.DEFAULT_LOAD_TIMEOUT_S
     assert config.DEFAULT_LOAD_TIMEOUT_S == 2.0
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_LOAD_TIMEOUT_S", "0.5")
+    monkeypatch.setenv("TOPSAILAI_IM_LOAD_TIMEOUT_S", "0.5")
     assert config.load_config().load_timeout_s == 0.5
 
 
 def test_weixin_env_template_declares_the_load_timeout():
     """The template carries the `/load` budget with its default."""
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    env_path = os.path.join(project_dir, "config", "weixin.env")
+    env_path = os.path.join(project_dir, "config", "im.env")
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
     assert (
-        'TOPSAILAI_WEIXIN_LOAD_TIMEOUT_S="${TOPSAILAI_WEIXIN_LOAD_TIMEOUT_S:-2}"'
+        'TOPSAILAI_IM_LOAD_TIMEOUT_S="${TOPSAILAI_IM_LOAD_TIMEOUT_S:-2}"'
     ) in env_file
 
 
 def test_watcher_recheck_delay_defaults_and_is_configurable(monkeypatch):
     """The waiting_input confirmation delay defaults to 30 s and accepts zero."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_WATCHER_RECHECK_DELAY_S", raising=False)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", "/tmp/state-dir")
+    monkeypatch.delenv("TOPSAILAI_IM_WATCHER_RECHECK_DELAY_S", raising=False)
+    monkeypatch.setenv("TOPSAILAI_IM_STATE_DIR", "/tmp/state-dir")
 
     assert config.load_config().watcher_recheck_delay_s == 30.0
     assert config.DEFAULT_WATCHER_RECHECK_DELAY_S == 30.0
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_RECHECK_DELAY_S", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_RECHECK_DELAY_S", "0")
     assert config.load_config().watcher_recheck_delay_s == 0.0
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_RECHECK_DELAY_S", "45")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_RECHECK_DELAY_S", "45")
     assert config.load_config().watcher_recheck_delay_s == 45.0
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_RECHECK_DELAY_S", "-5")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_RECHECK_DELAY_S", "-5")
     assert config.load_config().watcher_recheck_delay_s == 30.0
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_WATCHER_RECHECK_DELAY_S", "not-a-number")
+    monkeypatch.setenv("TOPSAILAI_IM_WATCHER_RECHECK_DELAY_S", "not-a-number")
     assert config.load_config().watcher_recheck_delay_s == 30.0
 
 
 def test_weixin_env_template_declares_the_watcher_recheck_delay():
     """The template carries the confirmation delay with its default."""
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    env_path = os.path.join(project_dir, "config", "weixin.env")
+    env_path = os.path.join(project_dir, "config", "im.env")
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
     assert (
-        'TOPSAILAI_WEIXIN_WATCHER_RECHECK_DELAY_S="${TOPSAILAI_WEIXIN_WATCHER_RECHECK_DELAY_S:-30}"'
+        'TOPSAILAI_IM_WATCHER_RECHECK_DELAY_S="${TOPSAILAI_IM_WATCHER_RECHECK_DELAY_S:-30}"'
     ) in env_file
 def test_connect_marker_defaults_to_on_and_beside_the_state(monkeypatch, tmp_path):
     """The marker check is on by default and the marker lives in the state dir."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_CONNECT_MARKER", raising=False)
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_CONNECT_MARKER_PATH", raising=False)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("TOPSAILAI_IM_CONNECT_MARKER", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_CONNECT_MARKER_PATH", raising=False)
+    monkeypatch.setenv("TOPSAILAI_IM_STATE_DIR", str(tmp_path))
 
     resolved = config.load_config()
     assert resolved.connect_marker_enabled is True
@@ -553,9 +553,9 @@ def test_connect_marker_defaults_to_on_and_beside_the_state(monkeypatch, tmp_pat
 
 def test_connect_marker_switch_and_path_are_configurable(monkeypatch):
     """An explicit switch and path replace the defaults."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_CONNECT_MARKER", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_CONNECT_MARKER", "0")
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_CONNECT_MARKER_PATH", "/tmp/custom/connect.marker"
+        "TOPSAILAI_IM_CONNECT_MARKER_PATH", "/tmp/custom/connect.marker"
     )
 
     resolved = config.load_config()
@@ -566,22 +566,22 @@ def test_connect_marker_switch_and_path_are_configurable(monkeypatch):
 def test_weixin_env_template_declares_the_connect_marker_keys():
     """The template carries the marker keys with their defaults."""
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    env_path = os.path.join(project_dir, "config", "weixin.env")
+    env_path = os.path.join(project_dir, "config", "im.env")
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
     assert (
-        'TOPSAILAI_WEIXIN_CONNECT_MARKER="${TOPSAILAI_WEIXIN_CONNECT_MARKER:-1}"'
+        'TOPSAILAI_IM_CONNECT_MARKER="${TOPSAILAI_IM_CONNECT_MARKER:-1}"'
     ) in env_file
     assert (
-        'TOPSAILAI_WEIXIN_CONNECT_MARKER_PATH="${TOPSAILAI_WEIXIN_CONNECT_MARKER_PATH:-${TOPSAILAI_WEIXIN_STATE_DIR}/connect.enabled}"'
+        'TOPSAILAI_IM_CONNECT_MARKER_PATH="${TOPSAILAI_IM_CONNECT_MARKER_PATH:-${TOPSAILAI_IM_STATE_DIR}/connect.enabled}"'
     ) in env_file
 
 
 def test_message_store_defaults_to_a_sqlite_file_in_the_state_dir(monkeypatch, tmp_path):
     """The store URL defaults beside the other listener state."""
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_MESSAGE_STORE_URL", raising=False)
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS", raising=False)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("TOPSAILAI_IM_MESSAGE_STORE_URL", raising=False)
+    monkeypatch.delenv("TOPSAILAI_IM_MESSAGE_RETENTION_DAYS", raising=False)
+    monkeypatch.setenv("TOPSAILAI_IM_STATE_DIR", str(tmp_path))
 
     resolved = config.load_config()
     assert resolved.message_store_url == f"sqlite:///{tmp_path / 'messages.db'}"
@@ -591,10 +591,10 @@ def test_message_store_defaults_to_a_sqlite_file_in_the_state_dir(monkeypatch, t
 def test_message_store_url_and_retention_are_configurable(monkeypatch):
     """An explicit URL and retention replace the defaults."""
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_MESSAGE_STORE_URL",
+        "TOPSAILAI_IM_MESSAGE_STORE_URL",
         "postgresql+psycopg://user@localhost:5432/weixin",
     )
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS", "30")
+    monkeypatch.setenv("TOPSAILAI_IM_MESSAGE_RETENTION_DAYS", "30")
 
     resolved = config.load_config()
     assert resolved.message_store_url == "postgresql+psycopg://user@localhost:5432/weixin"
@@ -603,22 +603,22 @@ def test_message_store_url_and_retention_are_configurable(monkeypatch):
 
 def test_message_retention_falls_back_when_invalid(monkeypatch):
     """A non-positive or unreadable retention falls back to the default."""
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_MESSAGE_RETENTION_DAYS", "0")
     assert config.load_config().message_retention_days == config.DEFAULT_MESSAGE_RETENTION_DAYS
 
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS", "not-a-number")
+    monkeypatch.setenv("TOPSAILAI_IM_MESSAGE_RETENTION_DAYS", "not-a-number")
     assert config.load_config().message_retention_days == config.DEFAULT_MESSAGE_RETENTION_DAYS
 
 
 def test_weixin_env_template_declares_the_message_store_keys():
     """The template carries the store keys with their defaults."""
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    env_path = os.path.join(project_dir, "config", "weixin.env")
+    env_path = os.path.join(project_dir, "config", "im.env")
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
     assert (
-        'TOPSAILAI_WEIXIN_MESSAGE_STORE_URL="${TOPSAILAI_WEIXIN_MESSAGE_STORE_URL:-sqlite:///${TOPSAILAI_WEIXIN_STATE_DIR}/messages.db}"'
+        'TOPSAILAI_IM_MESSAGE_STORE_URL="${TOPSAILAI_IM_MESSAGE_STORE_URL:-sqlite:///${TOPSAILAI_IM_STATE_DIR}/messages.db}"'
     ) in env_file
     assert (
-        'TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS="${TOPSAILAI_WEIXIN_MESSAGE_RETENTION_DAYS:-365}"'
+        'TOPSAILAI_IM_MESSAGE_RETENTION_DAYS="${TOPSAILAI_IM_MESSAGE_RETENTION_DAYS:-365}"'
     ) in env_file

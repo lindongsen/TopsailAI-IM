@@ -106,7 +106,7 @@ def default_store_url(state_dir: str) -> str:
 def resolve_store_url(state_dir: str) -> str:
     """Resolve the message store URL from the environment or the default.
 
-    The listener reads `TOPSAILAI_WEIXIN_MESSAGE_STORE_URL` at its own
+    The listener reads `TOPSAILAI_IM_MESSAGE_STORE_URL` at its own
     configuration boundary. A client process that never received that variable
     still resolves the same default file from the state directory, so the two
     sides agree on one database without extra configuration.
@@ -117,7 +117,7 @@ def resolve_store_url(state_dir: str) -> str:
     Returns:
         str: The configured store URL, or the default SQLite URL.
     """
-    explicit = (os.environ.get("TOPSAILAI_WEIXIN_MESSAGE_STORE_URL") or "").strip()
+    explicit = (os.environ.get("TOPSAILAI_IM_MESSAGE_STORE_URL") or "").strip()
     if explicit:
         return explicit
     return default_store_url(state_dir)

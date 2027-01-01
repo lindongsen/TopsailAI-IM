@@ -12,7 +12,7 @@ operator does.
 
 This script is that missing entry point. It speaks the same JSON line protocol
 to the same Unix socket as every other bridge client, and it reuses
-`plugin_weixin/weixin_bridge.py` for socket resolution, timeout handling and failure
+`plugin_im/weixin_bridge.py` for socket resolution, timeout handling and failure
 wording, so there is exactly one implementation of that logic in the project.
 
 The message is not queued here. The listener hands it to its own inbound intake,
@@ -47,7 +47,7 @@ import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(os.path.dirname(SCRIPT_DIR))
-TOOLS_DIR = os.path.join(PROJECT_DIR, "plugin_weixin")
+TOOLS_DIR = os.path.join(PROJECT_DIR, "plugin_im")
 
 # The bridge refuses text above this limit rather than truncating it, so the
 # check happens here first and the caller gets a usable message instead of a
@@ -69,7 +69,7 @@ def load_bridge_module():
     """Import the project's shared bridge client.
 
     The socket path resolution, the timeout handling and the failure wording
-    already exist in `plugin_weixin/weixin_bridge.py`, which both tool modules and
+    already exist in `plugin_im/weixin_bridge.py`, which both tool modules and
     `weixin_send.py` use. This script is a fourth consumer of the same client
     rather than a second copy of it, so a change to the protocol is made in one
     place.
@@ -90,13 +90,13 @@ def load_bridge_module():
         )
         raise SystemExit(EXIT_USAGE)
 
-    # The shared client falls back to `~/.topsailai-weixin`, which is not where
+    # The shared client falls back to `~/.topsailai-im`, which is not where
     # the installed service keeps its state. The installer links the gateway
-    # state directory at `{TOPSAILAI_HOME}/gateway/topsailai-weixin/workspace/
+    # state directory at `{TOPSAILAI_HOME}/gateway/im/workspace/
     # .state`, so derive that path when the caller exported nothing. An explicit
     # environment value still wins, because it is only filled in when unset.
-    if not os.environ.get("TOPSAILAI_WEIXIN_STATE_DIR"):
-        os.environ["TOPSAILAI_WEIXIN_STATE_DIR"] = default_state_dir()
+    if not os.environ.get("TOPSAILAI_IM_STATE_DIR"):
+        os.environ["TOPSAILAI_IM_STATE_DIR"] = default_state_dir()
 
     if TOOLS_DIR not in sys.path:
         sys.path.insert(0, TOOLS_DIR)
@@ -109,7 +109,7 @@ def default_state_dir():
     """Return the gateway state directory the installed service uses.
 
     The installer puts the live state at
-    `{TOPSAILAI_HOME}/gateway/topsailai-weixin/workspace/.state`. The home is
+    `{TOPSAILAI_HOME}/gateway/im/workspace/.state`. The home is
     `TOPSAILAI_HOME` when set, then `~/.topsailai`, then `/topsailai`, matching
     the installer. The path is resolved through the gateway's `workspace` link
     so a linked workspace keeps one real directory.
@@ -122,7 +122,7 @@ def default_state_dir():
     )
     if not os.path.isdir(home):
         home = "/topsailai"
-    gateway = os.path.join(os.path.realpath(home), "gateway", "topsailai-weixin")
+    gateway = os.path.join(os.path.realpath(home), "gateway", "topsailai-im")
     return os.path.join(gateway, "workspace", ".state")
 
 

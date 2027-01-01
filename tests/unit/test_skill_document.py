@@ -2,7 +2,7 @@
 Author: DawsonLin
 Email: lin_dongsen@126.com
 Created: 2026-12-26
-Purpose: Guard the bundled topsailai-weixin skill document.
+Purpose: Guard the bundled topsailai-im skill document.
 
 The skill is the only place that states, in one page, which bridge action moves
 a message in which direction and whether it may start an agent. A reader trusts
@@ -22,7 +22,7 @@ import os
 import re
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SKILL_PATH = os.path.join(REPO_ROOT, "skills", "topsailai-weixin", "SKILL.md")
+SKILL_PATH = os.path.join(REPO_ROOT, "skills", "topsailai-im", "SKILL.md")
 BRIDGE_SERVER = os.path.join(REPO_ROOT, "listener", "bridge_server.py")
 MAKEFILE = os.path.join(REPO_ROOT, "Makefile")
 POSTINST = os.path.join(REPO_ROOT, "deploy", "deb", "postinst")
@@ -52,7 +52,7 @@ def test_skill_frontmatter_names_the_skill():
     content = _read(SKILL_PATH)
     assert content.startswith("---\n"), "skill must open with YAML frontmatter"
     frontmatter = content.split("---\n", 2)[1]
-    assert re.search(r"^name:\s*topsailai-weixin\s*$", frontmatter, re.MULTILINE)
+    assert re.search(r"^name:\s*topsailai-im\s*$", frontmatter, re.MULTILINE)
     assert re.search(r"^description:", frontmatter, re.MULTILINE)
 
 
@@ -79,7 +79,7 @@ def test_skill_carries_no_personal_absolute_path():
 
 def test_package_payload_ships_the_skill():
     makefile = _read(MAKEFILE)
-    assert "skills/topsailai-weixin/SKILL.md" in makefile
+    assert "skills/topsailai-im/SKILL.md" in makefile
     payload_line = next(
         line for line in makefile.splitlines() if line.startswith("PAYLOAD :=")
     )

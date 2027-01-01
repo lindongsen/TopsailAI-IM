@@ -5,7 +5,7 @@ Created: 2026-12-27
 Purpose: Store one im_web upload inside an approved outbound-media directory.
 
 The bridge owns the media transaction: it validates the source path against
-`TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS`, checks the kind and the size cap, and
+`TOPSAILAI_IM_OUTBOUND_MEDIA_DIRS`, checks the kind and the size cap, and
 uploads the bytes to WeChat. The channel therefore only has to put the uploaded
 bytes somewhere the bridge will accept, and keep them long enough for the page
 to show the media it sent.

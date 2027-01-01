@@ -78,8 +78,8 @@ def bridge_factory(socket_dir, monkeypatch):
     def make(reply):
         bridge = FakeBridge(reply)
         created.append(bridge)
-        monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", bridge.socket_path)
-        monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "3000")
+        monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", bridge.socket_path)
+        monkeypatch.setenv("TOPSAILAI_IM_TIMEOUT_MS", "3000")
         return bridge
 
     yield make
@@ -196,9 +196,9 @@ def test_reply_rejects_oversized_text(bridge_factory):
 def test_reply_missing_bridge_stores_for_im_web(monkeypatch, socket_dir):
     """A missing listener must not lose the answer: it is stored for im_web."""
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
+        "TOPSAILAI_IM_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
     )
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", socket_dir)
+    monkeypatch.setenv("TOPSAILAI_IM_STATE_DIR", socket_dir)
     result = im_chat.reply("hello")
     assert result == "ok"
     assert os.path.exists(os.path.join(socket_dir, "messages.db"))
@@ -207,9 +207,9 @@ def test_reply_missing_bridge_stores_for_im_web(monkeypatch, socket_dir):
 def test_reply_missing_bridge_reports_a_store_it_cannot_write(monkeypatch, socket_dir):
     """A store that is not a SQLite file must still be an actionable error."""
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
+        "TOPSAILAI_IM_BRIDGE_SOCKET", os.path.join(socket_dir, "absent.sock")
     )
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_MESSAGE_STORE_URL", "postgresql://host/db")
+    monkeypatch.setenv("TOPSAILAI_IM_MESSAGE_STORE_URL", "postgresql://host/db")
     result = im_chat.reply("hello")
     assert result.startswith("error:")
     assert "listener" in result

@@ -6,7 +6,7 @@ Purpose: Test guard that prevents tool-loading configuration omissions.
 
 Background: on 2026-12-09 the im-reply tool was missing from a
 Manager session even though its code existed in this repository's
-plugin_weixin/ directory with FLAG_TOOL_ENABLED=True. The root cause was a
+plugin_im/ directory with FLAG_TOOL_ENABLED=True. The root cause was a
 configuration omission: TOPSAILAI_PLUGIN_TOOLS in the team env file did not
 list the weixin tools directory, so the plugin loader never scanned it.
 
@@ -43,7 +43,7 @@ TEAM_ENV_PATH = os.environ.get("TOOL_GUARD_ENV_PATH", "")
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # The weixin tools directory that must be listed in TOPSAILAI_PLUGIN_TOOLS.
-WEIXIN_TOOLS_DIR = os.path.join(REPO_ROOT, "plugin_weixin")
+WEIXIN_TOOLS_DIR = os.path.join(REPO_ROOT, "plugin_im")
 # The ac_tool plugin directory that must be listed in TOPSAILAI_PLUGIN_TOOLS.
 # This is the exact path that was silently lost by the unquoted-semicolon
 # regression (commit 4c94394e). It lives in a sibling repository, so it is
@@ -346,7 +346,7 @@ class TestUnquotedSemicolonRegression:
         # Create a synthetic env file with the exact regression pattern.
         env_file = tmp_path / "regression.env"
         env_file.write_text(
-            'TOPSAILAI_PLUGIN_TOOLS=/srv/plugins/plugin_weixin;'
+            'TOPSAILAI_PLUGIN_TOOLS=/srv/plugins/plugin_im;'
             '/srv/plugins/plugin_ac_tool\n'
             'TOPSAILAI_ENABLED_TOOLS=file_tool,ac_tool\n'
         )
@@ -359,7 +359,7 @@ class TestUnquotedSemicolonRegression:
             f"path, got {len(dirs)}: {dirs}. This proves the guard catches "
             f"the regression."
         )
-        assert dirs[0] == "/srv/plugins/plugin_weixin", (
+        assert dirs[0] == "/srv/plugins/plugin_im", (
             f"Expected first path to survive, got {dirs[0]}"
         )
         # The ac_tool path must be missing (proving the loss).
@@ -373,7 +373,7 @@ class TestUnquotedSemicolonRegression:
         """A synthetic env with a quoted semicolon must pass the guard."""
         env_file = tmp_path / "fixed.env"
         env_file.write_text(
-            'TOPSAILAI_PLUGIN_TOOLS="/srv/plugins/plugin_weixin;'
+            'TOPSAILAI_PLUGIN_TOOLS="/srv/plugins/plugin_im;'
             '/srv/plugins/plugin_ac_tool"\n'
             'TOPSAILAI_ENABLED_TOOLS=file_tool,ac_tool\n'
         )
@@ -384,5 +384,5 @@ class TestUnquotedSemicolonRegression:
             f"Expected quoted semicolon to preserve both paths, got "
             f"{len(dirs)}: {dirs}"
         )
-        assert "/srv/plugins/plugin_weixin" in dirs
+        assert "/srv/plugins/plugin_im" in dirs
         assert "/srv/plugins/plugin_ac_tool" in dirs

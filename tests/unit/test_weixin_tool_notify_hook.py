@@ -43,13 +43,13 @@ def isolate_env(monkeypatch):
         "TOPSAILAI_SESSION_ID",
         "TOPSAILAI_AGENT_NAME",
         "TOPSAILAI_TASK_ID",
-        "TOPSAILAI_WEIXIN_ALLOWED_USERS",
-        "TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT",
-        "TOPSAILAI_WEIXIN_STATE_DIR",
-        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET",
-        "TOPSAILAI_WEIXIN_TIMEOUT_MS",
-        "TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED",
-        "TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY",
+        "TOPSAILAI_IM_ALLOWED_USERS",
+        "TOPSAILAI_IM_NOTIFY_RECIPIENT",
+        "TOPSAILAI_IM_STATE_DIR",
+        "TOPSAILAI_IM_BRIDGE_SOCKET",
+        "TOPSAILAI_IM_TIMEOUT_MS",
+        "TOPSAILAI_IM_TOOL_NOTIFY_ENABLED",
+        "TOPSAILAI_IM_MANAGER_AC_CONTENT_NOTIFY",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -497,13 +497,13 @@ def test_identity_falls_back_to_unknown(hook):
 
 
 def test_recipient_is_first_allowed_user(hook, monkeypatch):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a,user-b")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a,user-b")
     assert hook.resolve_recipient() == "user-a"
 
 
 def test_recipient_override_wins(hook, monkeypatch):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT", "user-z")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_NOTIFY_RECIPIENT", "user-z")
     assert hook.resolve_recipient() == "user-z"
 
 
@@ -512,7 +512,7 @@ def test_recipient_is_empty_without_configuration(hook):
 
 
 def test_timeout_is_capped_for_the_hook_deadline(hook, monkeypatch):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "15000")
+    monkeypatch.setenv("TOPSAILAI_IM_TIMEOUT_MS", "15000")
     assert hook.resolve_timeout_s() == hook.MAX_TIMEOUT_MS / 1000.0
 
 
@@ -524,8 +524,8 @@ def test_main_sends_one_send_request(hook, monkeypatch):
         return {"ok": True}
 
     monkeypatch.setattr(hook, "call_bridge", fake_call)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
 
     result = hook.main(**_task_pool("wait"))
     assert result["sent"] is True
@@ -542,8 +542,8 @@ def test_main_skips_without_recipient(hook, monkeypatch, capsys):
 
 
 def test_main_survives_missing_socket(hook, monkeypatch, capsys):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/does-not-exist.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/does-not-exist.sock")
     result = hook.main(**_task_pool("wait"))
     assert result["sent"] is False
     assert "does not exist" in capsys.readouterr().err
@@ -553,8 +553,8 @@ def test_main_survives_bridge_refusal(hook, monkeypatch, capsys):
     monkeypatch.setattr(
         hook, "call_bridge", lambda *a, **k: {"ok": False, "error": "no context token"}
     )
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
     result = hook.main(**_task_pool("wait"))
     assert result["sent"] is False
     assert "not sent" in capsys.readouterr().err
@@ -681,9 +681,9 @@ def test_switch_off_silences_the_class_but_keeps_the_manager_control_notices(
         return {"ok": True}
 
     monkeypatch.setattr(hook, "call_bridge", fake_call)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_TOOL_NOTIFY_ENABLED", "0")
 
     payloads = _all_mutating_payloads()
     results = [hook.main(**payload) for payload in payloads]
@@ -707,9 +707,9 @@ def test_switch_on_sends_every_notice_as_before(hook, monkeypatch):
         return {"ok": True}
 
     monkeypatch.setattr(hook, "call_bridge", fake_call)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_ALLOWED_USERS", "user-a")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED", "1")
+    monkeypatch.setenv("TOPSAILAI_IM_ALLOWED_USERS", "user-a")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_TOOL_NOTIFY_ENABLED", "1")
 
     for payload in _all_mutating_payloads():
         result = hook.main(**payload)
@@ -726,22 +726,22 @@ def test_switch_defaults_to_on_when_unset(hook):
 def test_switch_false_spellings_disable_and_a_typo_does_not(hook, monkeypatch):
     """Only an explicit false spelling turns the notices off."""
     for spelling in ("0", "false", "FALSE", "no", "off", " Off "):
-        monkeypatch.setenv("TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED", spelling)
+        monkeypatch.setenv("TOPSAILAI_IM_TOOL_NOTIFY_ENABLED", spelling)
         assert hook.resolve_tool_notify_enabled() is False
     for spelling in ("1", "true", "yes", "on", "ture", "enabled"):
-        monkeypatch.setenv("TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED", spelling)
+        monkeypatch.setenv("TOPSAILAI_IM_TOOL_NOTIFY_ENABLED", spelling)
         assert hook.resolve_tool_notify_enabled() is True
 
 
 def test_weixin_env_template_declares_the_tool_notify_switch():
     """The template carries the switch with its default."""
     project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    env_path = os.path.join(project_dir, "config", "weixin.env")
+    env_path = os.path.join(project_dir, "config", "im.env")
     with open(env_path, "r", encoding="utf-8") as handle:
         env_file = handle.read()
     assert (
-        'TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED="${TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED:-1}"'
+        'TOPSAILAI_IM_TOOL_NOTIFY_ENABLED="${TOPSAILAI_IM_TOOL_NOTIFY_ENABLED:-1}"'
     ) in env_file
     assert (
-        'TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY="${TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY:-1}"'
+        'TOPSAILAI_IM_MANAGER_AC_CONTENT_NOTIFY="${TOPSAILAI_IM_MANAGER_AC_CONTENT_NOTIFY:-1}"'
     ) in env_file

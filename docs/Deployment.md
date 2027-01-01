@@ -16,7 +16,7 @@ why the bridge is built this way, this document explains what to type.
 
 Paths below are relative to the project folder unless they start with `/`.
 `<project>` stands for the absolute path of the project folder on the target
-host, for example `/opt/topsailai-weixin` for a package install.
+host, for example `/opt/topsailai-im` for a package install.
 
 ## What is deployed
 
@@ -24,12 +24,12 @@ One host, one listener unit plus the optional im_web unit, no inbound listener p
 
 | Piece | Runs as | Started by |
 |---|---|---|
-| `listener/weixin_listener.py` | resident systemd service | `topsailai-weixin.service` |
+| `listener/weixin_listener.py` | resident systemd service | `topsailai-im.service` |
 | `hooks/weixin_reply.py` | short-lived hook per final answer | TopsailAI, from the listener's environment |
 | `hooks/weixin_notice.py` | short-lived hook per input prompt | TopsailAI, from the listener's environment |
 | `hooks/weixin_tool_notify.py` | Hook Point Module inside the agent process | TopsailAI, bound through `TOPSAILAI_HOOK_POINTS` |
 | `hooks/weixin_summary_notify.py` | Hook Point Module inside the agent process | TopsailAI, bound through `TOPSAILAI_HOOK_POINTS` |
-| `endpoints/im_web/im_web_server.py` | resident systemd service | `topsailai-weixin-im-web.service` |
+| `endpoints/im_web/im_web_server.py` | resident systemd service | `topsailai-im-web.service` |
 | TopsailAI agent | one headless agent session | the listener, through the public `topsailai` CLI |
 
 The listener is the long-lived process that owns the bot. It owns the bot token
@@ -70,7 +70,7 @@ The four steps below describe a source install. A Debian package is also
 supported, and it is the faster path when the target host has no checkout.
 
 ```bash
-make deb            # build dist/topsailai-weixin_<version>_all.deb
+make deb            # build dist/topsailai-im_<version>_all.deb
 make verify-package # list the contents and prove no secret ships
 make deploy DEPLOY_HOST=<ssh-host>  # copy to that host and run dpkg -i
 ```
@@ -78,9 +78,9 @@ make deploy DEPLOY_HOST=<ssh-host>  # copy to that host and run dpkg -i
 `make deploy` takes the target host as a parameter and refuses to run without
 it, because a project must not hardcode one operator's machine.
 
-The package installs to `/opt/topsailai-weixin` and carries the listener, the
+The package installs to `/opt/topsailai-im` and carries the listener, the
 hooks, the scripts, `uv.lock`, `pyproject.toml`, the unit template, the
-`config/weixin.env` template, `skills/topsailai-weixin/SKILL.md`, `README.md`
+`config/im.env` template, `skills/topsailai-im/SKILL.md`, `README.md`
 and `docs/`. It deliberately does not carry `.state/`, so no credential and no
 runtime file is ever published.
 
@@ -91,30 +91,30 @@ Two consequences follow from that omission:
   `./scripts/login.sh` on the target host to scan a QR code.
 - **The service is not started by the package.** `postinst` creates `<state>`
   with mode `0700` and the `workspace/` folder, and stops there. Run
-  `sudo /opt/topsailai-weixin/scripts/install-service.sh` when you are ready,
+  `sudo /opt/topsailai-im/scripts/install-service.sh` when you are ready,
   because starting a second poller against a bot identity that another host is
   already polling makes both hosts drop messages.
 
-`config/weixin.env` is declared in `conffiles`, so an operator edit survives an
+`config/im.env` is declared in `conffiles`, so an operator edit survives an
 upgrade. `postrm` preserves `<state>/` even on purge, so removing the package
 never destroys the bot identity.
 
 ### The im_web channel is its own package
 
-The im_web channel ships as a second package, `topsailai-weixin-im-web`, because it is
+The im_web channel ships as a second package, `topsailai-im-web`, because it is
 a separate process with its own unit, its own configuration template and its own
-lifecycle. It installs to `/opt/topsailai-weixin-im-web` and carries `endpoints/im_web/`, the
-shared bridge client `plugin_weixin/weixin_bridge.py` it imports, its unit
+lifecycle. It installs to `/opt/topsailai-im-web` and carries `endpoints/im_web/`, the
+shared bridge client `plugin_im/weixin_bridge.py` it imports, its unit
 template and its `config/im-web.env` template. The listener package no
 longer carries `endpoints/im_web/`, so the channel has exactly one owner.
 
 ```bash
-make deb-im-web         # build dist/topsailai-weixin-im-web_<version>_all.deb
+make deb-im-web         # build dist/topsailai-im-web_<version>_all.deb
 make verify-im-web-package # list the contents and prove no secret ships
 make deploy-im-web DEPLOY_HOST=<ssh-host>  # copy to that host and run dpkg -i
 ```
 
-The package depends on `topsailai-weixin`, so install the listener package
+The package depends on `topsailai-im`, so install the listener package
 first; `dpkg` refuses the im_web package otherwise. Unlike the listener, the
 im_web channel needs no QR login and no credential, so its `postinst` renders the unit,
 enables it and starts it: the channel is managed by systemd from the moment the
@@ -139,7 +139,7 @@ discarded. systemd gives a service a minimal PATH and never reads
 working. A host without the CLI still installs: the entry stays empty and the
 sidebar reports the CLI as missing instead of the unit failing to start. An
 operator whose CLI lives outside that directory sets
-`TOPSAILAI_WEIXIN_LEDGER_CLI` to its absolute path.
+`TOPSAILAI_IM_LEDGER_CLI` to its absolute path.
 
 Because the unit uses the system interpreter, the package declares `python3`
 with no version constraint and the channel modules postpone annotation
@@ -148,16 +148,16 @@ older than 3.11 — Ubuntu 20.04 focal ships 3.8 — therefore installs and runs
 channel; the listener still needs 3.11 or newer, because `uv` provides it.
 
 `config/im-web.env` is declared in `conffiles`, so an operator edit survives
-an upgrade. The unit sources the gateway `weixin.env` first and
+an upgrade. The unit sources the gateway `im.env` first and
 `config/im-web.env` second, so a value set in the gateway file wins over the
 im_web file's default. Both files use `${VAR:-default}`, which systemd's
 `EnvironmentFile` does not expand, so the unit sources them with bash, the same
 way the listener unit does.
 
 The skill document ships inside the package at
-`/opt/topsailai-weixin/skills/topsailai-weixin/SKILL.md`, and `postinst` links
+`/opt/topsailai-im/skills/topsailai-im/SKILL.md`, and `postinst` links
 it into this project's own workspace at
-`/opt/topsailai-weixin/workspace/.topsailai/skills/topsailai-weixin`. The link
+`/opt/topsailai-im/workspace/.topsailai/skills/topsailai-im`. The link
 is local to the install tree on purpose: the agent that reads the skill is the
 one this bridge launches, whose workspace is `<install>/workspace`, so no
 global skill home is touched and two hosts never share one skill directory.
@@ -190,16 +190,16 @@ cd <project>
 
 The location matters for two reasons. The unit's `WorkingDirectory` is the
 project folder, so relative paths such as `listener/weixin_listener.py` and
-`config/weixin.env` resolve there. And the agent workspace defaults to the
+`config/im.env` resolve there. And the agent workspace defaults to the
 `workspace/` folder beside the scripts, so the agent never sees this project's
 source tree.
 
 ### Step 2: configure the operator settings
 
-Edit `config/weixin.env`. Every value uses the `${VAR:-default}` form, so a value
+Edit `config/im.env`. Every value uses the `${VAR:-default}` form, so a value
 already exported in the environment wins over the file, and an empty file still
 starts. The installer seeds the gateway copy
-(`{TOPSAILAI_HOME}/gateway/topsailai-weixin/weixin.env`) from this template when
+(`{TOPSAILAI_HOME}/gateway/im/im.env`) from this template when
 it is absent, so an edit made before the first install reaches the service. After
 that the gateway copy is the live file: edit it there, not in the template.
 
@@ -207,8 +207,8 @@ The two values worth reviewing before the first start:
 
 | Variable | Default | What to do |
 |---|---|---|
-| `TOPSAILAI_WEIXIN_ALLOWED_USERS` | empty | set it to your own WeChat user id; an empty value accepts everyone |
-| `TOPSAILAI_WEIXIN_WORKSPACE` | `<gateway>/workspace` | change only if the agent should work in another folder |
+| `TOPSAILAI_IM_ALLOWED_USERS` | empty | set it to your own WeChat user id; an empty value accepts everyone |
+| `TOPSAILAI_IM_WORKSPACE` | `<gateway>/workspace` | change only if the agent should work in another folder |
 
 An empty allowlist accepts every user who messages the bot, so anyone who finds
 the bot can drive the agent. The value is the inbound `from_user_id`, which is
@@ -235,9 +235,9 @@ it with the WeChat account that should own the bot.
 
 The credentials are written to `<state>/credentials.json` with mode `0600`, and
 the state directory is created with mode `0700`. `login.sh` sources
-`config/weixin.env`, so `<state>` is the value of `TOPSAILAI_WEIXIN_STATE_DIR`,
+`config/im.env`, so `<state>` is the value of `TOPSAILAI_IM_STATE_DIR`,
 which that file defaults to `<project>/.state`. Only a bare listener run with no
-environment at all falls back to `~/.topsailai-weixin`, and the installed service
+environment at all falls back to `~/.topsailai-im`, and the installed service
 always sets the variable explicitly.
 
 To ignore a stored token and request a fresh QR code, pass the listener's own
@@ -264,10 +264,10 @@ The script performs these actions and stops at the first failure:
 1. verifies systemd, `uv`, the `topsailai` CLI, the unit template, and root;
 2. resolves the real `uv` path and the directory holding `topsailai`, because a
    systemd service gets a minimal `PATH` that does not include the CLI;
-3. creates the gateway directory, seeds its `weixin.env` from
-   `config/weixin.env` when absent, and links `<gateway>/workspace` to the
+3. creates the gateway directory, seeds its `im.env` from
+   `config/im.env` when absent, and links `<gateway>/workspace` to the
    workspace folder;
-4. runs `scripts/service-preflight.sh` with the gateway `weixin.env` as its
+4. runs `scripts/service-preflight.sh` with the gateway `im.env` as its
    fourth argument, so the workspace and state paths that file defines are the
    ones validated;
 5. refuses to continue when `<state>/credentials.json` is missing, which means
@@ -275,8 +275,8 @@ The script performs these actions and stops at the first failure:
 6. runs `uv sync`;
 7. substitutes the project path, the gateway path, the operator account, the
    home directory, the `uv` path and the CLI directory into
-   `deploy/topsailai-weixin.service`, and writes the result to
-   `/etc/systemd/system/topsailai-weixin.service`;
+   `deploy/topsailai-im.service`, and writes the result to
+   `/etc/systemd/system/topsailai-im.service`;
 8. runs `daemon-reload`; it enables the unit at boot only when no failover unit
    is installed, and disables it otherwise;
 9. restarts the unit only when it was already running on this host, and leaves
@@ -321,10 +321,10 @@ delivered through CLI to wa-.../<pid>: 26 bytes
 Follow the service log with:
 
 ```bash
-journalctl -u topsailai-weixin -f
+journalctl -u topsailai-im -f
 ```
 
-## What the unit sets, and what lives in weixin.env
+## What the unit sets, and what lives in im.env
 
 The unit is not just a command wrapper, but it is deliberately small. It keeps
 only the host plumbing that must not be overridden by a file:
@@ -336,14 +336,14 @@ only the host plumbing that must not be overridden by a file:
 | `DBUS_SESSION_BUS_ADDRESS` | host-level dbus guard for `glab` |
 | `TOPSAILAI_CMD_ENV_KEYS` | the exec_cmd whitelist escape hatch that forwards the dbus address |
 
-Everything else is in the gateway `weixin.env`, seeded from `config/weixin.env`
+Everything else is in the gateway `im.env`, seeded from `config/im.env`
 and sourced by `ExecStart`. That includes the workspace and state paths and the
 agent-side TopsailAI settings, each with a failure mode when removed:
 
 | Setting | Effect when missing |
 |---|---|
-| `TOPSAILAI_WEIXIN_WORKSPACE` | the agent runs in the wrong folder, or preflight fails |
-| `TOPSAILAI_WEIXIN_STATE_DIR` | credentials, bridge socket and log land in the fallback directory |
+| `TOPSAILAI_IM_WORKSPACE` | the agent runs in the wrong folder, or preflight fails |
+| `TOPSAILAI_IM_STATE_DIR` | credentials, bridge socket and log land in the fallback directory |
 | `TOPSAILAI_INPUT_PIPE_ENABLED=1` | `topsailai runtime send` has no pipe to write through, so no message is delivered |
 | `TOPSAILAI_CHAT_MULTI_LINE=1` | the agent reads one line and silently truncates a multi-line WeChat message |
 | `TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER` | the answer never leaves the agent's terminal, so WeChat gets nothing |
@@ -357,7 +357,7 @@ Two rules about these values are easy to break and hard to diagnose.
 **Hook values must stay quoted.** Each hook value contains spaces:
 
 ```bash
-TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER="${TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER:-<project>/hooks/weixin_reply.py timeout=20 env_keys=TOPSAILAI_WEIXIN_STATE_DIR,TOPSAILAI_WEIXIN_BRIDGE_SOCKET,TOPSAILAI_WEIXIN_TIMEOUT_MS,TOPSAILAI_WEIXIN_MESSAGE_STORE_URL}"
+TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER="${TOPSAILAI_HOOK_SCRIPTS_POST_FINAL_ANSWER:-<project>/hooks/weixin_reply.py timeout=20 env_keys=TOPSAILAI_IM_STATE_DIR,TOPSAILAI_IM_BRIDGE_SOCKET,TOPSAILAI_IM_TIMEOUT_MS,TOPSAILAI_IM_MESSAGE_STORE_URL}"
 ```
 
 An unquoted value is split by the shell into three separate assignments, so the
@@ -366,14 +366,14 @@ arrives, with nothing in the log explaining why.
 `tests/unit/test_config_and_log.py` asserts that every hook line stays quoted and
 keeps its complete `env_keys`.
 
-**`config/weixin.env` must stay sourced by bash.** The unit runs:
+**`config/im.env` must stay sourced by bash.** The unit runs:
 
 ```ini
-ExecStart=/bin/bash -c 'PROJECT_DIR=<project> GATEWAY_DIR=<gateway>; set -a; . <gateway>/weixin.env; set +a; exec <uv> run --quiet python listener/weixin_listener.py'
+ExecStart=/bin/bash -c 'PROJECT_DIR=<project> GATEWAY_DIR=<gateway>; set -a; . <gateway>/im.env; set +a; exec <uv> run --quiet python listener/weixin_listener.py'
 ```
 
 systemd's `EnvironmentFile` does not expand `${VAR:-default}`: it would pass the
-literal text `${TOPSAILAI_WEIXIN_BASE_URL:-}` as the value, producing a garbage
+literal text `${TOPSAILAI_IM_BASE_URL:-}` as the value, producing a garbage
 base URL and crashing the listener on startup. Keep the `${VAR:-default}` form
 and keep the bash wrapper; changing either one breaks the other.
 
@@ -455,7 +455,7 @@ clients.
 
 The listener does not accept arbitrary host paths. The resolved source must stay
 below one of the comma-separated roots in
-`TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS`. The default permits the agent workspace
+`TOPSAILAI_IM_OUTBOUND_MEDIA_DIRS`. The default permits the agent workspace
 and the bridge's inbound-media directory. Add another absolute root only when
 the agent must deliberately send files from it; never approve `/`, a home
 directory, or a shared secret/configuration directory. A symlink that resolves
@@ -484,7 +484,7 @@ was accepted. Upload or final-send failures are returned as errors. The bridge
 cannot observe whether the client displayed an API-accepted native item, so
 client-side non-rendering does not trigger a duplicate file send.
 
-Changing `TOPSAILAI_WEIXIN_OUTBOUND_MEDIA_DIRS` or deploying this feature does
+Changing `TOPSAILAI_IM_OUTBOUND_MEDIA_DIRS` or deploying this feature does
 not affect the running listener until it is restarted. Review the configuration
 and run the normal service restart only after the current host has authority to
 poll this bot; never start a second listener on a standby host.
@@ -512,11 +512,11 @@ keeps it distinguishable from the agent's own answer.
 | non-allowlisted sender | `ℹ️ Message ignored because the sender is not allowlisted.` |
 | queue full | `ℹ️ Message dropped because the delivery queue is full.` |
 
-Set `TOPSAILAI_WEIXIN_PROGRESS=0` in `config/weixin.env` and restart the service
+Set `TOPSAILAI_IM_PROGRESS=0` in `config/im.env` and restart the service
 to keep the conversation quiet.
 
 The two per-message receipts (`Message received.` and `Message delivered to the
-agent.`) are throttled by a sliding window of `TOPSAILAI_WEIXIN_RECEIPT_WINDOW_S`
+agent.`) are throttled by a sliding window of `TOPSAILAI_IM_RECEIPT_WINDOW_S`
 seconds (default 300) per conversation. Every receipt occurrence restarts the
 window, so the conversation stays quiet while the operator keeps writing, and the
 receipt returns only after a whole window with no receipt. A burst of messages
@@ -572,13 +572,13 @@ bridge, so the pending marker stays untouched for the Manager's own answer.
 The im_web channel is a local page over the messages the bridge has carried. It is a separate process beside the listener and a client of the bridge socket, so it never owns the bot token, polls WeChat, or reads the listener's state files. It ships as its own package and runs as its own systemd unit:
 
 ```bash
-sudo systemctl status topsailai-weixin-im-web
-journalctl -u topsailai-weixin-im-web -f
+sudo systemctl status topsailai-im-web
+journalctl -u topsailai-im-web -f
 ```
 
 It binds `127.0.0.1:8787` by default and serves the page at `/`. Messages appear in one arrival-ordered flow; a message whose source belongs to the user (`user_wechat` or `im_web`) sits on the right and every other source sits on the left, a prominent bubble background colour names the source and carries the small source, destination, and kind labels inside the same box; direction and delivery appear only as secondary metadata. A new message scrolls the view only when the reader is already at the bottom; otherwise the scroll position is preserved and a hint offers to jump to the newest message. Text typed on the page enters the normal inbound intake as source `im_web` and is routed by the bridge to the default `agent` destination; it is not copied to external WeChat. Enter submits the text, while Shift+Enter inserts a newline. The title is `TopsailAI IM`.
 
-An explicitly selected image, video, or file is still sent to external WeChat through `send_media`. The upload is stored only for the duration of that request and is deleted after the bridge answers. There is no login or user identity in the page. The first entry of `TOPSAILAI_WEIXIN_ALLOWED_USERS` supplies the existing intake and media context; an empty value is refused rather than guessed.
+An explicitly selected image, video, or file is still sent to external WeChat through `send_media`. The upload is stored only for the duration of that request and is deleted after the bridge answers. There is no login or user identity in the page. The first entry of `TOPSAILAI_IM_ALLOWED_USERS` supplies the existing intake and media context; an empty value is refused rather than guessed.
 
 Access control is structural: loopback bind by default, an allowed Host check, required content types and a custom write header, and bounded request bodies. The page reads records through `recent` with `include_outbound` and `include_meta`, so the API can display source, destination, kind, direction, and delivery without exposing a user id. This read is an observation of bridge records, not delivery to im_web and not a mirror relationship with WeChat.
 
@@ -588,12 +588,12 @@ Access control is structural: loopback bind by default, an allowed Host check, r
 |---|---|
 | show state and recent log | `./scripts/attach.sh` |
 | start the service if stopped | `./scripts/start.sh` |
-| stop the service | `sudo systemctl stop topsailai-weixin` |
-| restart after a config change | `sudo systemctl restart topsailai-weixin` |
-| follow the log | `journalctl -u topsailai-weixin -f` |
-| stop the im_web channel | `sudo systemctl stop topsailai-weixin-im-web` |
-| restart the im_web channel after a config change | `sudo systemctl restart topsailai-weixin-im-web` |
-| follow the im_web channel log | `journalctl -u topsailai-weixin-im-web -f` |
+| stop the service | `sudo systemctl stop topsailai-im` |
+| restart after a config change | `sudo systemctl restart topsailai-im` |
+| follow the log | `journalctl -u topsailai-im -f` |
+| stop the im_web channel | `sudo systemctl stop topsailai-im-web` |
+| restart the im_web channel after a config change | `sudo systemctl restart topsailai-im-web` |
+| follow the im_web channel log | `journalctl -u topsailai-im-web -f` |
 | run the test suite | `./scripts/test.sh` |
 
 `start.sh` delegates to systemd and then shows the state. It never starts a
@@ -606,18 +606,18 @@ getupdates cursor. The listener also holds an instance lock at
 
 | What changed | What to do |
 |---|---|
-| a value in `config/weixin.env` | edit the gateway `weixin.env`, then `sudo systemctl restart topsailai-weixin` |
+| a value in `config/im.env` | edit the gateway `im.env`, then `sudo systemctl restart topsailai-im` |
 | the allowlist | same as above; the list is read once at startup |
-| the agent workspace or state directory | edit the gateway `weixin.env`, then restart |
-| a hook timeout | edit the gateway `weixin.env`, then restart |
-| `HOME`, `PATH`, the dbus guard | edit `deploy/topsailai-weixin.service`, then re-run `sudo ./scripts/install-service.sh` |
-| the im_web listen address or port | edit `TOPSAILAI_WEIXIN_IM_WEB_HOST` or `TOPSAILAI_WEIXIN_IM_WEB_PORT` in `/opt/topsailai-weixin-im-web/config/im-web.env`, then `sudo systemctl restart topsailai-weixin-im-web` |
-| the im_web allowed host names | edit `TOPSAILAI_WEIXIN_IM_WEB_ALLOWED_HOSTS` in the same file, then restart the im_web unit |
-| the im_web upload directory | edit `TOPSAILAI_WEIXIN_IM_WEB_UPLOAD_DIR` in the same file, then restart the im_web unit; it must stay inside an approved outbound-media root |
-| the im_web message metadata line | edit `TOPSAILAI_WEIXIN_IM_WEB_SHOW_META` in the same file (`1` shows the source, destination, kind, direction, delivery and id labels; the default `0` hides them), then restart the im_web unit |
+| the agent workspace or state directory | edit the gateway `im.env`, then restart |
+| a hook timeout | edit the gateway `im.env`, then restart |
+| `HOME`, `PATH`, the dbus guard | edit `deploy/topsailai-im.service`, then re-run `sudo ./scripts/install-service.sh` |
+| the im_web listen address or port | edit `TOPSAILAI_IM_IM_WEB_HOST` or `TOPSAILAI_IM_IM_WEB_PORT` in `/opt/topsailai-im-web/config/im-web.env`, then `sudo systemctl restart topsailai-im-web` |
+| the im_web allowed host names | edit `TOPSAILAI_IM_IM_WEB_ALLOWED_HOSTS` in the same file, then restart the im_web unit |
+| the im_web upload directory | edit `TOPSAILAI_IM_IM_WEB_UPLOAD_DIR` in the same file, then restart the im_web unit; it must stay inside an approved outbound-media root |
+| the im_web message metadata line | edit `TOPSAILAI_IM_IM_WEB_SHOW_META` in the same file (`1` shows the source, destination, kind, direction, delivery and id labels; the default `0` hides them), then restart the im_web unit |
 
 The file is sourced at process start, so nothing takes effect until the service
-restarts. The gateway `weixin.env` is seeded from `config/weixin.env` only when
+restarts. The gateway `im.env` is seeded from `config/im.env` only when
 it is absent, so a template change does not reach an existing host file.
 
 ### Upgrading
@@ -638,8 +638,8 @@ which the install script does not touch.
 ### Uninstalling
 
 ```bash
-sudo systemctl disable --now topsailai-weixin
-sudo rm /etc/systemd/system/topsailai-weixin.service
+sudo systemctl disable --now topsailai-im
+sudo rm /etc/systemd/system/topsailai-im.service
 sudo systemctl daemon-reload
 ```
 
@@ -648,25 +648,18 @@ place on purpose: it holds the bot credentials, and `.state/credentials.json` is
 tracked by git in this project, so deleting it means scanning a new QR code.
 Remove `<project>/.state` only when the bot identity should be discarded.
 
-The im_web channel package was renamed from `topsailai-weixin-web`, so the old
-package must be removed before the new one is installed: the control file
-declares a conflict, and `dpkg` keeps a conffile on remove, so the old
-`/opt/topsailai-weixin-web/config/weixin-web.env` is still there for the new
-`postinst` to read. `postinst` copies an operator value that differs from the
-new template's default into `/opt/topsailai-weixin-im-web/config/im-web.env`
-and logs only the key names. The five keys were also renamed from
-`TOPSAILAI_WEIXIN_WEB_*` to `TOPSAILAI_WEIXIN_IM_WEB_*`; the code still reads
-the old names as a fallback, so an unmigrated conffile keeps working. A legacy
-`topsailai-weixin-web.service` unit file still present on the host is stopped,
-disabled and deleted before the new unit starts, because both units bind the
-same port.
+The im_web channel package is `topsailai-im-web`, and it carries no
+compatibility layer for an older install name: `postinst` migrates no conffile
+and retires no older unit, because the project is unreleased. The five channel
+keys are spelled `TOPSAILAI_IM_IM_WEB_*` and no older spelling is read, so an
+operator whose conffile still carries an old key sets the new one instead.
 
 The im_web channel package is upgraded and removed the same way, with its own
 package name:
 
 ```bash
-sudo dpkg -i topsailai-weixin-im-web_<version>_all.deb   # upgrade: postinst restarts the unit
-sudo dpkg -r topsailai-weixin-im-web                     # prerm stops, disables and deletes the unit
+sudo dpkg -i topsailai-im-web_<version>_all.deb   # upgrade: postinst restarts the unit
+sudo dpkg -r topsailai-im-web                     # prerm stops, disables and deletes the unit
 ```
 
 Removing the im_web package leaves the listener package, its credentials and its
@@ -680,15 +673,15 @@ state directory untouched, because the channel owns none of them.
 | `uv is not installed` | install uv, or fix `PATH` for the account running the script |
 | `the topsailai CLI is not on PATH` | install the CLI or export its directory before running the install script |
 | `run as root` | re-run the install script with `sudo` |
-| `bridge is not running` | the service is stopped: `sudo systemctl start topsailai-weixin` |
+| `bridge is not running` | the service is stopped: `sudo systemctl start topsailai-im` |
 | `ret: -14` in the log | the session expired: `./scripts/login.sh --force-login` |
 | reply never arrives | the hook script is not executable, the input pipe is disabled, or a hook value lost its quotes in the unit |
 | `Permission denied` exit 126 | `chmod 0755 hooks/weixin_reply.py hooks/weixin_notice.py` |
 | `another weixin listener already holds` | a second listener was started; stop it and use the service |
 | agent never becomes ready | `topsailai workspace list -s <session> --json --include-runtime`; a missing row means the launch failed |
-| `ℹ️ Agent is not ready; the message remains queued.` | no listing row appeared within `TOPSAILAI_WEIXIN_PIPE_WAIT_S` |
+| `ℹ️ Agent is not ready; the message remains queued.` | no listing row appeared within `TOPSAILAI_IM_PIPE_WAIT_S` |
 | `generation_mismatch` in the log | the recorded target was replaced; the stale record is dropped and a new agent is launched |
-| `systemctl show topsailai-weixin -p Environment` shows `timeout=` or `env_keys=` as separate variables | a hook value lost its quotes in the gateway `weixin.env` |
+| `systemctl show topsailai-im -p Environment` shows `timeout=` or `env_keys=` as separate variables | a hook value lost its quotes in the gateway `im.env` |
 | `[Errno 2] No such file or directory: 'topsailai'` | the unit's `PATH` does not include the CLI directory; re-run the install script so it is resolved again |
 
 Readiness is judged from the workspace listing row, never from the runtime probe.
@@ -699,10 +692,10 @@ still succeeds. Do not treat that probe result as a failure.
 ## Security notes
 
 - **The allowlist is the access control.** An empty
-  `TOPSAILAI_WEIXIN_ALLOWED_USERS` lets any stranger who finds the bot drive the
+  `TOPSAILAI_IM_ALLOWED_USERS` lets any stranger who finds the bot drive the
   agent. Keep at least one id in it.
 - **The bot is a conversation channel, not an assistant.** The service does export
-  `TOPSAILAI_PLUGIN_TOOLS=<project>/plugin_weixin` through `weixin.env`, so the folder is scanned,
+  `TOPSAILAI_PLUGIN_TOOLS=<project>/plugin_im` through `im.env`, so the folder is scanned,
   but `im_tool.py` keeps `FLAG_TOOL_ENABLED = False`. The agent therefore gets
   no `im-tool-send`, `im-tool-recent` or `im-tool-status` tool and
   cannot read or answer other people's conversations. Only `im_chat.py` and
@@ -738,11 +731,11 @@ Nothing grows without limit, which matters because the listener runs for weeks.
 | progress queue | 50 pending reports, oldest dropped |
 
 The log size and backup count are configurable through
-`TOPSAILAI_WEIXIN_LOG_MAX_BYTES` and `TOPSAILAI_WEIXIN_LOG_BACKUPS`.
+`TOPSAILAI_IM_LOG_MAX_BYTES` and `TOPSAILAI_IM_LOG_BACKUPS`.
 
 ## Relocating the state directory
 
-`TOPSAILAI_WEIXIN_STATE_DIR` may point anywhere, but the bridge socket lives
+`TOPSAILAI_IM_STATE_DIR` may point anywhere, but the bridge socket lives
 inside it and a Unix socket path is limited to 108 bytes. A long state path makes
 the socket bind fail at startup. Keep the state directory short, and prefer the
 default `<project>/.state`.
@@ -761,7 +754,7 @@ login would evict the session held by the primary host.
 
 How it works:
 
-- The marker path is `TOPSAILAI_WEIXIN_CONNECT_MARKER_PATH`, default
+- The marker path is `TOPSAILAI_IM_CONNECT_MARKER_PATH`, default
   `<state>/connect.enabled`.
 - File present: the listener skips WeChat login and polling, but keeps the
   bridge socket, the cluster watcher, the delivery worker, and the agent
@@ -769,21 +762,21 @@ How it works:
   reason.
 - File absent: the listener connects to WeChat as before.
 - Unreadable marker: logged and treated as absent, so the gate fails open.
-- The whole gate can be disabled with `TOPSAILAI_WEIXIN_CONNECT_MARKER=0`.
+- The whole gate can be disabled with `TOPSAILAI_IM_CONNECT_MARKER=0`.
 - The marker is read once at startup; changing it requires a restart.
 
 To close the gate on a host:
 
 ```bash
 touch <state>/connect.enabled
-systemctl restart topsailai-weixin.service
+systemctl restart topsailai-im.service
 ```
 
 To reopen it:
 
 ```bash
 rm <state>/connect.enabled
-systemctl restart topsailai-weixin.service
+systemctl restart topsailai-im.service
 ```
 
 The operator or the failover component owns the marker file; the listener only
@@ -852,7 +845,7 @@ The output must list the file under the context sources:
 ```
 
 An empty context list means the file is in the wrong folder, or the gateway
-`weixin.env`'s `TOPSAILAI_WEIXIN_WORKSPACE` points somewhere else. Check that
+`im.env`'s `TOPSAILAI_IM_WORKSPACE` points somewhere else. Check that
 value before moving files around.
 
 ## Related documents
@@ -863,5 +856,5 @@ value before moving files around.
 | `docs/PRD.md` | approved requirements and acceptance criteria |
 | `docs/Contract.md` | the boundary between this bridge and the TopsailAI CLI |
 | `docs/Environment_Variables.md` | every variable, its type, default, and use site |
-| `deploy/topsailai-weixin.service` | the unit template that is installed |
-| `config/weixin.env` | the operator settings that are sourced at startup |
+| `deploy/topsailai-im.service` | the unit template that is installed |
+| `config/im.env` | the operator settings that are sourced at startup |

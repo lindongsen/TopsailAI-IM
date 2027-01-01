@@ -66,37 +66,37 @@ def test_clamp_text_truncates_long_text(hook):
 
 
 def test_resolve_socket_path_uses_state_dir(hook, monkeypatch):
-    monkeypatch.delenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", raising=False)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", "/tmp/weixin-state")
+    monkeypatch.delenv("TOPSAILAI_IM_BRIDGE_SOCKET", raising=False)
+    monkeypatch.setenv("TOPSAILAI_IM_STATE_DIR", "/tmp/weixin-state")
     assert hook.resolve_socket_path() == "/tmp/weixin-state/bridge.sock"
 
 
 def test_resolve_socket_path_prefers_explicit(hook, monkeypatch):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/custom.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/custom.sock")
     assert hook.resolve_socket_path() == "/tmp/custom.sock"
 
 
 def test_resolve_timeout_falls_back_on_garbage(hook, monkeypatch):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "not-a-number")
+    monkeypatch.setenv("TOPSAILAI_IM_TIMEOUT_MS", "not-a-number")
     assert hook.resolve_timeout_s() == hook.DEFAULT_TIMEOUT_MS / 1000.0
 
 
 def test_resolve_timeout_rejects_non_positive(hook, monkeypatch):
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_TIMEOUT_MS", "0")
+    monkeypatch.setenv("TOPSAILAI_IM_TIMEOUT_MS", "0")
     assert hook.resolve_timeout_s() == hook.DEFAULT_TIMEOUT_MS / 1000.0
 
 
 def test_main_skips_without_answer(hook, monkeypatch):
     monkeypatch.setenv("TOPSAILAI_FINAL_ANSWER", "")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/does-not-exist.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/does-not-exist.sock")
     assert hook.main() == 0
 
 
 def test_main_survives_missing_bridge(hook, monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("TOPSAILAI_FINAL_ANSWER", "hello")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("TOPSAILAI_IM_STATE_DIR", str(tmp_path))
     monkeypatch.setenv(
-        "TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/definitely-missing-bridge.sock"
+        "TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/definitely-missing-bridge.sock"
     )
     assert hook.main() == 0
     err = capsys.readouterr().err
@@ -115,7 +115,7 @@ def test_main_sends_through_bridge(hook, monkeypatch):
 
     monkeypatch.setattr(hook, "call_bridge", fake_call_bridge)
     monkeypatch.setenv("TOPSAILAI_FINAL_ANSWER", "the answer")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
 
     assert hook.main() == 0
     assert captured["payload"]["action"] == "reply_agent"
@@ -135,7 +135,7 @@ def test_main_reports_skipped_reply(hook, monkeypatch, capsys):
         },
     )
     monkeypatch.setenv("TOPSAILAI_FINAL_ANSWER", "unrelated")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
 
     assert hook.main() == 0
     assert "skipped" in capsys.readouterr().err
@@ -147,7 +147,7 @@ def test_main_survives_bridge_error(hook, monkeypatch, capsys):
 
     monkeypatch.setattr(hook, "call_bridge", boom)
     monkeypatch.setenv("TOPSAILAI_FINAL_ANSWER", "hello")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
 
     assert hook.main() == 0
     assert "ConnectionResetError" in capsys.readouterr().err
@@ -226,7 +226,7 @@ def test_main_does_not_send_a_member_answer(hook, monkeypatch, capsys):
     monkeypatch.setenv("TOPSAILAI_FINAL_ANSWER", "member answer")
     monkeypatch.setenv("TOPSAILAI_TASK_ID", "20261211195828-33")
     monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "wx-dev")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
 
     assert hook.main() == 0
     assert called == []
@@ -245,7 +245,7 @@ def test_main_sends_the_manager_identity_without_a_task_id(hook, monkeypatch):
     monkeypatch.setenv("TOPSAILAI_FINAL_ANSWER", "manager answer")
     monkeypatch.delenv("TOPSAILAI_TASK_ID", raising=False)
     monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "TopsailAI")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
 
     assert hook.main() == 0
     assert captured["payload"]["agent_id"] == "TopsailAI"
@@ -288,7 +288,7 @@ def test_main_sends_the_session_id_with_the_answer(hook, monkeypatch):
     monkeypatch.delenv("TOPSAILAI_TASK_ID", raising=False)
     monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "TopsailAI")
     monkeypatch.setenv("TOPSAILAI_SESSION_ID", "u-user-a-1234")
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
 
     assert hook.main() == 0
     assert captured["payload"]["session_id"] == "u-user-a-1234"
@@ -308,7 +308,7 @@ def test_main_omits_the_session_id_when_it_is_absent(hook, monkeypatch):
     monkeypatch.setenv("TOPSAILAI_AGENT_NAME", "TopsailAI")
     monkeypatch.delenv("TOPSAILAI_SESSION_ID", raising=False)
     monkeypatch.delenv("SESSION_ID", raising=False)
-    monkeypatch.setenv("TOPSAILAI_WEIXIN_BRIDGE_SOCKET", "/tmp/bridge.sock")
+    monkeypatch.setenv("TOPSAILAI_IM_BRIDGE_SOCKET", "/tmp/bridge.sock")
 
     assert hook.main() == 0
     assert "session_id" not in captured["payload"]

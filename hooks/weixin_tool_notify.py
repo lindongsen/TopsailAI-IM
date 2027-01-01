@@ -65,16 +65,16 @@ socket is the only contract between them.
 Environment:
     TOPSAILAI_SESSION_ID: The agent's session id, used to read its identity.
     TOPSAILAI_AGENT_NAME: Fallback identity when the session metadata is absent.
-    TOPSAILAI_WEIXIN_ALLOWED_USERS: The operator is its first entry.
-    TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT: Optional explicit recipient override.
-    TOPSAILAI_WEIXIN_STATE_DIR: Optional state directory override.
-    TOPSAILAI_WEIXIN_BRIDGE_SOCKET: Optional socket path override.
-    TOPSAILAI_WEIXIN_TIMEOUT_MS: Optional bridge timeout override.
-    TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED: Set to 0 to stop sending tool-call
+    TOPSAILAI_IM_ALLOWED_USERS: The operator is its first entry.
+    TOPSAILAI_IM_NOTIFY_RECIPIENT: Optional explicit recipient override.
+    TOPSAILAI_IM_STATE_DIR: Optional state directory override.
+    TOPSAILAI_IM_BRIDGE_SOCKET: Optional socket path override.
+    TOPSAILAI_IM_TIMEOUT_MS: Optional bridge timeout override.
+    TOPSAILAI_IM_TOOL_NOTIFY_ENABLED: Set to 0 to stop sending tool-call
         notices; the default is on, which is the behaviour before the switch.
     TOPSAILAI_TASK_ID: Set for a member agent and absent for the Manager; its
         absence is what makes a call a Manager call for the content rule.
-    TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY: Set to 0 to keep the Manager's
+    TOPSAILAI_IM_MANAGER_AC_CONTENT_NOTIFY: Set to 0 to keep the Manager's
         ac start, btw and stop notices metadata-only; the default is on.
 """
 
@@ -83,7 +83,7 @@ import os
 import socket
 import sys
 
-DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".topsailai-weixin")
+DEFAULT_STATE_DIR = os.path.join(os.path.expanduser("~"), ".topsailai-im")
 DEFAULT_TIMEOUT_MS = 15000
 MAX_TIMEOUT_MS = 3000
 MAX_TEXT_CHARS = 8000
@@ -116,7 +116,7 @@ AC_MUTATING_COMMANDS = frozenset({
 # limit because several notices can arrive in one turn.
 MANAGER_CONTENT_CHARS = 240
 MANAGER_CONTENT_COMMANDS = frozenset({"start", "btw", "send", "interrupt"})
-MANAGER_CONTENT_ENV = "TOPSAILAI_WEIXIN_MANAGER_AC_CONTENT_NOTIFY"
+MANAGER_CONTENT_ENV = "TOPSAILAI_IM_MANAGER_AC_CONTENT_NOTIFY"
 # The core replaces a payload string longer than its own limit with this
 # marker; forwarding it would tell the operator nothing, so it is dropped.
 CORE_TRUNCATED_MARKER = "<truncated>"
@@ -182,7 +182,7 @@ WAIT_SENTENCE = "waiting for a task message"
 # is the behaviour before the switch existed, and only an explicit false
 # spelling turns it off, so a typo cannot silently silence the notices.
 DEFAULT_TOOL_NOTIFY_ENABLED = True
-TOOL_NOTIFY_ENABLED_ENV = "TOPSAILAI_WEIXIN_TOOL_NOTIFY_ENABLED"
+TOOL_NOTIFY_ENABLED_ENV = "TOPSAILAI_IM_TOOL_NOTIFY_ENABLED"
 FALSE_SPELLINGS = frozenset({"0", "false", "no", "off"})
 
 
@@ -1138,16 +1138,16 @@ def resolve_recipient() -> str:
     """Return the WeChat recipient for the notice.
 
     An explicit override wins; otherwise the configured operator is the first
-    entry of TOPSAILAI_WEIXIN_ALLOWED_USERS. An empty value means no recipient
+    entry of TOPSAILAI_IM_ALLOWED_USERS. An empty value means no recipient
     is configured and the notice is skipped rather than guessed.
 
     Returns:
         str: The recipient id, or "" when none is configured.
     """
-    override = (os.environ.get("TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT") or "").strip()
+    override = (os.environ.get("TOPSAILAI_IM_NOTIFY_RECIPIENT") or "").strip()
     if override:
         return override
-    allowed = (os.environ.get("TOPSAILAI_WEIXIN_ALLOWED_USERS") or "").strip()
+    allowed = (os.environ.get("TOPSAILAI_IM_ALLOWED_USERS") or "").strip()
     if not allowed:
         return ""
     for item in allowed.replace(";", ",").split(","):
@@ -1162,9 +1162,9 @@ def resolve_socket_path() -> str:
     Returns:
         str: Absolute path of the bridge socket.
     """
-    state_dir = os.environ.get("TOPSAILAI_WEIXIN_STATE_DIR") or DEFAULT_STATE_DIR
+    state_dir = os.environ.get("TOPSAILAI_IM_STATE_DIR") or DEFAULT_STATE_DIR
     return (
-        os.environ.get("TOPSAILAI_WEIXIN_BRIDGE_SOCKET")
+        os.environ.get("TOPSAILAI_IM_BRIDGE_SOCKET")
         or os.path.join(state_dir, "bridge.sock")
     )
 
@@ -1175,7 +1175,7 @@ def resolve_timeout_s() -> float:
     Returns:
         float: Positive timeout, never above MAX_TIMEOUT_MS.
     """
-    raw = os.environ.get("TOPSAILAI_WEIXIN_TIMEOUT_MS", "").strip()
+    raw = os.environ.get("TOPSAILAI_IM_TIMEOUT_MS", "").strip()
     value = DEFAULT_TIMEOUT_MS
     if raw:
         try:
@@ -1343,8 +1343,8 @@ def main(**payload) -> dict:
         if not recipient:
             sys.stderr.write(
                 "[weixin-tool-notify] no recipient configured; "
-                "set TOPSAILAI_WEIXIN_ALLOWED_USERS or "
-                "TOPSAILAI_WEIXIN_NOTIFY_RECIPIENT\n"
+                "set TOPSAILAI_IM_ALLOWED_USERS or "
+                "TOPSAILAI_IM_NOTIFY_RECIPIENT\n"
             )
             return {"sent": False, "reason": "no recipient"}
 
