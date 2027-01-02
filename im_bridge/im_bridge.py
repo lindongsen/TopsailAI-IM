@@ -485,19 +485,22 @@ class ImBridge:
         after_id: int | None = None,
         before_id: int | None = None,
         session_id: str | None = None,
+        destination: str | None = None,
     ) -> list[dict[str, Any]]:
         """Return persisted messages as JSON-ready cursor rows.
 
         `session_id` is an optional filter: when it is a non-empty string only
         the rows that belong to that session are returned, so a reader can show
-        one session's conversation. A caller that omits it keeps the whole
-        history, which is the global view.
+        one session's conversation. `destination` is the same kind of optional
+        filter for the destination a row was written for. A caller that omits
+        both keeps the whole history, which is the global view.
 
         Args:
             limit (int): Maximum rows to return.
             after_id (int | None): Select rows newer than this id.
             before_id (int | None): Select rows older than this id.
             session_id (str | None): Optional session filter.
+            destination (str | None): Optional destination filter.
 
         Returns:
             list[dict[str, Any]]: The selected rows, oldest first.
@@ -510,6 +513,7 @@ class ImBridge:
             after_id=after_id,
             before_id=before_id,
             session_id=session_id,
+            destination=destination,
         ):
             entry = {
                 "id": row.id, "source": row.source,

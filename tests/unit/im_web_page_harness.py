@@ -116,6 +116,7 @@ var elements = {};
   "quote-preview", "quote-text", "quote-clear", "ledger-tree", "ledger-document",
   "ledger-refresh", "ledger-filter", "ledger-modal", "ledger-modal-title",
   "ledger-modal-close", "scroll-hint", "session-filter", "session-clear",
+  "destination-filter",
   "ledger-panel", "ledger-toggle", "ledger-close", "header", "header-toggle"
 ].forEach(function (id) {
   elements[id] = makeElement("div");

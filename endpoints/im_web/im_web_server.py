@@ -139,7 +139,9 @@ class ImWebChannel:
             return self._config.max_messages
         return max(1, min(int(limit), self._config.max_messages))
 
-    def messages(self, after_id=None, before_id=None, session_id="", limit=None):
+    def messages(
+        self, after_id=None, before_id=None, session_id="", limit=None, destination=""
+    ):
         """Read the newest messages in both directions and the login state.
         When the bridge socket is unreachable the listener is not running, so
         the read falls back to the durable message store and reports that the
@@ -152,6 +154,8 @@ class ImWebChannel:
             session_id (str): Optional session filter.
             limit (int | None): Requested read size, bounded by the configured
                 maximum; None keeps the configured maximum.
+            destination (str): Optional destination filter; a non-empty value
+                selects only the records written for that destination.
 
         Returns:
             dict: `ok`, `messages`, `logged_in`, `durable`, and `error` when
@@ -166,9 +170,10 @@ class ImWebChannel:
                 after_id=after_id,
                 before_id=before_id,
                 session_id=session_id,
+                destination=destination,
             )
         except im_web_bridge.BridgeError as error:
-            return self._durable_messages(str(error), session_id, bounded)
+            return self._durable_messages(str(error), session_id, bounded, destination)
         return {
             "ok": True,
             "logged_in": bool(state.get("logged_in")),
@@ -224,7 +229,7 @@ class ImWebChannel:
         except im_web_ledger.LedgerError as error:
             return {"ok": False, "error": str(error)}
         return {"ok": True, **document}
-    def _durable_messages(self, bridge_error, session_id="", limit=None):
+    def _durable_messages(self, bridge_error, session_id="", limit=None, destination=""):
         """Read the durable store after the bridge socket was unreachable.
 
         Args:
@@ -232,6 +237,9 @@ class ImWebChannel:
             session_id (str): Optional session filter forwarded to the store.
             limit (int | None): Requested read size, bounded by the configured
                 maximum; None keeps the configured maximum.
+            destination (str): Optional destination filter forwarded to the
+                store, so the listener-down read honours the same scope as the
+                bridge read.
 
         Returns:
             dict: The durable read result, or the bridge error when the store
@@ -239,7 +247,10 @@ class ImWebChannel:
         """
         try:
             messages = im_web_bridge.durable_recent(
-                self._config, self._effective_limit(limit), session_id
+                self._config,
+                self._effective_limit(limit),
+                session_id,
+                destination,
             )
         except im_web_bridge.BridgeError as error:
             return {
@@ -566,6 +577,7 @@ class ImWebHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "message limit must be an integer"})
                 return
             session_id = (query.get("session_id") or [""])[0]
+            destination = (query.get("destination") or [""])[0]
             self._send_json(
                 200,
                 self.channel.messages(
@@ -573,6 +585,7 @@ class ImWebHandler(BaseHTTPRequestHandler):
                     before_id=before_id,
                     session_id=session_id,
                     limit=limit,
+                    destination=destination,
                 ),
             )
             return

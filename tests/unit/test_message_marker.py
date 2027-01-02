@@ -482,7 +482,7 @@ def test_history_reports_the_marker_only_when_set():
         def __init__(self, row):
             self._row = row
 
-        def history(self, limit, after_id=None, before_id=None, session_id=None):
+        def history(self, limit, after_id=None, before_id=None, session_id=None, destination=None):
             return [self._row]
 
     marked = im_bridge.ImBridge(store=_Store(_Row("billing/Invoice-42"))).history(10)

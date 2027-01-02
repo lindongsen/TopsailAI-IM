@@ -368,3 +368,50 @@ def test_add_recent_returns_the_record_so_the_caller_can_stamp_the_id():
     record.id = 9
 
     assert shared.recent(10, include_meta=True)[0]["id"] == 9
+
+
+def test_recent_destination_filter_selects_only_that_destination():
+    """A non-empty destination filter returns only the rows for that destination."""
+    shared = state.ListenerState()
+    shared.add_recent(
+        state.RecentMessage("user-a", "in-a", "text", 1, destination="agent")
+    )
+    shared.add_outbound(
+        state.RecentMessage("user-a", "out-a", "text", 2, destination="user_wechat")
+    )
+    shared.add_outbound(
+        state.RecentMessage("user-a", "out-b", "text", 3, destination="im_web")
+    )
+
+    filtered = shared.recent(10, include_outbound=True, destination="user_wechat")
+
+    assert [message["text"] for message in filtered] == ["out-a"]
+
+
+def test_recent_destination_filter_is_empty_when_no_row_matches():
+    """A destination with no recorded message returns an empty list, not every row."""
+    shared = state.ListenerState()
+    shared.add_recent(state.RecentMessage("user-a", "in-a", "text", 1))
+
+    assert shared.recent(10, destination="user_wechat") == []
+
+
+def test_recent_destination_filter_combines_with_the_session_filter():
+    """Both filters apply together, so one session's destination rows are selected."""
+    shared = state.ListenerState()
+    shared.add_outbound(
+        state.RecentMessage(
+            "user-a", "out-a", "text", 1, destination="user_wechat", session_id="s-a"
+        )
+    )
+    shared.add_outbound(
+        state.RecentMessage(
+            "user-a", "out-b", "text", 2, destination="user_wechat", session_id="s-b"
+        )
+    )
+
+    filtered = shared.recent(
+        10, include_outbound=True, session_id="s-a", destination="user_wechat"
+    )
+
+    assert [message["text"] for message in filtered] == ["out-a"]

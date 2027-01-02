@@ -187,3 +187,62 @@ def test_read_recent_falls_back_to_created_at_when_timestamp_is_zero(tmp_path):
     messages = weixin_direct_store.read_recent(store_url, limit=10)
 
     assert messages[0]["timestamp_ms"] == 1700000000000
+
+
+def test_read_recent_filters_by_destination(tmp_path):
+    """A destination filter returns only the rows written for that destination."""
+    store_url = weixin_direct_store.default_store_url(str(tmp_path))
+    weixin_direct_store.record_im_web_message(store_url, "web answer", now_ms=1000)
+    weixin_direct_store.record_im_web_message(store_url, "wechat notice", now_ms=2000)
+    connection = sqlite3.connect(str(tmp_path / "messages.db"))
+    try:
+        connection.execute(
+            "UPDATE bridge_messages SET destination = ? WHERE text = ?",
+            ("user_wechat", "wechat notice"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    messages = weixin_direct_store.read_recent(
+        store_url, limit=10, destination="user_wechat"
+    )
+
+    assert [message["text"] for message in messages] == ["wechat notice"]
+
+
+def test_read_recent_without_a_destination_keeps_every_row(tmp_path):
+    """An absent destination filter keeps the global durable view."""
+    store_url = weixin_direct_store.default_store_url(str(tmp_path))
+    weixin_direct_store.record_im_web_message(store_url, "web answer", now_ms=1000)
+    weixin_direct_store.record_im_web_message(store_url, "wechat notice", now_ms=2000)
+    connection = sqlite3.connect(str(tmp_path / "messages.db"))
+    try:
+        connection.execute(
+            "UPDATE bridge_messages SET destination = ? WHERE text = ?",
+            ("user_wechat", "wechat notice"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    messages = weixin_direct_store.read_recent(store_url, limit=10)
+
+    assert [message["text"] for message in messages] == ["web answer", "wechat notice"]
+
+
+def test_read_recent_combines_the_session_and_destination_filters(tmp_path):
+    """Both filters apply together on the durable read."""
+    store_url = weixin_direct_store.default_store_url(str(tmp_path))
+    weixin_direct_store.record_im_web_message(
+        store_url, "session a", now_ms=1000, session_id="s-a"
+    )
+    weixin_direct_store.record_im_web_message(
+        store_url, "session b", now_ms=2000, session_id="s-b"
+    )
+
+    messages = weixin_direct_store.read_recent(
+        store_url, limit=10, session_id="s-a", destination="im_web"
+    )
+
+    assert [message["text"] for message in messages] == ["session a"]

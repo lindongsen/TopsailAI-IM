@@ -248,7 +248,7 @@ Query (2):
 
 | Action | Handler | Notes |
 |---|---|---|
-| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `source_kind`, `destination` and `delivery` labels and, when the message was persisted, its stable `id`, the `session_id` label when the record names a session, and the `marker` label when the business side set one; the optional `session_id` parameter narrows the reply to one session; `plugin_im/im_tool.py:146`, `scripts/weixin_send.py:235` |
+| `recent` | `:883` | newest inbound messages, or both directions when `include_outbound` is true (each message then carries a `direction`); the opt-in `include_meta` adds the `source`, `source_kind`, `destination` and `delivery` labels and, when the message was persisted, its stable `id`, the `session_id` label when the record names a session, and the `marker` label when the business side set one; the optional `session_id` parameter narrows the reply to one session; the optional `destination` parameter narrows the reply to the records written for that destination (an exact match on the stored destination column, absent or empty keeps every destination, a non-string value is refused); `plugin_im/im_tool.py:146`, `scripts/weixin_send.py:235` |
 | `status` | `:900` | login state, account id, last error, pending-reply marker; `plugin_im/im_tool.py:172`, `scripts/weixin_send.py:197` |
 
 ## Multi-user mode

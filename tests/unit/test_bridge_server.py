@@ -3923,3 +3923,140 @@ def test_notify_pending_carries_the_declared_subkind_to_the_queue(tmp_path):
     assert reply["ok"] is True
     entries = shared.reply_cache(reply_cache.DIRECTION_WECHAT).entries_with_retryable()
     assert entries[0][4] is False
+
+
+def _destination_bus(tmp_path):
+    """Build a bus backed by a real SQLite store with one row per destination.
+
+    Args:
+        tmp_path: The pytest temporary directory.
+
+    Returns:
+        tuple: The bus and the store.
+    """
+    import message_store
+
+    store = message_store.MessageStore(
+        url=message_store.default_store_url(str(tmp_path))
+    )
+    bus = im_bridge.ImBridge(store=store)
+    for index, destination in enumerate(
+        (im_bridge.DESTINATION_AGENT, im_bridge.SOURCE_USER_WECHAT, im_bridge.SOURCE_IM_WEB),
+        start=1,
+    ):
+        bus.record(
+            im_bridge.BridgeMessage(
+                source=im_bridge.SOURCE_AGENT,
+                text=f"to {destination}",
+                user_id="user-a",
+                timestamp_ms=index,
+                destination=destination,
+            )
+        )
+    return bus, store
+
+
+def test_recent_persisted_destination_filter_returns_only_that_destination(tmp_path):
+    """A destination filter narrows the persisted read to that destination."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    bus, store = _destination_bus(tmp_path)
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder(), message_bus=bus)
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "recent",
+                    "limit": 5,
+                    "persisted": True,
+                    "destination": im_bridge.SOURCE_USER_WECHAT,
+                },
+            )
+        finally:
+            await server.stop()
+
+    try:
+        reply = _run(scenario())
+    finally:
+        store.close()
+    assert reply["ok"] is True
+    assert [message["text"] for message in reply["messages"]] == ["to user_wechat"]
+
+
+def test_recent_persisted_without_destination_keeps_every_row(tmp_path):
+    """An absent destination filter keeps the global persisted view."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    bus, store = _destination_bus(tmp_path)
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder(), message_bus=bus)
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path, {"action": "recent", "limit": 5, "persisted": True}
+            )
+        finally:
+            await server.stop()
+
+    try:
+        reply = _run(scenario())
+    finally:
+        store.close()
+    assert reply["ok"] is True
+    assert len(reply["messages"]) == 3
+
+
+def test_recent_in_memory_destination_filter_returns_only_that_destination(tmp_path):
+    """The in-memory read honours the same destination filter."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    shared.add_recent(
+        state.RecentMessage("user-a", "in-a", "text", 1, destination="agent")
+    )
+    shared.add_outbound(
+        state.RecentMessage("user-a", "out-a", "text", 2, destination="user_wechat")
+    )
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path,
+                {
+                    "action": "recent",
+                    "limit": 5,
+                    "include_outbound": True,
+                    "destination": "user_wechat",
+                },
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is True
+    assert [message["text"] for message in reply["messages"]] == ["out-a"]
+
+
+def test_recent_rejects_a_non_string_destination(tmp_path):
+    """A malformed destination must be refused, not read as no filter."""
+    socket_path = str(tmp_path / "bridge.sock")
+    shared = state.ListenerState()
+    server = bridge_server.BridgeServer(socket_path, shared, Recorder())
+
+    async def scenario():
+        await server.start()
+        try:
+            return await _request(
+                socket_path, {"action": "recent", "limit": 5, "destination": 12345}
+            )
+        finally:
+            await server.stop()
+
+    reply = _run(scenario())
+    assert reply["ok"] is False
+    assert "destination" in reply["error"]
