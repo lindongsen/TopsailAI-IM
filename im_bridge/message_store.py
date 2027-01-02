@@ -387,6 +387,7 @@ class MessageStore:
         after_id: int | None = None,
         before_id: int | None = None,
         session_id: str | None = None,
+        destination: str | None = None,
     ) -> list[BridgeMessageRow]:
         """Return one id-cursor page in chronological order.
 
@@ -396,6 +397,9 @@ class MessageStore:
             before_id (int | None): Select rows older than this id.
             session_id (str | None): Optional session filter; a non-empty value
                 restricts the page to the rows that belong to that session.
+            destination (str | None): Optional destination filter; a non-empty
+                value restricts the page to the rows written for that
+                destination, so a reader can show one destination's records.
 
         Returns:
             list[BridgeMessageRow]: Selected rows, oldest first.
@@ -407,6 +411,8 @@ class MessageStore:
                 statement = select(BridgeMessageRow)
                 if session_id:
                     statement = statement.where(BridgeMessageRow.session_id == session_id)
+                if destination:
+                    statement = statement.where(BridgeMessageRow.destination == destination)
                 if after_id is not None:
                     statement = statement.where(BridgeMessageRow.id > after_id).order_by(BridgeMessageRow.id.asc())
                 elif before_id is not None:

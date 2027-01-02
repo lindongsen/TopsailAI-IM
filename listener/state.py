@@ -253,13 +253,16 @@ class ListenerState:
         include_outbound: bool = False,
         include_meta: bool = False,
         session_id: str = "",
+        destination: str = "",
     ) -> list[dict[str, Any]]:
         """Return the newest messages, oldest first.
 
         `session_id` is an optional filter: a non-empty value selects only the
         records that belong to that session, so a reader can show one session's
-        conversation. The filter is applied before the limit, so a filtered
-        read still returns up to `limit` matching messages.
+        conversation. `destination` is the same kind of optional filter for the
+        destination a record was written for, so a reader can show one
+        destination's records. Both filters are applied before the limit, so a
+        filtered read still returns up to `limit` matching messages.
 
         Args:
             limit (int): Maximum number of messages to return.
@@ -269,6 +272,8 @@ class ListenerState:
                 destination, delivery outcome and session.
             session_id (str): Optional session filter; empty keeps every
                 session, which is the global view.
+            destination (str): Optional destination filter; empty keeps every
+                destination, which is the global view.
 
         Returns:
             list[dict[str, Any]]: The selected messages in JSON-ready form.
@@ -287,6 +292,12 @@ class ListenerState:
                     message
                     for message in candidates
                     if message.session_id == session_id
+                ]
+            if destination:
+                candidates = [
+                    message
+                    for message in candidates
+                    if message.destination == destination
                 ]
             selected = candidates[-limit:]
         return [

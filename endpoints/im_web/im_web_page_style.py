@@ -88,6 +88,24 @@ PAGE_STYLE = '''
     border-radius: var(--control-radius);
     background: var(--surface-2);
   }
+  .destination-filter {
+    font-size: 0.8rem;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+  }
+  .destination-filter select {
+    font-size: 0.8rem;
+    padding: 0.3rem 0.55rem;
+    max-width: 100%;
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--control-radius);
+    background: var(--surface-2);
+    color: var(--text);
+  }
   #session-clear {
     border: 0;
     background: transparent;

@@ -384,6 +384,34 @@ class BridgeServer:
             }
         return session_id.strip(), None
 
+    def _request_destination(
+        self, request: dict[str, Any]
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Read the optional destination filter that scopes a recent read.
+
+        A reader that wants one destination's records names it here. The
+        parameter is optional: an absent or empty value keeps every
+        destination, so every existing caller is unchanged. A non-string value
+        is refused rather than read as "no filter", because a malformed filter
+        that silently widens the read is worse than an explicit error.
+
+        Args:
+            request (dict[str, Any]): The decoded request.
+
+        Returns:
+            tuple: The destination (empty when absent) and a refusal reply, or
+                None when the value is usable.
+        """
+        destination = request.get("destination", "")
+        if destination is None:
+            return "", None
+        if not isinstance(destination, str):
+            return "", {
+                "ok": False,
+                "error": "parameter 'destination' must be a string",
+            }
+        return destination.strip(), None
+
     def _request_marker(
         self, request: dict[str, Any]
     ) -> tuple[str, dict[str, Any] | None]:
@@ -1397,8 +1425,10 @@ class BridgeServer:
 
         `session_id` is an optional filter: a non-empty value selects only the
         records that belong to that session, so a reader can show one session's
-        conversation. An absent or empty value keeps the global view, which is
-        what every existing caller sees.
+        conversation. `destination` is the same kind of optional filter for the
+        destination a record was written for, so a reader can show one
+        destination's records. An absent or empty value keeps the global view,
+        which is what every existing caller sees.
 
         Args:
             request (dict[str, Any]): The decoded request.
@@ -1432,6 +1462,9 @@ class BridgeServer:
         session_id, refusal = self._request_session(request)
         if refusal is not None:
             return refusal
+        destination, refusal = self._request_destination(request)
+        if refusal is not None:
+            return refusal
         after_id = request.get("after_id")
         before_id = request.get("before_id")
         for name, value in (("after_id", after_id), ("before_id", before_id)):
@@ -1447,6 +1480,7 @@ class BridgeServer:
                     after_id=after_id,
                     before_id=before_id,
                     session_id=session_id or None,
+                    destination=destination or None,
                 ),
             }
         return {
@@ -1456,6 +1490,7 @@ class BridgeServer:
                 include_outbound,
                 include_meta=include_meta,
                 session_id=session_id,
+                destination=destination,
             ),
         }
 

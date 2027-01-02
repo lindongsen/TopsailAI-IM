@@ -77,6 +77,7 @@ PAGE_SCRIPT = (
   var hintBox = document.getElementById("scroll-hint");
   var sessionFilter = document.getElementById("session-filter");
   var sessionClear = document.getElementById("session-clear");
+  var destinationFilter = document.getElementById("destination-filter");
   var headerBox = document.getElementById("header");
   var headerToggle = document.getElementById("header-toggle");
   // The session filter is a plain text box: an empty value shows every
@@ -87,6 +88,18 @@ PAGE_SCRIPT = (
   }
   function sessionActive() {
     return !!sessionQuery();
+  }
+  // The destination selector is a closed list: `all` is the default and sends
+  // no parameter, so the default page is exactly the unfiltered page. Any other
+  // value narrows the list to the records written for that destination, which
+  // is how the operator reaches the user_wechat notices the page otherwise
+  // never shows.
+  function destinationQuery() {
+    var value = destinationFilter && destinationFilter.value ? destinationFilter.value.trim() : "";
+    return value && value !== "all" ? "destination=" + encodeURIComponent(value) : "";
+  }
+  function destinationActive() {
+    return !!destinationQuery();
   }
   function queryString(parts) {
     var kept = parts.filter(function (part) { return !!part; });
@@ -463,7 +476,9 @@ PAGE_SCRIPT = (
       empty.className = "empty";
       empty.textContent = sessionActive()
         ? "No message matches this session."
-        : "No messages yet.";
+        : (destinationActive()
+          ? "No message matches this destination."
+          : "No messages yet.");
       messagesBox.appendChild(empty);
       return;
     }
@@ -523,7 +538,7 @@ PAGE_SCRIPT = (
   }
 
   function refresh(initial) {
-    var suffix = queryString([initial ? "" : cursor("after_id"), sessionQuery()]);
+    var suffix = queryString([initial ? "" : cursor("after_id"), sessionQuery(), destinationQuery()]);
     fetch("api/messages" + suffix, { cache: "no-store" })
       .then(function (response) { return response.json(); })
       .then(function (payload) {
@@ -554,7 +569,7 @@ PAGE_SCRIPT = (
 
   function loadOlder() {
     if (loadingOlder) { return; }
-    var suffix = queryString([cursor("before_id"), sessionQuery()]);
+    var suffix = queryString([cursor("before_id"), sessionQuery(), destinationQuery()]);
     if (!suffix) { return; }
     loadingOlder = true;
     var previousHeight = messagesBox.scrollHeight;
@@ -792,6 +807,17 @@ PAGE_SCRIPT = (
     lastKey = "";
     messagesBox.textContent = "";
     refresh(true);
+  }
+  // Changing the destination scope does the same: the cursor belongs to the
+  // previous scope, so the list is dropped and the first read has no after_id.
+  function applyDestinationFilter() {
+    messages = [];
+    lastKey = "";
+    messagesBox.textContent = "";
+    refresh(true);
+  }
+  if (destinationFilter) {
+    destinationFilter.addEventListener("change", applyDestinationFilter);
   }
   if (sessionFilter) {
     sessionFilter.addEventListener("change", applySessionFilter);

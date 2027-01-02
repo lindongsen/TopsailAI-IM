@@ -23,6 +23,7 @@ rather than mocked away.
 import asyncio
 import json
 import os
+import sqlite3
 import threading
 import urllib.error
 import urllib.request
@@ -1828,3 +1829,71 @@ def test_messages_endpoint_durable_read_honours_the_limit(tmp_path):
         "answer 1",
         "answer 2",
     ]
+
+
+def test_messages_endpoint_forwards_the_destination_filter(channel):
+    """A destination query narrows the bridge read to that destination only."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for("recent", {"ok": True, "messages": []})
+
+    channel.get("/api/messages?destination=user_wechat")
+
+    recent_requests = [
+        request
+        for request in channel.bridge.bridge.requests
+        if request.get("action") == "recent"
+    ]
+    assert recent_requests
+    assert recent_requests[0].get("destination") == "user_wechat"
+
+
+def test_messages_endpoint_omits_the_destination_filter_when_absent(channel):
+    """Without a destination query the bridge read stays unfiltered."""
+    channel.bridge.bridge.reply_for(
+        "status", {"ok": True, "logged_in": True, "account_id": "bot"}
+    )
+    channel.bridge.bridge.reply_for("recent", {"ok": True, "messages": []})
+
+    channel.get("/api/messages")
+
+    recent_requests = [
+        request
+        for request in channel.bridge.bridge.requests
+        if request.get("action") == "recent"
+    ]
+    assert recent_requests
+    assert "destination" not in recent_requests[0]
+
+
+def test_messages_endpoint_filters_the_durable_store_by_destination(tmp_path):
+    """A listener-down read honours the destination filter on the stored rows."""
+    store_url = f"sqlite:///{tmp_path / 'messages.db'}"
+    weixin_direct_store.record_im_web_message(
+        store_url, "web answer", user_id="operator@im.wechat"
+    )
+    weixin_direct_store.record_im_web_message(
+        store_url, "wechat notice", user_id="operator@im.wechat"
+    )
+    connection = sqlite3.connect(str(tmp_path / "messages.db"))
+    try:
+        connection.execute(
+            "UPDATE bridge_messages SET destination = ? WHERE text = ?",
+            ("user_wechat", "wechat notice"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    config = _config(
+        tmp_path,
+        bridge_socket=str(tmp_path / "absent.sock"),
+        message_store_url=store_url,
+    )
+    channel = im_web_server.ImWebChannel(config)
+
+    result = channel.messages(destination="user_wechat")
+
+    assert result["ok"] is True
+    assert result["durable"] is True
+    assert [message["text"] for message in result["messages"]] == ["wechat notice"]

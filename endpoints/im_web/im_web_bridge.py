@@ -110,6 +110,7 @@ def recent(
     after_id=None,
     before_id=None,
     session_id="",
+    destination="",
 ):
     """Read the newest messages the bridge has observed.
 
@@ -129,6 +130,8 @@ def recent(
         before_id (int | None): Select rows older than this id.
         session_id (str): Optional session filter; a non-empty value selects
             only the records that belong to that session.
+        destination (str): Optional destination filter; a non-empty value
+            selects only the records written for that destination.
 
     Returns:
         list[dict]: The messages, oldest first.
@@ -148,6 +151,7 @@ def recent(
             **({"after_id": after_id} if after_id is not None else {}),
             **({"before_id": before_id} if before_id is not None else {}),
             **({"session_id": session_id} if session_id else {}),
+            **({"destination": destination} if destination else {}),
         },
     )
     if not reply.get("ok"):
@@ -160,7 +164,7 @@ def recent(
     return [message for message in messages if isinstance(message, dict)]
 
 
-def durable_recent(config, limit, session_id=""):
+def durable_recent(config, limit, session_id="", destination=""):
     """Read the newest messages from the durable store, oldest first.
 
     This is the one recorded exception to the channel's socket-only rule: when
@@ -173,6 +177,8 @@ def durable_recent(config, limit, session_id=""):
         limit (int): How many messages to ask for, 1 to 50.
         session_id (str): Optional session filter; a non-empty value selects
             only the rows that belong to that session.
+        destination (str): Optional destination filter; a non-empty value
+            selects only the rows written for that destination.
 
     Returns:
         list[dict]: The newest messages, oldest first.
@@ -184,7 +190,9 @@ def durable_recent(config, limit, session_id=""):
     bounded = max(1, min(int(limit), MAX_RECENT_LIMIT))
     store_url = getattr(config, "message_store_url", "")
     try:
-        return weixin_direct_store.read_recent(store_url, bounded, session_id)
+        return weixin_direct_store.read_recent(
+            store_url, bounded, session_id, destination
+        )
     except (OSError, ValueError) as error:
         raise BridgeError(f"error: durable message store unavailable: {error}") from error
 

@@ -161,3 +161,32 @@ def test_mark_delivery_returns_false_when_the_store_is_unavailable(tmp_path):
     store = message_store.MessageStore(url="sqlite:////proc/definitely/not/writable.db")
     assert store.mark_delivery(1, im_bridge.DELIVERY_SENT) is False
     store.close()
+
+
+def test_history_filters_by_destination(tmp_path):
+    """A destination filter returns only the rows written for that destination."""
+    store = _store(tmp_path)
+    store.record(_message(text="to agent"), now_ms=1000)
+    store.record(
+        _message(text="to wechat", destination=im_bridge.SOURCE_USER_WECHAT), now_ms=1001
+    )
+    store.record(_message(text="to web", destination=im_bridge.SOURCE_IM_WEB), now_ms=1002)
+
+    rows = store.history(limit=10, destination=im_bridge.SOURCE_USER_WECHAT)
+
+    assert [row.text for row in rows] == ["to wechat"]
+    store.close()
+
+
+def test_history_without_a_destination_keeps_every_row(tmp_path):
+    """An absent destination filter keeps the global view."""
+    store = _store(tmp_path)
+    store.record(_message(text="to agent"), now_ms=1000)
+    store.record(
+        _message(text="to wechat", destination=im_bridge.SOURCE_USER_WECHAT), now_ms=1001
+    )
+
+    rows = store.history(limit=10)
+
+    assert [row.text for row in rows] == ["to agent", "to wechat"]
+    store.close()

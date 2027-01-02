@@ -23,7 +23,7 @@ PAGE_BODY = r'''<!DOCTYPE html>
 <title>__TITLE__</title>
 </head>
 <body>
-<header id="header"><h1>__TITLE__</h1><span id="state" role="status" aria-live="polite">connecting…</span><button type="button" id="header-toggle" aria-expanded="false" aria-controls="header-details" aria-label="Show header details">▾</button><div id="header-details"><label class="session-filter">Session <input id="session-filter" type="text" placeholder="all sessions" aria-label="Filter by session"></label><button type="button" id="session-clear" hidden aria-label="Clear session filter">×</button><button type="button" id="ledger-toggle" aria-label="Show task ledger">Ledger</button></div></header>
+<header id="header"><h1>__TITLE__</h1><span id="state" role="status" aria-live="polite">connecting…</span><button type="button" id="header-toggle" aria-expanded="false" aria-controls="header-details" aria-label="Show header details">▾</button><div id="header-details"><label class="session-filter">Session <input id="session-filter" type="text" placeholder="all sessions" aria-label="Filter by session"></label><button type="button" id="session-clear" hidden aria-label="Clear session filter">×</button><label class="destination-filter">Destination <select id="destination-filter" aria-label="Filter by destination"><option value="all">all destinations</option><option value="im_web">im_web</option><option value="user_wechat">user_wechat</option><option value="agent">agent</option></select></label><button type="button" id="ledger-toggle" aria-label="Show task ledger">Ledger</button></div></header>
 <main>
   <section id="chat-panel" aria-label="Chat">
     <div class="messages-wrap">

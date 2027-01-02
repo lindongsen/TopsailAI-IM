@@ -278,7 +278,12 @@ def record_im_web_message(
     return row_id
 
 
-def read_recent(store_url: str, limit: int = 50, session_id: str = "") -> list[dict]:
+def read_recent(
+    store_url: str,
+    limit: int = 50,
+    session_id: str = "",
+    destination: str = "",
+) -> list[dict]:
     """Return the newest stored messages, oldest first.
 
     The shape matches what the bridge's `recent` action returns with
@@ -290,6 +295,8 @@ def read_recent(store_url: str, limit: int = 50, session_id: str = "") -> list[d
         limit (int): Maximum number of rows to return.
         session_id (str): Optional session filter; a non-empty value restricts
             the page to the rows that belong to that session.
+        destination (str): Optional destination filter; a non-empty value
+            restricts the page to the rows written for that destination.
 
     Returns:
         list[dict]: The newest messages, oldest first.
@@ -326,10 +333,16 @@ def read_recent(store_url: str, limit: int = 50, session_id: str = "") -> list[d
             f"{marker_column} "
             "FROM bridge_messages "
         )
+        conditions = []
         parameters: tuple = ()
         if session_id:
-            statement += "WHERE session_id = ? "
-            parameters = (session_id,)
+            conditions.append("session_id = ?")
+            parameters = parameters + (session_id,)
+        if destination:
+            conditions.append("destination = ?")
+            parameters = parameters + (destination,)
+        if conditions:
+            statement += "WHERE " + " AND ".join(conditions) + " "
         statement += "ORDER BY id DESC LIMIT ?"
         parameters = parameters + (bounded,)
         rows = connection.execute(statement, parameters).fetchall()

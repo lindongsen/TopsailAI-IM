@@ -911,3 +911,100 @@ def test_a_non_image_upload_renders_a_link_without_an_image():
     assert "media-image" not in result["classes"]
     assert result["linkHref"] == "api/media/10"
     assert result["linkText"] == "report.pdf"
+
+
+def test_destination_selector_is_rendered_in_the_header():
+    """The page carries the destination selector and its style."""
+    document = im_web_page.render_page()
+
+    assert 'id="destination-filter"' in document
+    assert ".destination-filter" in document
+    assert '<option value="all">all destinations</option>' in document
+
+
+def test_the_default_destination_scope_sends_no_parameter():
+    """The default `all` scope keeps today's unfiltered request."""
+    result = probe(
+        """
+  intervalFn();
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({ urls: fetchUrls }));
+"""
+    )
+
+    assert "api/messages" in result["urls"]
+    assert all("destination=" not in url for url in result["urls"])
+
+
+def test_destination_selector_narrows_the_message_request():
+    """A destination value is sent as the destination parameter."""
+    result = probe(
+        """
+  elements["destination-filter"].value = "user_wechat";
+  elements["destination-filter"].dispatch("change");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({ urls: fetchUrls }));
+"""
+    )
+
+    assert "api/messages?destination=user_wechat" in result["urls"]
+
+
+def test_destination_selector_clears_the_list_before_reloading():
+    """Changing the destination drops the old list so another scope's rows vanish."""
+    result = probe(
+        """
+  var before = messageRows().length;
+  elements["destination-filter"].value = "user_wechat";
+  elements["destination-filter"].dispatch("change");
+  var cleared = elements["messages"].children.length;
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({ before: before, cleared: cleared }));
+"""
+    )
+
+    assert result["before"] > 0
+    assert result["cleared"] == 0
+
+
+def test_destination_scope_keeps_the_cursor_alongside_the_session():
+    """Polling carries the cursor, the session and the destination together."""
+    result = probe(
+        """
+  elements["session-filter"].value = "u-user-a-1234";
+  elements["destination-filter"].value = "user_wechat";
+  intervalFn();
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  process.stdout.write(JSON.stringify({ urls: fetchUrls }));
+"""
+    )
+
+    assert (
+        "api/messages?after_id=5&session_id=u-user-a-1234&destination=user_wechat"
+        in result["urls"]
+    )
+
+
+def test_an_empty_destination_scope_says_so():
+    """An empty list under a destination filter is not reported as 'no messages yet'."""
+    result = probe(
+        """
+  global.fetch = function () {
+    return Promise.resolve({ json: function () { return Promise.resolve({
+      ok: true, logged_in: true, messages: []
+    }); } });
+  };
+  elements["destination-filter"].value = "user_wechat";
+  elements["destination-filter"].dispatch("change");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var filtered = elements["messages"].children[0].textContent;
+  elements["destination-filter"].value = "all";
+  elements["destination-filter"].dispatch("change");
+  await new Promise(function (resolve) { setTimeout(resolve, 0); });
+  var unfiltered = elements["messages"].children[0].textContent;
+  process.stdout.write(JSON.stringify({ filtered: filtered, unfiltered: unfiltered }));
+"""
+    )
+
+    assert result["filtered"] == "No message matches this destination."
+    assert result["unfiltered"] == "No messages yet."

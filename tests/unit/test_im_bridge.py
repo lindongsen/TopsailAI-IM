@@ -311,7 +311,7 @@ class _HistoryStore:
     def __init__(self, row):
         self._row = row
 
-    def history(self, limit, after_id=None, before_id=None, session_id=None):
+    def history(self, limit, after_id=None, before_id=None, session_id=None, destination=None):
         return [self._row]
 
 

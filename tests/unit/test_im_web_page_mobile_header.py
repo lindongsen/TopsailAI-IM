@@ -97,3 +97,13 @@ def test_the_collapse_is_gated_on_the_mobile_media_query():
     assert "#header-details { display: none; }" in mobile
     assert "header.open #header-details" in mobile
     assert "#header-toggle {" in mobile
+
+
+def test_the_header_details_group_holds_the_destination_selector():
+    """The destination selector lives inside #header-details with the session filter."""
+    document = im_web_page.render_page()
+    start = document.index('<div id="header-details">')
+    end = document.index("</div></header>", start)
+    details = document[start:end]
+
+    assert 'id="destination-filter"' in details
