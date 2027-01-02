@@ -298,10 +298,14 @@ queue oldest-first and owns the send. A send the platform provably refuses
 keeps its entry queued and stops the pass while the flush-on-inbound switch
 (`TOPSAILAI_IM_OUTBOUND_FLUSH_ON_INBOUND`, on by default) or the configured
 retry interval (`TOPSAILAI_IM_OUTBOUND_RETRY_S`, zero by default) is on, so
-the remaining entries keep their order. With the flush-on-inbound switch on, the
-operator's own inbound message wakes the drain worker (`_wake_outbound_flush`,
+the remaining entries keep their order. With the flush-on-inbound switch on, any
+inbound message wakes the drain worker (`_wake_outbound_flush`,
 `listener/weixin_listener.py:955`) and the worker waits for that wake instead of
 polling; with the retry interval positive it also retries after that interval.
+The wake belongs to the arrival of a message, not to its content: a message the
+bridge ignores, such as a lone punctuation mark, still consumes the cached queue,
+because receiving a message from WeChat proves the channel is healthy
+(`docs/Contract.md` S-13).
 When both are off, the refused entry is dropped instead of being kept queued
 forever. An ambiguous outcome is counted as delivered and is never resent.
 
@@ -623,6 +627,14 @@ The hooks are **not** inbound entry points: they only send outbound.
 (`listener/weixin_listener.py:1176`), the recent buffer
 (`listener/weixin_listener.py:1177`), and finally the bus
 (`listener/weixin_listener.py:1192`).
+
+The contract requires the outbound drain wake (`_wake_outbound_flush`) for every
+inbound message, including one a guard drops, because the arrival of a message
+from WeChat is the proof that the channel is healthy and the cached queue should
+be consumed (`docs/Contract.md` S-13). In the code as it stands the wake is
+issued after the single-special-character guard, so a lone punctuation mark
+returns before it; moving the wake ahead of the guards is the implementation
+side of that rule and is tracked separately.
 
 The bus call is:
 

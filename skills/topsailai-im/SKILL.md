@@ -94,10 +94,13 @@ Semantics:
   into the WeChat adaptor's own outbound queue: a successful enqueue is the
   delivery success the caller sees. The adaptor's drain worker sends the entry
   later, and a send the platform provably refuses stays queued and is retried
-  when the operator's own inbound message wakes the drain
+  when any inbound message wakes the drain
   (`TOPSAILAI_IM_OUTBOUND_FLUSH_ON_INBOUND`, on by default, stopping the pass
   at the first error) or while `TOPSAILAI_IM_OUTBOUND_RETRY_S` is positive;
-  it is dropped when both are off.
+  it is dropped when both are off. The wake follows the arrival of a message,
+  not its content: a message the bridge ignores, such as a lone punctuation
+  mark, still consumes the cached queue, because receiving a message from
+  WeChat proves the channel is healthy (`docs/Contract.md` S-13).
   This is the WeChat instance of the general rule in `docs/Contract.md` S-13:
   delivery into an adaptor's cache queue counts as success for every adaptor,
   and only a provable refusal is a failure.
@@ -178,6 +181,10 @@ Semantics:
   `remember_context` (`:704`) → command dispatch (`:709`) → short-message guard
   (`:723`) → `add_recent` (`:730`) → queue-full check (`:739`) →
   `_pending.append` (`:748`) → `mark_pending_reply` (`:750`).
+- The contract requires the outbound drain wake for every inbound message,
+  including one a guard drops, because the arrival of a message from WeChat
+  proves the channel is healthy (`docs/Contract.md` S-13); a guard that returns
+  before the wake suppresses that message's own delivery only, never the drain.
 - No agent liveness check happens at injection time. It happens in the delivery
   worker: `_deliver_forever` (`:436`) → `supervisor.deliver(text)` (`:460`) →
   `endpoints/agent/topsailai_cli_agent.py:785` `deliver` → `_ensure_target` (`:679`) →
