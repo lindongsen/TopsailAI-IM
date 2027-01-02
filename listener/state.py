@@ -171,13 +171,30 @@ class ListenerState:
         record is written before the send is attempted, so the caller keeps the
         returned message and marks its delivery outcome afterwards.
 
+        A record that names a persisted row already in the buffer is updated in
+        place instead of appended, so a retry of the same message does not show
+        it twice.
+
         Args:
             message (RecentMessage): The message to keep.
 
         Returns:
-            RecentMessage: The same message, now carrying its arrival order.
+            RecentMessage: The same message, now carrying its arrival order, or
+                the buffered record of the same persisted row.
         """
         with self._lock:
+            if message.id:
+                for existing in self._outbound:
+                    if existing.id == message.id:
+                        existing.text = message.text
+                        existing.kind = message.kind
+                        existing.source = message.source
+                        existing.source_kind = message.source_kind
+                        existing.destination = message.destination
+                        existing.delivery = message.delivery
+                        existing.session_id = message.session_id
+                        existing.marker = message.marker
+                        return existing
             self._recent_seq += 1
             message.seq = self._recent_seq
             message.direction = DIRECTION_OUT
