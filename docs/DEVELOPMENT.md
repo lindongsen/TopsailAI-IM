@@ -139,9 +139,11 @@ one word of a space-delimited language, is refused with a status reply. Control
 tokens, confirmation codes, numeric menu choices, single emoji, and
 multi-character text containing digits or punctuation remain deliverable.
 
-The ignored message never retries a failed outbound send: a reply that failed
-to reach WeChat stays failed, and the ignored message sends no reply of its
-own.
+The ignored message sends no reply of its own, but it still consumes the WeChat
+adaptor's cached outbound queue: receiving a message from WeChat proves the
+channel is healthy, and a healthy channel means a cached reply is consumed
+instead of left waiting. The ignore suppresses that message's own delivery and
+nothing else.
 
 A message whose whole content is a bare shell word is refused the same way. The
 list is configuration, and the comparison is exact after trimming and case
