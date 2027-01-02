@@ -170,6 +170,44 @@ class ReplyCache:
         self._dropped += dropped
         return dropped
 
+    def note_row_id(self, user_id: str, text: str, row_id: int | None) -> bool:
+        """Stamp a persisted row id onto a queued entry that has none.
+
+        An entry enqueued without a row id is sent through the path that writes
+        its own record. Stamping that record's id back onto the entry makes the
+        retry reuse the row instead of writing a second one, so a message that
+        failed once and was delivered later appears once.
+
+        Args:
+            user_id (str): The WeChat user the reply was addressed to.
+            text (str): The reply text.
+            row_id (int | None): The persisted row id, or None when the message
+                was never persisted.
+
+        Returns:
+            bool: True when a matching queued entry was stamped.
+        """
+        if row_id is None or not isinstance(user_id, str) or not isinstance(text, str):
+            return False
+        stamped = False
+        entries = []
+        for entry in self._entries:
+            if entry[:2] == (user_id, text) and entry[4] is None:
+                entry = (
+                    entry[0],
+                    entry[1],
+                    entry[2],
+                    entry[3],
+                    row_id,
+                    entry[5],
+                    entry[6],
+                )
+                stamped = True
+            entries.append(entry)
+        if stamped:
+            self._entries = deque(entries)
+        return stamped
+
     def note_delivered(self, user_id: str, text: str) -> bool:
         """Drop a cached entry whose text was just delivered.
 

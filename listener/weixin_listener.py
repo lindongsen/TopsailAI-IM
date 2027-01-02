@@ -976,6 +976,7 @@ class Listener:
         text: str,
         source: str = SOURCE_AGENT,
         row_id: int | None = None,
+        marker: str = "",
     ) -> None:
         """Send one queued entry through the path that owns its record.
 
@@ -989,11 +990,15 @@ class Listener:
             source (str): The provenance the entry was enqueued with.
             row_id (int | None): The bridge row written before delivery, or
                 None when the entry has no persisted row.
+            marker (str): The business side's own label the entry was enqueued
+                with, forwarded so the record keeps it.
         """
         if row_id is None:
-            await self._send_text(user_id, text, source=source)
+            await self._send_text(user_id, text, source=source, marker=marker)
             return
-        await self._send_bridge_text(user_id, text, source=source, row_id=row_id)
+        await self._send_bridge_text(
+            user_id, text, source=source, row_id=row_id, marker=marker
+        )
 
     async def _login(self) -> None:
         """Log in by QR scan or a stored token, and record the outcome."""
@@ -1641,14 +1646,21 @@ class Listener:
                 marker=marker,
             )
         )
+        # The row is written once, before the attempt, and its id is stamped on
+        # the queued entry that produced it. A retry then reuses this row
+        # instead of writing a second one, so a message that failed once and was
+        # delivered later appears once on the page.
+        row_id = self._record_outbound(
+            user_id, text, "text", DELIVERY_PENDING, source, marker
+        )
+        record.id = row_id or 0
+        self._note_queued_row_id(user_id, text, row_id)
         try:
             await self._adapter.send_text(user_id, context_token, text)
         except Exception as error:
             if not is_ambiguous_delivery(error):
                 self._state.mark_outbound_delivery(record, DELIVERY_FAILED)
-                record.id = self._record_outbound(
-                    user_id, text, "text", DELIVERY_FAILED, source, marker
-                ) or 0
+                self._mark_outbound_delivery(row_id, DELIVERY_FAILED)
                 raise
             # The platform may already have queued this message, so the outcome
             # is unknown rather than refused. Counting it as delivered keeps a
@@ -1658,9 +1670,27 @@ class Listener:
                 f"queue: user={user_id} error={type(error).__name__}: {error}"
             )
         self._state.mark_outbound_delivery(record, DELIVERY_SENT)
-        record.id = self._record_outbound(
-            user_id, text, "text", source=source, marker=marker
-        ) or 0
+        self._mark_outbound_delivery(row_id, DELIVERY_SENT)
+
+    def _note_queued_row_id(
+        self, user_id: str, text: str, row_id: int | None
+    ) -> None:
+        """Stamp a persisted row id onto the queued entry that produced it.
+
+        An entry enqueued without a row id is sent through the path that writes
+        its own record. Stamping that record's id back onto the entry makes a
+        retry reuse the row instead of writing a second one, so a message that
+        failed once and was delivered later appears once.
+
+        Args:
+            user_id (str): The WeChat user the reply was addressed to.
+            text (str): The reply text.
+            row_id (int | None): The persisted row id, or None when the message
+                was never persisted.
+        """
+        if row_id is None:
+            return
+        self._state.reply_cache(DIRECTION_WECHAT).note_row_id(user_id, text, row_id)
 
     async def _send_system_text(self, user_id: str, text: str) -> None:
         """Send one listener-generated status line as a system message.
